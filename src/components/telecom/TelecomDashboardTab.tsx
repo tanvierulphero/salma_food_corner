@@ -6,6 +6,7 @@ import {
   PiggyBank,
   Plus,
   Landmark,
+  Smartphone,
   Users,
   Wrench,
   AlertTriangle,
@@ -26,6 +27,7 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   expense: 'দৈনিক খরচ',
   tools_income: 'টুলস আয়',
   tools_expense: 'টুলস খরচ',
+  recharge_income: 'রিচার্জ কমিশন',
 };
 
 export const TelecomDashboardTab: React.FC<Props> = ({
@@ -51,7 +53,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:w-auto">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:flex lg:flex-wrap">
             <button
               type="button"
               onClick={() => onQuickAction('income')}
@@ -59,6 +61,14 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span className="whitespace-nowrap">দৈনিক আয়</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickAction('recharge_income')}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-500 active:scale-[0.98]"
+            >
+              <Smartphone className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">রিচার্জ আয়</span>
             </button>
             <button
               type="button"
@@ -79,7 +89,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onQuickAction('savings_deposit')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98]"
+              className="col-span-2 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98] sm:col-span-1"
             >
               <PiggyBank className="h-4 w-4 shrink-0 text-sky-400" />
               <span className="whitespace-nowrap">সঞ্চয় জমা</span>
@@ -95,12 +105,13 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           onClick={() => onNavigateTab('ledger')}
           className="flex min-h-[44px] flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-emerald-300"
         >
-          <span className="text-xs font-medium text-slate-500">মোট আয় (টুলসসহ)</span>
+          <span className="text-xs font-medium text-slate-500">মোট আয় (রিচার্জ ও টুলসসহ)</span>
           <span className="mt-2 text-lg font-bold text-emerald-700 tabular-nums sm:text-xl">
             ৳ {summary.totalSalesAndToolsIncome.toLocaleString('en-US')}
           </span>
           <span className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            টুলস নিট: ৳ {summary.toolsNetProfit.toLocaleString('en-US')}
+            রিচার্জ: ৳ {summary.rechargeIncome.toLocaleString('en-US')} · টুলস: ৳{' '}
+            {summary.toolsIncome.toLocaleString('en-US')}
           </span>
         </button>
 
@@ -185,7 +196,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             {summary.lowStockCount > 0 ? (
               <>
                 <AlertTriangle className="h-3 w-3 text-amber-600" />
-                <span className="text-amber-700 font-medium">{summary.lowStockCount}টি লো-স্টক</span>
+                <span className="font-medium text-amber-700">{summary.lowStockCount}টি লো-স্টক</span>
               </>
             ) : (
               <span>{summary.inventoryItemCount}টি আইটেম</span>
@@ -194,43 +205,95 @@ export const TelecomDashboardTab: React.FC<Props> = ({
         </button>
       </section>
 
-      {/* Two-column summary on Desktop: Tools Breakdown + Recent Ledger */}
+      {/* Two-column summary on Desktop: Recharge & Tools Breakdown + Recent Ledger */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Tools Income Highlight */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">টুলস ও সফটওয়্যার আয়</h2>
-            <Wrench className="h-4 w-4 text-emerald-600" />
-          </div>
-          <div className="mt-4 divide-y divide-slate-100 text-sm">
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600">মোট টুলস আয়</span>
-              <span className="font-semibold text-emerald-700 tabular-nums">
-                + ৳ {summary.toolsIncome.toLocaleString('en-US')}
-              </span>
+        <div className="space-y-4">
+          {/* Recharge Commission Highlight */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">রিচার্জ ও কমিশন আয়</h2>
+              <Smartphone className="h-4 w-4 text-teal-600" />
             </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600">টুলস ক্রেডিট / খরচ</span>
-              <span className="font-semibold text-rose-700 tabular-nums">
-                - ৳ {summary.toolsExpense.toLocaleString('en-US')}
-              </span>
+            <div className="mt-3 divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">অফার বিক্রয়ের কমিশন</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.rechargeOfferCommission.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">কোম্পানি থেকে প্রাপ্ত কমিশন</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.rechargeCompanyCommission.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">সিম বিক্রয়ের কমিশন</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.rechargeSimCommission.toLocaleString('en-US')}
+                </span>
+              </div>
+              {summary.rechargeRegularCommission > 0 && (
+                <div className="flex items-center justify-between gap-2 py-2">
+                  <span className="text-slate-600">সাধারণ রিচার্জ কমিশন</span>
+                  <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                    + ৳ {summary.rechargeRegularCommission.toLocaleString('en-US')}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <span className="font-semibold text-slate-900">মোট রিচার্জ কমিশন</span>
+                <span className="shrink-0 whitespace-nowrap text-base font-bold text-teal-700 tabular-nums">
+                  ৳ {summary.rechargeIncome.toLocaleString('en-US')}
+                </span>
+              </div>
             </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="font-semibold text-slate-900">টুলস নিট লাভ</span>
-              <span className="text-base font-bold text-slate-900 tabular-nums">
-                ৳ {summary.toolsNetProfit.toLocaleString('en-US')}
-              </span>
+            <button
+              type="button"
+              onClick={() => onQuickAction('recharge_income')}
+              className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+            >
+              <Plus className="h-4 w-4" />
+              <span>রিচার্জ কমিশন যোগ করুন</span>
+            </button>
+          </section>
+
+          {/* Tools Income Highlight */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">টুলস ও সফটওয়্যার আয়</h2>
+              <Wrench className="h-4 w-4 text-emerald-600" />
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onQuickAction('tools_income')}
-            className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100"
-          >
-            <Plus className="h-4 w-4" />
-            <span>টুলস আয় এন্ট্রি করুন</span>
-          </button>
-        </section>
+            <div className="mt-3 divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">মোট টুলস আয়</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.toolsIncome.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">টুলস ক্রেডিট / খরচ</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-rose-700 tabular-nums">
+                  - ৳ {summary.toolsExpense.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <span className="font-semibold text-slate-900">টুলস নিট লাভ</span>
+                <span className="shrink-0 whitespace-nowrap text-base font-bold text-slate-900 tabular-nums">
+                  ৳ {summary.toolsNetProfit.toLocaleString('en-US')}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onQuickAction('tools_income')}
+              className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100"
+            >
+              <Plus className="h-4 w-4" />
+              <span>টুলস আয় এন্ট্রি করুন</span>
+            </button>
+          </section>
+        </div>
 
         {/* Recent Activity */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-2">
@@ -251,8 +314,11 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             </div>
           ) : (
             <div className="mt-3 divide-y divide-slate-100">
-              {recentTransactions.slice(0, 6).map((tx) => {
-                const isPositive = tx.kind === 'income' || tx.kind === 'tools_income';
+              {recentTransactions.slice(0, 7).map((tx) => {
+                const isPositive =
+                  tx.kind === 'income' ||
+                  tx.kind === 'tools_income' ||
+                  tx.kind === 'recharge_income';
                 return (
                   <div
                     key={tx.id}
@@ -276,12 +342,14 @@ export const TelecomDashboardTab: React.FC<Props> = ({
                         <p className="truncate text-sm font-semibold text-slate-900">{tx.title}</p>
                         <p className="truncate text-xs text-slate-500">
                           {KIND_LABELS[tx.kind]}
+                          {tx.commissionType ? ` · ${tx.commissionType}` : ''}
+                          {tx.operatorName ? ` (${tx.operatorName})` : ''}
                           {tx.toolName ? ` · ${tx.toolName}` : ''} · {formatDateDMY(tx.date)}
                         </p>
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 text-sm font-bold tabular-nums ${
+                      className={`shrink-0 whitespace-nowrap text-sm font-bold tabular-nums ${
                         isPositive ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >

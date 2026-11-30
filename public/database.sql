@@ -206,6 +206,8 @@ CREATE TABLE IF NOT EXISTS `telecom_transactions` (
   `unit_cost` decimal(10,2) DEFAULT NULL,
   `inventory_id` varchar(64) DEFAULT NULL,
   `tool_name` varchar(128) DEFAULT NULL,
+  `commission_type` varchar(128) DEFAULT NULL,
+  `operator_name` varchar(64) DEFAULT NULL,
   `entry_date` varchar(32) NOT NULL,
   `note` text,
   `created_at_ms` bigint(20) DEFAULT NULL,
@@ -247,8 +249,17 @@ CREATE TABLE IF NOT EXISTS `telecom_loans` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `telecom_savings_funds` (
+  `id` varchar(64) NOT NULL,
+  `name` varchar(255) NOT NULL,
+  `created_at_ms` bigint(20) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `telecom_savings` (
   `id` varchar(64) NOT NULL,
+  `fund_id` varchar(64) DEFAULT NULL,
   `fund_name` varchar(255) NOT NULL,
   `action` enum('deposit','withdraw') NOT NULL DEFAULT 'deposit',
   `amount` decimal(10,2) NOT NULL DEFAULT 0.00,

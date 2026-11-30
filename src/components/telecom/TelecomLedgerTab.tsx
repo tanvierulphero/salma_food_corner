@@ -5,6 +5,7 @@ import {
   Edit3,
   Plus,
   Search,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
@@ -22,6 +23,7 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   expense: 'দৈনিক খরচ',
   tools_income: 'টুলস আয়',
   tools_expense: 'টুলস খরচ',
+  recharge_income: 'রিচার্জ কমিশন',
 };
 
 export const TelecomLedgerTab: React.FC<Props> = ({
@@ -42,6 +44,8 @@ export const TelecomLedgerTab: React.FC<Props> = ({
       return (
         tx.title.toLowerCase().includes(q) ||
         (tx.category || '').toLowerCase().includes(q) ||
+        (tx.commissionType || '').toLowerCase().includes(q) ||
+        (tx.operatorName || '').toLowerCase().includes(q) ||
         (tx.toolName || '').toLowerCase().includes(q) ||
         (tx.note || '').toLowerCase().includes(q)
       );
@@ -52,8 +56,15 @@ export const TelecomLedgerTab: React.FC<Props> = ({
     let inc = 0;
     let exp = 0;
     for (const tx of filtered) {
-      if (tx.kind === 'income' || tx.kind === 'tools_income') inc += tx.amount;
-      else exp += tx.amount;
+      if (
+        tx.kind === 'income' ||
+        tx.kind === 'tools_income' ||
+        tx.kind === 'recharge_income'
+      ) {
+        inc += tx.amount;
+      } else {
+        exp += tx.amount;
+      }
     }
     return { inc, exp };
   }, [filtered]);
@@ -62,7 +73,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">দৈনিক আয়, খরচ ও টুলস খাতা</h2>
+          <h2 className="text-lg font-bold text-slate-900">দৈনিক আয়, রিচার্জ, টুলস ও খরচ খাতা</h2>
           <p className="text-xs text-slate-500 tabular-nums">
             ফিল্টারকৃত আয়: ৳ {totals.inc.toLocaleString('en-US')} · খরচ: ৳{' '}
             {totals.exp.toLocaleString('en-US')}
@@ -77,6 +88,14 @@ export const TelecomLedgerTab: React.FC<Props> = ({
           >
             <Plus className="h-4 w-4" />
             <span className="whitespace-nowrap">আয় যোগ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onAddNew('recharge_income')}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-500"
+          >
+            <Smartphone className="h-4 w-4" />
+            <span className="whitespace-nowrap">রিচার্জ আয়</span>
           </button>
           <button
             type="button"
@@ -104,6 +123,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
             [
               ['all', 'সব'],
               ['income', 'দৈনিক আয়'],
+              ['recharge_income', 'রিচার্জ আয়'],
               ['expense', 'দৈনিক খরচ'],
               ['tools_income', 'টুলস আয়'],
               ['tools_expense', 'টুলস খরচ'],
@@ -130,7 +150,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="বিবরণ বা টুলসের নাম খুঁজুন..."
+            placeholder="বিবরণ, কমিশন বা টুলস খুঁজুন..."
             aria-label="লেনদেন খুঁজুন"
             className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-emerald-500"
           />
@@ -146,7 +166,10 @@ export const TelecomLedgerTab: React.FC<Props> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {filtered.map((tx) => {
-              const isPositive = tx.kind === 'income' || tx.kind === 'tools_income';
+              const isPositive =
+                tx.kind === 'income' ||
+                tx.kind === 'tools_income' ||
+                tx.kind === 'recharge_income';
               return (
                 <div
                   key={tx.id}
@@ -170,6 +193,8 @@ export const TelecomLedgerTab: React.FC<Props> = ({
                       <p className="text-sm font-semibold text-slate-900">{tx.title}</p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {KIND_LABELS[tx.kind]}
+                        {tx.commissionType ? ` · ${tx.commissionType}` : ''}
+                        {tx.operatorName ? ` (${tx.operatorName})` : ''}
                         {tx.toolName ? ` · ${tx.toolName}` : ''}
                         {tx.quantity ? ` · ${tx.quantity} পিস` : ''} · {formatDateDMY(tx.date)}
                       </p>
@@ -179,7 +204,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
 
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
                     <span
-                      className={`text-base font-bold tabular-nums ${
+                      className={`shrink-0 whitespace-nowrap text-base font-bold tabular-nums ${
                         isPositive ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >

@@ -18,13 +18,17 @@ import {
   DEFAULT_SAVINGS_FUNDS,
   DEFAULT_TOOL_NAMES,
   INVENTORY_CATEGORIES,
+  RECHARGE_COMMISSION_TYPES,
+  TELECOM_OPERATORS,
   applyBakiPayment,
   applyLoanRepayment,
+  calculateSavingsByFund,
   calculateTelecomSummary,
   createSeedBaki,
   createSeedInventory,
   createSeedLoans,
   createSeedSavings,
+  createSeedSavingsFunds,
   createSeedTransactions,
   deductInventoryStock,
   type BakiRecord,
@@ -33,7 +37,9 @@ import {
   type LoanInstallmentType,
   type LoanLenderType,
   type LoanRecord,
+  type RechargeCommissionType,
   type SavingsAction,
+  type SavingsFundItem,
   type SavingsRecord,
   type TelecomTx,
   type TelecomTxKind,
@@ -50,6 +56,7 @@ const TELECOM_TX_KEY = 'tanvir_telecom_transactions';
 const TELECOM_BAKI_KEY = 'tanvir_telecom_baki';
 const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
 const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
+const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
 
 type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings';
 
@@ -93,6 +100,9 @@ export default function TelecomApp() {
   const [savings, setSavings] = useState<SavingsRecord[]>(() =>
     loadStoredArray(TELECOM_SAVINGS_KEY, () => createSeedSavings(todayStr))
   );
+  const [savingsFunds, setSavingsFunds] = useState<SavingsFundItem[]>(() =>
+    loadStoredArray(TELECOM_SAVINGS_FUNDS_KEY, () => createSeedSavingsFunds())
+  );
 
   useEffect(() => {
     localStorage.setItem(TELECOM_INVENTORY_KEY, JSON.stringify(inventory));
@@ -119,6 +129,11 @@ export default function TelecomApp() {
     saveToCpanelDb(TELECOM_SAVINGS_KEY, savings);
   }, [savings]);
 
+  useEffect(() => {
+    localStorage.setItem(TELECOM_SAVINGS_FUNDS_KEY, JSON.stringify(savingsFunds));
+    saveToCpanelDb(TELECOM_SAVINGS_FUNDS_KEY, savingsFunds);
+  }, [savingsFunds]);
+
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToast({ text, type });
     setTimeout(() => setToast(null), 3200);
@@ -133,6 +148,8 @@ export default function TelecomApp() {
     amount: string;
     date: string;
     toolName: string;
+    commissionType: RechargeCommissionType;
+    operatorName: string;
     inventoryId: string;
     quantity: string;
     note: string;
@@ -142,6 +159,8 @@ export default function TelecomApp() {
     amount: '',
     date: todayStr,
     toolName: DEFAULT_TOOL_NAMES[0],
+    commissionType: RECHARGE_COMMISSION_TYPES[0],
+    operatorName: TELECOM_OPERATORS[0],
     inventoryId: '',
     quantity: '1',
     note: '',
@@ -216,12 +235,16 @@ export default function TelecomApp() {
   const [savingsModalOpen, setSavingsModalOpen] = useState(false);
   const [savingsForm, setSavingsForm] = useState<{
     fundName: string;
+    customFundName: string;
+    isCreatingNewFund: boolean;
     action: SavingsAction;
     amount: string;
     date: string;
     note: string;
   }>({
-    fundName: DEFAULT_SAVINGS_FUNDS[0],
+    fundName: savingsFunds[0]?.name || DEFAULT_SAVINGS_FUNDS[0],
+    customFundName: '',
+    isCreatingNewFund: false,
     action: 'deposit',
     amount: '',
     date: todayStr,
@@ -279,6 +302,8 @@ export default function TelecomApp() {
         amount: String(existing.amount),
         date: existing.date,
         toolName: existing.toolName || DEFAULT_TOOL_NAMES[0],
+        commissionType: existing.commissionType || RECHARGE_COMMISSION_TYPES[0],
+        operatorName: existing.operatorName || TELECOM_OPERATORS[0],
         inventoryId: '',
         quantity: String(existing.quantity || 1),
         note: existing.note || '',
@@ -287,10 +312,12 @@ export default function TelecomApp() {
       setEditingTxId(null);
       setTxForm({
         kind: defaultKind,
-        title: '',
+        title: defaultKind === 'recharge_income' ? RECHARGE_COMMISSION_TYPES[0] : '',
         amount: '',
         date: todayStr,
         toolName: DEFAULT_TOOL_NAMES[0],
+        commissionType: RECHARGE_COMMISSION_TYPES[0],
+        operatorName: TELECOM_OPERATORS[0],
         inventoryId: '',
         quantity: '1',
         note: '',
@@ -331,6 +358,7 @@ export default function TelecomApp() {
     }
 
     const isTools = txForm.kind === 'tools_income' || txForm.kind === 'tools_expense';
+    const isRecharge = txForm.kind === 'recharge_income';
     const categoryLabel =
       txForm.kind === 'income'
         ? inventoryId
@@ -340,7 +368,9 @@ export default function TelecomApp() {
           ? 'দৈনিক খরচ'
           : txForm.kind === 'tools_income'
             ? 'টুলস সার্ভিস'
-            : 'টুলস খরচ';
+            : txForm.kind === 'tools_expense'
+              ? 'টুলস খরচ'
+              : txForm.commissionType;
 
     if (editingTxId) {
       setTransactions((prev) =>
@@ -354,6 +384,8 @@ export default function TelecomApp() {
                 amount,
                 date: txForm.date,
                 toolName: isTools ? txForm.toolName.trim() : undefined,
+                commissionType: isRecharge ? txForm.commissionType : undefined,
+                operatorName: isRecharge ? txForm.operatorName : undefined,
                 note: txForm.note.trim(),
               }
             : tx
@@ -371,6 +403,8 @@ export default function TelecomApp() {
         unitCost,
         inventoryId,
         toolName: isTools ? txForm.toolName.trim() : undefined,
+        commissionType: isRecharge ? txForm.commissionType : undefined,
+        operatorName: isRecharge ? txForm.operatorName : undefined,
         date: txForm.date,
         note: txForm.note.trim(),
         createdAt: Date.now(),
@@ -661,20 +695,107 @@ export default function TelecomApp() {
     return true;
   };
 
+  const handleCreateSavingsFund = (rawName: string): boolean => {
+    const trimmed = rawName.trim();
+    if (!trimmed) {
+      showToast('সঞ্চয় খাতের নাম লিখুন।', 'error');
+      return false;
+    }
+    const exists = savingsFunds.some(
+      (f) => f.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      showToast('এই নামে একটি সঞ্চয় খাত ইতিমধ্যে রয়েছে।', 'error');
+      return false;
+    }
+    const newFund: SavingsFundItem = {
+      id: `sf-${Date.now()}`,
+      name: trimmed,
+      createdAt: Date.now(),
+    };
+    setSavingsFunds((prev) => [...prev, newFund]);
+    showToast(`নতুন সঞ্চয় খাত "${trimmed}" তৈরি হয়েছে।`);
+    return true;
+  };
+
+  const handleDeleteSavingsFund = (fundId: string, fundName: string) => {
+    const hasEntries = savings.some((s) => s.fundName.trim() === fundName.trim());
+    if (hasEntries) {
+      showToast('এই খাতে জমা/উত্তোলনের হিসাব রয়েছে; আগে এন্ট্রিগুলো মুছুন।', 'error');
+      return;
+    }
+    setSavingsFunds((prev) => prev.filter((f) => f.id !== fundId));
+    showToast(`সঞ্চয় খাত "${fundName}" মুছে ফেলা হয়েছে।`);
+  };
+
+  const openSavingsModal = (action: SavingsAction, defaultFundName?: string) => {
+    const firstFund =
+      defaultFundName || savingsFunds[0]?.name || DEFAULT_SAVINGS_FUNDS[0];
+    setSavingsForm({
+      fundName: firstFund,
+      customFundName: '',
+      isCreatingNewFund: false,
+      action,
+      amount: '',
+      date: todayStr,
+      note: '',
+    });
+    setSavingsModalOpen(true);
+  };
+
   const handleSaveSavings = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = Number(savingsForm.amount) || 0;
-    if (!savingsForm.fundName.trim() || amount <= 0) {
+    const targetFundName = savingsForm.isCreatingNewFund
+      ? savingsForm.customFundName.trim()
+      : savingsForm.fundName.trim();
+
+    if (!targetFundName || amount <= 0) {
       showToast('সঞ্চয় খাতের নাম ও সঠিক টাকার পরিমাণ দিন।', 'error');
       return;
     }
-    if (savingsForm.action === 'withdraw' && amount > summary.netSavingsBalance) {
-      showToast(`মোট সঞ্চয় ব্যালেন্সের (৳${summary.netSavingsBalance}) বেশি উত্তোলন করা যাবে না।`, 'error');
-      return;
+
+    const fundSummaries = calculateSavingsByFund(savings, savingsFunds);
+    const currentFundSummary = fundSummaries.find(
+      (f) => f.fundName.toLowerCase() === targetFundName.toLowerCase()
+    );
+    const currentFundBalance = currentFundSummary?.balance ?? 0;
+
+    if (savingsForm.action === 'withdraw') {
+      if (amount > currentFundBalance) {
+        showToast(
+          `"${targetFundName}" খাতে পর্যাপ্ত ব্যালেন্স নেই (বর্তমান ব্যালেন্স: ৳${currentFundBalance})।`,
+          'error'
+        );
+        return;
+      }
+      if (amount > summary.netSavingsBalance) {
+        showToast(
+          `মোট সঞ্চয় ব্যালেন্সের (৳${summary.netSavingsBalance}) বেশি উত্তোলন করা যাবে না।`,
+          'error'
+        );
+        return;
+      }
     }
+
+    let resolvedFundId = savingsFunds.find(
+      (f) => f.name.trim().toLowerCase() === targetFundName.toLowerCase()
+    )?.id;
+
+    if (!resolvedFundId) {
+      const createdFund: SavingsFundItem = {
+        id: `sf-${Date.now()}`,
+        name: targetFundName,
+        createdAt: Date.now(),
+      };
+      resolvedFundId = createdFund.id;
+      setSavingsFunds((prev) => [...prev, createdFund]);
+    }
+
     const rec: SavingsRecord = {
       id: `sav-${Date.now()}`,
-      fundName: savingsForm.fundName.trim(),
+      fundId: resolvedFundId,
+      fundName: targetFundName,
       action: savingsForm.action,
       amount,
       date: savingsForm.date,
@@ -684,7 +805,9 @@ export default function TelecomApp() {
     setSavings((prev) => [rec, ...prev]);
     setSavingsModalOpen(false);
     setSavingsForm({
-      fundName: DEFAULT_SAVINGS_FUNDS[0],
+      fundName: targetFundName,
+      customFundName: '',
+      isCreatingNewFund: false,
       action: 'deposit',
       amount: '',
       date: todayStr,
@@ -692,21 +815,14 @@ export default function TelecomApp() {
     });
     showToast(
       savingsForm.action === 'deposit'
-        ? `৳ ${amount.toLocaleString('en-US')} সঞ্চয় জমা হয়েছে।`
-        : `৳ ${amount.toLocaleString('en-US')} সঞ্চয় থেকে উত্তোলন হয়েছে।`
+        ? `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাতে জমা হয়েছে।`
+        : `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাত থেকে উত্তোলন হয়েছে।`
     );
   };
 
   const handleQuickAction = (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => {
     if (action === 'savings_deposit') {
-      setSavingsForm({
-        fundName: DEFAULT_SAVINGS_FUNDS[0],
-        action: 'deposit',
-        amount: '',
-        date: todayStr,
-        note: '',
-      });
-      setSavingsModalOpen(true);
+      openSavingsModal('deposit');
     } else if (action === 'baki_add') {
       setBakiModalOpen(true);
     } else {
@@ -909,16 +1025,10 @@ export default function TelecomApp() {
         {activeTab === 'savings' && (
           <TelecomSavingsTab
             savings={savings}
-            onAddSavings={(action) => {
-              setSavingsForm({
-                fundName: DEFAULT_SAVINGS_FUNDS[0],
-                action,
-                amount: '',
-                date: todayStr,
-                note: '',
-              });
-              setSavingsModalOpen(true);
-            }}
+            savingsFunds={savingsFunds}
+            onAddSavings={(action, defaultFundName) => openSavingsModal(action, defaultFundName)}
+            onCreateFund={handleCreateSavingsFund}
+            onDeleteFund={handleDeleteSavingsFund}
             onDeleteSavings={(id) => {
               setSavings((prev) => prev.filter((s) => s.id !== id));
               showToast('সঞ্চয় রেকর্ড মুছে ফেলা হয়েছে।');
@@ -957,7 +1067,7 @@ export default function TelecomApp() {
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-lg font-bold text-slate-900">
-                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / খরচ / টুলস এন্ট্রি'}
+                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / রিচার্জ / খরচ / টুলস'}
               </h3>
               <button
                 type="button"
@@ -977,16 +1087,22 @@ export default function TelecomApp() {
                 <select
                   id="tx-kind"
                   value={txForm.kind}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextKind = e.target.value as TelecomTxKind;
                     setTxForm((prev) => ({
                       ...prev,
-                      kind: e.target.value as TelecomTxKind,
+                      kind: nextKind,
                       inventoryId: '',
-                    }))
-                  }
+                      title:
+                        nextKind === 'recharge_income' && !prev.title.trim()
+                          ? prev.commissionType
+                          : prev.title,
+                    }));
+                  }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
                 >
                   <option value="income">দৈনিক আয় (+)</option>
+                  <option value="recharge_income">রিচার্জ ও কমিশন আয় (+)</option>
                   <option value="expense">দৈনিক খরচ (-)</option>
                   <option value="tools_income">টুলস থেকে আয় (+)</option>
                   <option value="tools_expense">টুলস ক্রেডিট / খরচ (-)</option>
@@ -1045,6 +1161,59 @@ export default function TelecomApp() {
                       }}
                       className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold tabular-nums disabled:opacity-50"
                     />
+                  </div>
+                </div>
+              )}
+
+              {txForm.kind === 'recharge_income' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="tx-comm-type" className="block text-xs font-semibold text-slate-700">
+                      কমিশনের ধরন
+                    </label>
+                    <select
+                      id="tx-comm-type"
+                      value={txForm.commissionType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as RechargeCommissionType;
+                        setTxForm((prev) => {
+                          const wasAutoTitle =
+                            !prev.title.trim() ||
+                            RECHARGE_COMMISSION_TYPES.includes(prev.title.trim() as RechargeCommissionType);
+                          return {
+                            ...prev,
+                            commissionType: nextType,
+                            title: wasAutoTitle ? nextType : prev.title,
+                          };
+                        });
+                      }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                    >
+                      {RECHARGE_COMMISSION_TYPES.map((ct) => (
+                        <option key={ct} value={ct}>
+                          {ct}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tx-operator" className="block text-xs font-semibold text-slate-700">
+                      অপারেটর
+                    </label>
+                    <select
+                      id="tx-operator"
+                      value={txForm.operatorName}
+                      onChange={(e) =>
+                        setTxForm((prev) => ({ ...prev, operatorName: e.target.value }))
+                      }
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                    >
+                      {TELECOM_OPERATORS.map((op) => (
+                        <option key={op} value={op}>
+                          {op}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               )}
@@ -1806,23 +1975,55 @@ export default function TelecomApp() {
               </div>
 
               <div>
-                <label htmlFor="sav-fund" className="block text-xs font-semibold text-slate-700">
-                  সঞ্চয় খাত / ফান্ড
-                </label>
-                <input
-                  id="sav-fund"
-                  list="savings-fund-suggestions"
-                  type="text"
-                  required
-                  value={savingsForm.fundName}
-                  onChange={(e) => setSavingsForm((prev) => ({ ...prev, fundName: e.target.value }))}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
-                />
-                <datalist id="savings-fund-suggestions">
-                  {DEFAULT_SAVINGS_FUNDS.map((f) => (
-                    <option key={f} value={f} />
-                  ))}
-                </datalist>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="sav-fund" className="block text-xs font-semibold text-slate-700">
+                    সঞ্চয়ের খাত / ফান্ড নির্বাচন করুন
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSavingsForm((prev) => ({
+                        ...prev,
+                        isCreatingNewFund: !prev.isCreatingNewFund,
+                        customFundName: '',
+                      }))
+                    }
+                    className="text-xs font-semibold text-sky-700 hover:underline"
+                  >
+                    {savingsForm.isCreatingNewFund
+                      ? 'বিদ্যমান খাত বাছুন'
+                      : '+ নতুন খাত তৈরি করুন'}
+                  </button>
+                </div>
+
+                {savingsForm.isCreatingNewFund ? (
+                  <input
+                    id="sav-fund"
+                    type="text"
+                    required
+                    value={savingsForm.customFundName}
+                    onChange={(e) =>
+                      setSavingsForm((prev) => ({ ...prev, customFundName: e.target.value }))
+                    }
+                    placeholder="নতুন সঞ্চয় খাতের নাম লিখুন..."
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-sky-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-sky-600"
+                  />
+                ) : (
+                  <select
+                    id="sav-fund"
+                    value={savingsForm.fundName}
+                    onChange={(e) =>
+                      setSavingsForm((prev) => ({ ...prev, fundName: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                  >
+                    {calculateSavingsByFund(savings, savingsFunds).map((f) => (
+                      <option key={f.id || f.fundName} value={f.fundName}>
+                        {f.fundName} (ব্যালেন্স: ৳{f.balance.toLocaleString('en-US')})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">

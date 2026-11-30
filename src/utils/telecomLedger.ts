@@ -16,7 +16,18 @@ export interface InventoryItem {
   updatedAt: number;
 }
 
-export type TelecomTxKind = 'income' | 'expense' | 'tools_income' | 'tools_expense';
+export type TelecomTxKind =
+  | 'income'
+  | 'expense'
+  | 'tools_income'
+  | 'tools_expense'
+  | 'recharge_income';
+
+export type RechargeCommissionType =
+  | 'অফার বিক্রয়ের কমিশন'
+  | 'কোম্পানি থেকে প্রাপ্ত কমিশন'
+  | 'সিম বিক্রয়ের কমিশন'
+  | 'সাধারণ রিচার্জ কমিশন';
 
 export interface TelecomTx {
   id: string;
@@ -28,6 +39,8 @@ export interface TelecomTx {
   unitCost?: number;
   inventoryId?: string;
   toolName?: string;
+  commissionType?: RechargeCommissionType;
+  operatorName?: string;
   date: string; // YYYY-MM-DD
   note?: string;
   createdAt: number;
@@ -79,8 +92,15 @@ export interface LoanRecord {
 
 export type SavingsAction = 'deposit' | 'withdraw';
 
+export interface SavingsFundItem {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface SavingsRecord {
   id: string;
+  fundId?: string;
   fundName: string;
   action: SavingsAction;
   amount: number;
@@ -94,6 +114,11 @@ export interface TelecomSummary {
   toolsIncome: number;
   toolsExpense: number;
   toolsNetProfit: number;
+  rechargeIncome: number;
+  rechargeOfferCommission: number;
+  rechargeCompanyCommission: number;
+  rechargeSimCommission: number;
+  rechargeRegularCommission: number;
   totalSalesAndToolsIncome: number;
   dailyExpense: number;
   totalBusinessExpense: number;
@@ -116,6 +141,7 @@ export interface TelecomSummary {
 }
 
 export interface SavingsFundSummary {
+  id?: string;
   fundName: string;
   deposited: number;
   withdrawn: number;
@@ -128,6 +154,22 @@ export const INVENTORY_CATEGORIES: InventoryCategory[] = [
   'মোবাইল ও গ্যাজেট',
   'সার্ভিস পার্টস',
   'অন্যান্য',
+];
+
+export const RECHARGE_COMMISSION_TYPES: RechargeCommissionType[] = [
+  'অফার বিক্রয়ের কমিশন',
+  'কোম্পানি থেকে প্রাপ্ত কমিশন',
+  'সিম বিক্রয়ের কমিশন',
+  'সাধারণ রিচার্জ কমিশন',
+];
+
+export const TELECOM_OPERATORS = [
+  'গ্রামীণফোন (GP)',
+  'রবি (Robi)',
+  'এয়ারটেল (Airtel)',
+  'বাংলালিংক (BL)',
+  'টেলিটক (Teletalk)',
+  'সকল অপারেটর',
 ];
 
 export const DEFAULT_TOOL_NAMES = [
@@ -143,9 +185,19 @@ export const DEFAULT_SAVINGS_FUNDS = [
   'দোকান সেভিংস ফান্ড',
   'ব্যাংক ডিপিএস',
   'জরুরি ব্যবসা তহবিল',
+  'স্টক বৃদ্ধির সঞ্চয়',
 ];
 
-export function createSeedInventory(todayStr: string): InventoryItem[] {
+export function createSeedSavingsFunds(): SavingsFundItem[] {
+  const now = Date.now();
+  return DEFAULT_SAVINGS_FUNDS.map((name, idx) => ({
+    id: `sf-${idx + 1}`,
+    name,
+    createdAt: now - (DEFAULT_SAVINGS_FUNDS.length - idx) * 1000,
+  }));
+}
+
+export function createSeedInventory(_todayStr: string): InventoryItem[] {
   const now = Date.now();
   return [
     {
@@ -206,6 +258,30 @@ export function createSeedTransactions(todayStr: string): TelecomTx[] {
       date: todayStr,
       note: 'ক্যাশ পেমেন্ট',
       createdAt: now - 1800000,
+    },
+    {
+      id: 'tx-5',
+      kind: 'recharge_income',
+      title: 'ড্রাইভ প্যাক ও অফার বিক্রি কমিশন',
+      category: 'অফার বিক্রয়ের কমিশন',
+      commissionType: 'অফার বিক্রয়ের কমিশন',
+      operatorName: 'গ্রামীণফোন (GP)',
+      amount: 450,
+      date: todayStr,
+      note: 'দৈনিক ড্রাইভ অফার কমিশন',
+      createdAt: now - 2400000,
+    },
+    {
+      id: 'tx-6',
+      kind: 'recharge_income',
+      title: 'সিম অ্যাক্টিভেশন ও বিক্রি কমিশন',
+      category: 'সিম বিক্রয়ের কমিশন',
+      commissionType: 'সিম বিক্রয়ের কমিশন',
+      operatorName: 'রবি (Robi)',
+      amount: 350,
+      date: todayStr,
+      note: 'নতুন সিম বিক্রি কমিশন',
+      createdAt: now - 3000000,
     },
     {
       id: 'tx-2',
@@ -295,6 +371,7 @@ export function createSeedSavings(todayStr: string): SavingsRecord[] {
   return [
     {
       id: 'sav-1',
+      fundId: 'sf-1',
       fundName: 'দোকান সেভিংস ফান্ড',
       action: 'deposit',
       amount: 2000,
@@ -311,7 +388,7 @@ export function calculateTelecomSummary(params: {
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
-  dateFilter?: string; // if provided (e.g. todayStr), scopes income/expense/tools to that date while keeping balances accurate
+  dateFilter?: string;
 }): TelecomSummary {
   const { inventory, transactions, bakiRecords, loans, savings, dateFilter } = params;
 
@@ -323,17 +400,39 @@ export function calculateTelecomSummary(params: {
   let toolsIncome = 0;
   let toolsExpense = 0;
   let dailyExpense = 0;
+  let rechargeIncome = 0;
+  let rechargeOfferCommission = 0;
+  let rechargeCompanyCommission = 0;
+  let rechargeSimCommission = 0;
+  let rechargeRegularCommission = 0;
 
   for (const tx of scopedTxs) {
     const amt = Math.max(0, Number(tx.amount) || 0);
-    if (tx.kind === 'income') dailyIncome += amt;
-    else if (tx.kind === 'tools_income') toolsIncome += amt;
-    else if (tx.kind === 'tools_expense') toolsExpense += amt;
-    else if (tx.kind === 'expense') dailyExpense += amt;
+    if (tx.kind === 'income') {
+      dailyIncome += amt;
+    } else if (tx.kind === 'tools_income') {
+      toolsIncome += amt;
+    } else if (tx.kind === 'tools_expense') {
+      toolsExpense += amt;
+    } else if (tx.kind === 'expense') {
+      dailyExpense += amt;
+    } else if (tx.kind === 'recharge_income') {
+      rechargeIncome += amt;
+      if (tx.commissionType === 'অফার বিক্রয়ের কমিশন') {
+        rechargeOfferCommission += amt;
+      } else if (tx.commissionType === 'কোম্পানি থেকে প্রাপ্ত কমিশন') {
+        rechargeCompanyCommission += amt;
+      } else if (tx.commissionType === 'সিম বিক্রয়ের কমিশন') {
+        rechargeSimCommission += amt;
+      } else {
+        rechargeRegularCommission += amt;
+      }
+    }
   }
 
   let allTimeIncome = 0;
   let allTimeToolsIncome = 0;
+  let allTimeRechargeIncome = 0;
   let allTimeToolsExpense = 0;
   let allTimeExpense = 0;
 
@@ -341,6 +440,7 @@ export function calculateTelecomSummary(params: {
     const amt = Math.max(0, Number(tx.amount) || 0);
     if (tx.kind === 'income') allTimeIncome += amt;
     else if (tx.kind === 'tools_income') allTimeToolsIncome += amt;
+    else if (tx.kind === 'recharge_income') allTimeRechargeIncome += amt;
     else if (tx.kind === 'tools_expense') allTimeToolsExpense += amt;
     else if (tx.kind === 'expense') allTimeExpense += amt;
   }
@@ -386,10 +486,11 @@ export function calculateTelecomSummary(params: {
   }
   const netSavingsBalance = totalSavingsDeposited - totalSavingsWithdrawn;
 
-  // Real Cash-in-Hand across all capital, operations, baki recovery, loans, and savings transfers
+  // Real Cash-in-Hand across all operations, recharge commissions, baki recovery, loans, and savings transfers
   const cashInflows =
     allTimeIncome +
     allTimeToolsIncome +
+    allTimeRechargeIncome +
     totalBakiCollected +
     totalLoanTaken +
     totalSavingsWithdrawn;
@@ -402,7 +503,7 @@ export function calculateTelecomSummary(params: {
 
   const cashInHand = cashInflows - cashOutflows;
 
-  const totalSalesAndToolsIncome = dailyIncome + toolsIncome;
+  const totalSalesAndToolsIncome = dailyIncome + toolsIncome + rechargeIncome;
   const totalBusinessExpense = dailyExpense + toolsExpense;
   const toolsNetProfit = toolsIncome - toolsExpense;
   const operatingProfit = totalSalesAndToolsIncome - totalBusinessExpense;
@@ -412,6 +513,11 @@ export function calculateTelecomSummary(params: {
     toolsIncome,
     toolsExpense,
     toolsNetProfit,
+    rechargeIncome,
+    rechargeOfferCommission,
+    rechargeCompanyCommission,
+    rechargeSimCommission,
+    rechargeRegularCommission,
     totalSalesAndToolsIncome,
     dailyExpense,
     totalBusinessExpense,
@@ -434,11 +540,28 @@ export function calculateTelecomSummary(params: {
   };
 }
 
-export function calculateSavingsByFund(savings: SavingsRecord[]): SavingsFundSummary[] {
+export function calculateSavingsByFund(
+  savings: SavingsRecord[],
+  funds: SavingsFundItem[] = []
+): SavingsFundSummary[] {
   const map = new Map<string, SavingsFundSummary>();
+
+  for (const f of funds) {
+    const name = f.name.trim();
+    if (!name) continue;
+    map.set(name, {
+      id: f.id,
+      fundName: name,
+      deposited: 0,
+      withdrawn: 0,
+      balance: 0,
+    });
+  }
+
   for (const s of savings) {
     const name = (s.fundName || 'সাধারণ সঞ্চয়').trim();
     const existing = map.get(name) || {
+      id: s.fundId,
       fundName: name,
       deposited: 0,
       withdrawn: 0,
@@ -453,6 +576,7 @@ export function calculateSavingsByFund(savings: SavingsRecord[]): SavingsFundSum
     existing.balance = existing.deposited - existing.withdrawn;
     map.set(name, existing);
   }
+
   return Array.from(map.values());
 }
 

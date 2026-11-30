@@ -526,12 +526,17 @@ function initMysqlTables($conn) {
       `unit_cost` decimal(10,2) DEFAULT NULL,
       `inventory_id` varchar(64) DEFAULT NULL,
       `tool_name` varchar(128) DEFAULT NULL,
+      `commission_type` varchar(128) DEFAULT NULL,
+      `operator_name` varchar(64) DEFAULT NULL,
       `entry_date` varchar(32) NOT NULL,
       `note` text,
       `created_at_ms` bigint(20) DEFAULT NULL,
       `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    ensureColumn($conn, 'telecom_transactions', 'commission_type', "varchar(128) DEFAULT NULL");
+    ensureColumn($conn, 'telecom_transactions', 'operator_name', "varchar(64) DEFAULT NULL");
 
     $conn->query("CREATE TABLE IF NOT EXISTS `telecom_baki` (
       `id` varchar(64) NOT NULL,
@@ -564,8 +569,17 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_savings_funds` (
+      `id` varchar(64) NOT NULL,
+      `name` varchar(255) NOT NULL,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
     $conn->query("CREATE TABLE IF NOT EXISTS `telecom_savings` (
       `id` varchar(64) NOT NULL,
+      `fund_id` varchar(64) DEFAULT NULL,
       `fund_name` varchar(255) NOT NULL,
       `action` enum('deposit','withdraw') NOT NULL DEFAULT 'deposit',
       `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
@@ -575,6 +589,8 @@ function initMysqlTables($conn) {
       `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    ensureColumn($conn, 'telecom_savings', 'fund_id', "varchar(64) DEFAULT NULL");
 }
 
 function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
@@ -774,11 +790,13 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $uCost = isset($tx['unitCost']) && $tx['unitCost'] !== '' ? floatval($tx['unitCost']) : 'NULL';
             $invId = isset($tx['inventoryId']) ? "'" . $conn->real_escape_string((string)$tx['inventoryId']) . "'" : 'NULL';
             $tool = isset($tx['toolName']) ? "'" . $conn->real_escape_string((string)$tx['toolName']) . "'" : 'NULL';
+            $commType = isset($tx['commissionType']) && $tx['commissionType'] !== '' ? "'" . $conn->real_escape_string((string)$tx['commissionType']) . "'" : 'NULL';
+            $opName = isset($tx['operatorName']) && $tx['operatorName'] !== '' ? "'" . $conn->real_escape_string((string)$tx['operatorName']) . "'" : 'NULL';
             $eDate = $conn->real_escape_string((string)($tx['date'] ?? date('Y-m-d')));
             $note = $conn->real_escape_string((string)($tx['note'] ?? ''));
             $cMs = isset($tx['createdAt']) ? intval($tx['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`entry_date`,`note`,`created_at_ms`)
-                VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,'$eDate','$note',$cMs)");
+            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`commission_type`,`operator_name`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,$commType,$opName,'$eDate','$note',$cMs)");
         }
     } elseif ($rawKey === 'tanvir_telecom_baki') {
         $execSql("DELETE FROM `telecom_baki`");
@@ -815,19 +833,30 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $execSql("REPLACE INTO `telecom_loans` (`id`,`lender_name`,`lender_type`,`principal_amount`,`total_payable`,`paid_amount`,`installment_type`,`start_date`,`note`,`repayments_json`,`created_at_ms`)
                 VALUES ('$id','$lName','$lType',$prin,$pay,$paid,'$inst','$sDate','$note','$rJson',$cMs)");
         }
+    } elseif ($rawKey === 'tanvir_telecom_savings_funds') {
+        $execSql("DELETE FROM `telecom_savings_funds`");
+        foreach ($parsed as $sf) {
+            if (!is_array($sf)) continue;
+            $id = $conn->real_escape_string((string)($sf['id'] ?? ('sf-' . uniqid())));
+            $name = $conn->real_escape_string((string)($sf['name'] ?? ''));
+            $cMs = isset($sf['createdAt']) ? intval($sf['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_savings_funds` (`id`,`name`,`created_at_ms`)
+                VALUES ('$id','$name',$cMs)");
+        }
     } elseif ($rawKey === 'tanvir_telecom_savings') {
         $execSql("DELETE FROM `telecom_savings`");
         foreach ($parsed as $s) {
             if (!is_array($s)) continue;
             $id = $conn->real_escape_string((string)($s['id'] ?? ('sav-' . uniqid())));
+            $fId = isset($s['fundId']) && $s['fundId'] !== '' ? "'" . $conn->real_escape_string((string)$s['fundId']) . "'" : 'NULL';
             $fName = $conn->real_escape_string((string)($s['fundName'] ?? ''));
             $act = ($s['action'] ?? 'deposit') === 'withdraw' ? 'withdraw' : 'deposit';
             $amt = floatval($s['amount'] ?? 0);
             $eDate = $conn->real_escape_string((string)($s['date'] ?? date('Y-m-d')));
             $note = $conn->real_escape_string((string)($s['note'] ?? ''));
             $cMs = isset($s['createdAt']) ? intval($s['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_savings` (`id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
-                VALUES ('$id','$fName','$act',$amt,'$eDate','$note',$cMs)");
+            $execSql("REPLACE INTO `telecom_savings` (`id`,`fund_id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id',$fId,'$fName','$act',$amt,'$eDate','$note',$cMs)");
         }
     }
 
@@ -1037,9 +1066,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'load' || $action === '
             'salma_personal_ledger'       => 'personal_ledger',
             'tanvir_telecom_inventory'    => 'telecom_inventory',
             'tanvir_telecom_transactions' => 'telecom_transactions',
-            'tanvir_telecom_baki'         => 'telecom_baki',
-            'tanvir_telecom_loans'        => 'telecom_loans',
-            'tanvir_telecom_savings'      => 'telecom_savings',
+            'tanvir_telecom_baki'          => 'telecom_baki',
+            'tanvir_telecom_loans'         => 'telecom_loans',
+            'tanvir_telecom_savings_funds' => 'telecom_savings_funds',
+            'tanvir_telecom_savings'       => 'telecom_savings',
         ];
         $tableCounts = [];
         $syncErrors = [];

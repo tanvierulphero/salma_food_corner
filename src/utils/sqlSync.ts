@@ -30,7 +30,8 @@ export const SYNCED_KEYS = new Set([
   'tanvir_telecom_transactions',
   'tanvir_telecom_baki',
   'tanvir_telecom_loans',
-  'tanvir_telecom_savings'
+  'tanvir_telecom_savings',
+  'tanvir_telecom_savings_funds'
 ]);
 
 const SYNC_META_STORAGE_KEY = 'salma_sync_meta_ts';
