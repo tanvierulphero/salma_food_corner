@@ -10,6 +10,7 @@ import {
   Users,
   Wrench,
   AlertTriangle,
+  Printer,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
 import type { TelecomSummary, TelecomTx, TelecomTxKind } from '../../utils/telecomLedger';
@@ -28,6 +29,7 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   tools_income: 'টুলস আয়',
   tools_expense: 'টুলস খরচ',
   recharge_income: 'রিচার্জ কমিশন',
+  service_income: 'দোকানের সার্ভিস',
 };
 
 export const TelecomDashboardTab: React.FC<Props> = ({
@@ -64,6 +66,14 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              onClick={() => onQuickAction('service_income')}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 active:scale-[0.98]"
+            >
+              <Printer className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">সার্ভিস আয়</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onQuickAction('recharge_income')}
               className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-500 active:scale-[0.98]"
             >
@@ -89,7 +99,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onQuickAction('savings_deposit')}
-              className="col-span-2 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98] sm:col-span-1"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98]"
             >
               <PiggyBank className="h-4 w-4 shrink-0 text-sky-400" />
               <span className="whitespace-nowrap">সঞ্চয় জমা</span>
@@ -105,13 +115,13 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           onClick={() => onNavigateTab('ledger')}
           className="flex min-h-[44px] flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-emerald-300"
         >
-          <span className="text-xs font-medium text-slate-500">মোট আয় (রিচার্জ ও টুলসসহ)</span>
+          <span className="text-xs font-medium text-slate-500">মোট আয় (সার্ভিস ও রিচার্জসহ)</span>
           <span className="mt-2 text-lg font-bold text-emerald-700 tabular-nums sm:text-xl">
             ৳ {summary.totalSalesAndToolsIncome.toLocaleString('en-US')}
           </span>
           <span className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            রিচার্জ: ৳ {summary.rechargeIncome.toLocaleString('en-US')} · টুলস: ৳{' '}
-            {summary.toolsIncome.toLocaleString('en-US')}
+            সার্ভিস: ৳ {summary.serviceIncome.toLocaleString('en-US')} · রিচার্জ: ৳{' '}
+            {summary.rechargeIncome.toLocaleString('en-US')}
           </span>
         </button>
 
@@ -205,9 +215,71 @@ export const TelecomDashboardTab: React.FC<Props> = ({
         </button>
       </section>
 
-      {/* Two-column summary on Desktop: Recharge & Tools Breakdown + Recent Ledger */}
+      {/* Two-column summary on Desktop: Service, Recharge & Tools Breakdown + Recent Ledger */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-4">
+          {/* Shop Service Income Highlight */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">দোকানের সার্ভিস হতে আয়</h2>
+              <Printer className="h-4 w-4 text-indigo-600" />
+            </div>
+            <div className="mt-3 divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">ফটোকপি</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.servicePhotocopy.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">ডকুমেন্ট প্রিন্ট</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.servicePrint.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">ছবি</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.servicePhoto.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">অনলাইন আবেদন</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.serviceOnlineApp.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-600">মোবাইল সার্ভিস</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                  + ৳ {summary.serviceMobileService.toLocaleString('en-US')}
+                </span>
+              </div>
+              {summary.serviceOther > 0 && (
+                <div className="flex items-center justify-between gap-2 py-2">
+                  <span className="text-slate-600">অন্যান্য সার্ভিস</span>
+                  <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
+                    + ৳ {summary.serviceOther.toLocaleString('en-US')}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <span className="font-semibold text-slate-900">মোট সার্ভিস আয়</span>
+                <span className="shrink-0 whitespace-nowrap text-base font-bold text-indigo-700 tabular-nums">
+                  ৳ {summary.serviceIncome.toLocaleString('en-US')}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onQuickAction('service_income')}
+              className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
+            >
+              <Plus className="h-4 w-4" />
+              <span>সার্ভিস আয় যোগ করুন</span>
+            </button>
+          </section>
+
           {/* Recharge Commission Highlight */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
@@ -314,11 +386,12 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             </div>
           ) : (
             <div className="mt-3 divide-y divide-slate-100">
-              {recentTransactions.slice(0, 7).map((tx) => {
+              {recentTransactions.slice(0, 10).map((tx) => {
                 const isPositive =
                   tx.kind === 'income' ||
                   tx.kind === 'tools_income' ||
-                  tx.kind === 'recharge_income';
+                  tx.kind === 'recharge_income' ||
+                  tx.kind === 'service_income';
                 return (
                   <div
                     key={tx.id}
@@ -342,6 +415,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
                         <p className="truncate text-sm font-semibold text-slate-900">{tx.title}</p>
                         <p className="truncate text-xs text-slate-500">
                           {KIND_LABELS[tx.kind]}
+                          {tx.serviceType ? ` · ${tx.serviceType}` : ''}
                           {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                           {tx.operatorName ? ` (${tx.operatorName})` : ''}
                           {tx.toolName ? ` · ${tx.toolName}` : ''} · {formatDateDMY(tx.date)}

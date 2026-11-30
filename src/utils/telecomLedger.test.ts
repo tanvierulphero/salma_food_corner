@@ -8,6 +8,7 @@ import {
   deductInventoryStock,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
+  SHOP_SERVICE_TYPES,
   type BakiRecord,
   type InventoryItem,
   type LoanRecord,
@@ -16,14 +17,25 @@ import {
   type TelecomTx,
 } from './telecomLedger';
 
-test('inventory categories and recharge commission types exclude MFS', () => {
-  const joined = [...INVENTORY_CATEGORIES, ...RECHARGE_COMMISSION_TYPES].join(' ').toLowerCase();
+test('inventory categories, recharge commissions, and shop services exclude MFS', () => {
+  const joined = [
+    ...INVENTORY_CATEGORIES,
+    ...RECHARGE_COMMISSION_TYPES,
+    ...SHOP_SERVICE_TYPES,
+  ]
+    .join(' ')
+    .toLowerCase();
   assert.equal(joined.includes('mfs'), false);
   assert.equal(joined.includes('বিকাশ'), false);
   assert.equal(joined.includes('নগদ'), false);
   assert.equal(RECHARGE_COMMISSION_TYPES.includes('অফার বিক্রয়ের কমিশন'), true);
   assert.equal(RECHARGE_COMMISSION_TYPES.includes('কোম্পানি থেকে প্রাপ্ত কমিশন'), true);
   assert.equal(RECHARGE_COMMISSION_TYPES.includes('সিম বিক্রয়ের কমিশন'), true);
+  assert.equal(SHOP_SERVICE_TYPES.includes('ফটোকপি'), true);
+  assert.equal(SHOP_SERVICE_TYPES.includes('ডকুমেন্ট প্রিন্ট'), true);
+  assert.equal(SHOP_SERVICE_TYPES.includes('ছবি'), true);
+  assert.equal(SHOP_SERVICE_TYPES.includes('অনলাইন আবেদন'), true);
+  assert.equal(SHOP_SERVICE_TYPES.includes('মোবাইল সার্ভিস'), true);
 });
 
 test('inventory stock deduction validates stock and decrements accurately', () => {
@@ -92,7 +104,7 @@ test('baki payment and loan repayment enforce remaining cap and update balances'
   assert.equal(paidLoan.updatedLoans[0].paidAmount, 5000);
 });
 
-test('summary calculates recharge commissions, tools profit, baki, loan, multiple savings funds, and cash in hand', () => {
+test('summary calculates shop services, recharge commissions, tools profit, baki, loan, multiple savings funds, and cash in hand', () => {
   const inventory: InventoryItem[] = [
     {
       id: 'i1',
@@ -113,6 +125,11 @@ test('summary calculates recharge commissions, tools profit, baki, loan, multipl
     { id: 't5', kind: 'recharge_income', title: 'GP Offer', category: 'অফার বিক্রয়ের কমিশন', commissionType: 'অফার বিক্রয়ের কমিশন', amount: 300, date: '2026-11-30', createdAt: 5 },
     { id: 't6', kind: 'recharge_income', title: 'Robi Target', category: 'কোম্পানি থেকে প্রাপ্ত কমিশন', commissionType: 'কোম্পানি থেকে প্রাপ্ত কমিশন', amount: 500, date: '2026-11-30', createdAt: 6 },
     { id: 't7', kind: 'recharge_income', title: 'BL SIM', category: 'সিম বিক্রয়ের কমিশন', commissionType: 'সিম বিক্রয়ের কমিশন', amount: 200, date: '2026-11-30', createdAt: 7 },
+    { id: 't8', kind: 'service_income', title: 'ফটোকপি', category: 'ফটোকপি', serviceType: 'ফটোকপি', amount: 150, date: '2026-11-30', createdAt: 8 },
+    { id: 't9', kind: 'service_income', title: 'ডকুমেন্ট প্রিন্ট', category: 'ডকুমেন্ট প্রিন্ট', serviceType: 'ডকুমেন্ট প্রিন্ট', amount: 100, date: '2026-11-30', createdAt: 9 },
+    { id: 't10', kind: 'service_income', title: 'পাসপোর্ট ছবি', category: 'ছবি', serviceType: 'ছবি', amount: 120, date: '2026-11-30', createdAt: 10 },
+    { id: 't11', kind: 'service_income', title: 'কলেজ ভর্তি আবেদন', category: 'অনলাইন আবেদন', serviceType: 'অনলাইন আবেদন', amount: 230, date: '2026-11-30', createdAt: 11 },
+    { id: 't12', kind: 'service_income', title: 'মোবাইল স্পিকার সার্ভিস', category: 'মোবাইল সার্ভিস', serviceType: 'মোবাইল সার্ভিস', amount: 400, date: '2026-11-30', createdAt: 12 },
   ];
   const bakiRecords: BakiRecord[] = [
     { id: 'b1', customerName: 'A', phone: '017', description: 'Part', totalAmount: 1000, paidAmount: 400, date: '2026-11-30', payments: [], createdAt: 1 },
@@ -145,15 +162,21 @@ test('summary calculates recharge commissions, tools profit, baki, loan, multipl
   assert.equal(summary.rechargeOfferCommission, 300);
   assert.equal(summary.rechargeCompanyCommission, 500);
   assert.equal(summary.rechargeSimCommission, 200);
-  assert.equal(summary.totalSalesAndToolsIncome, 2800);
+  assert.equal(summary.serviceIncome, 1000);
+  assert.equal(summary.servicePhotocopy, 150);
+  assert.equal(summary.servicePrint, 100);
+  assert.equal(summary.servicePhoto, 120);
+  assert.equal(summary.serviceOnlineApp, 230);
+  assert.equal(summary.serviceMobileService, 400);
+  assert.equal(summary.totalSalesAndToolsIncome, 3800);
   assert.equal(summary.dailyExpense, 400);
   assert.equal(summary.inventoryCostValue, 800);
   assert.equal(summary.lowStockCount, 1);
   assert.equal(summary.totalBakiRemaining, 600);
   assert.equal(summary.totalLoanRemaining, 4000);
   assert.equal(summary.netSavingsBalance, 1000);
-  // Cash in hand = (1000 + 800 + 1000 + 400 + 5000 + 200) - (400 + 200 + 1500 + 1200) = 8400 - 3300 = 5100
-  assert.equal(summary.cashInHand, 5100);
+  // Cash in hand = (1000 + 800 + 1000 + 1000 + 400 + 5000 + 200) - (400 + 200 + 1500 + 1200) = 9400 - 3300 = 6100
+  assert.equal(summary.cashInHand, 6100);
 
   const funds = calculateSavingsByFund(savings, fundsList);
   assert.equal(funds.length, 2);

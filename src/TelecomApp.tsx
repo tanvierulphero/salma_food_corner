@@ -19,6 +19,7 @@ import {
   DEFAULT_TOOL_NAMES,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
+  SHOP_SERVICE_TYPES,
   TELECOM_OPERATORS,
   applyBakiPayment,
   applyLoanRepayment,
@@ -41,6 +42,7 @@ import {
   type SavingsAction,
   type SavingsFundItem,
   type SavingsRecord,
+  type ShopServiceType,
   type TelecomTx,
   type TelecomTxKind,
 } from './utils/telecomLedger';
@@ -150,6 +152,7 @@ export default function TelecomApp() {
     toolName: string;
     commissionType: RechargeCommissionType;
     operatorName: string;
+    serviceType: ShopServiceType;
     inventoryId: string;
     quantity: string;
     note: string;
@@ -161,6 +164,7 @@ export default function TelecomApp() {
     toolName: DEFAULT_TOOL_NAMES[0],
     commissionType: RECHARGE_COMMISSION_TYPES[0],
     operatorName: TELECOM_OPERATORS[0],
+    serviceType: SHOP_SERVICE_TYPES[0],
     inventoryId: '',
     quantity: '1',
     note: '',
@@ -304,6 +308,7 @@ export default function TelecomApp() {
         toolName: existing.toolName || DEFAULT_TOOL_NAMES[0],
         commissionType: existing.commissionType || RECHARGE_COMMISSION_TYPES[0],
         operatorName: existing.operatorName || TELECOM_OPERATORS[0],
+        serviceType: existing.serviceType || SHOP_SERVICE_TYPES[0],
         inventoryId: '',
         quantity: String(existing.quantity || 1),
         note: existing.note || '',
@@ -312,12 +317,18 @@ export default function TelecomApp() {
       setEditingTxId(null);
       setTxForm({
         kind: defaultKind,
-        title: defaultKind === 'recharge_income' ? RECHARGE_COMMISSION_TYPES[0] : '',
+        title:
+          defaultKind === 'recharge_income'
+            ? RECHARGE_COMMISSION_TYPES[0]
+            : defaultKind === 'service_income'
+              ? SHOP_SERVICE_TYPES[0]
+              : '',
         amount: '',
         date: todayStr,
         toolName: DEFAULT_TOOL_NAMES[0],
         commissionType: RECHARGE_COMMISSION_TYPES[0],
         operatorName: TELECOM_OPERATORS[0],
+        serviceType: SHOP_SERVICE_TYPES[0],
         inventoryId: '',
         quantity: '1',
         note: '',
@@ -359,6 +370,7 @@ export default function TelecomApp() {
 
     const isTools = txForm.kind === 'tools_income' || txForm.kind === 'tools_expense';
     const isRecharge = txForm.kind === 'recharge_income';
+    const isService = txForm.kind === 'service_income';
     const categoryLabel =
       txForm.kind === 'income'
         ? inventoryId
@@ -370,7 +382,9 @@ export default function TelecomApp() {
             ? 'টুলস সার্ভিস'
             : txForm.kind === 'tools_expense'
               ? 'টুলস খরচ'
-              : txForm.commissionType;
+              : txForm.kind === 'service_income'
+                ? txForm.serviceType
+                : txForm.commissionType;
 
     if (editingTxId) {
       setTransactions((prev) =>
@@ -386,6 +400,7 @@ export default function TelecomApp() {
                 toolName: isTools ? txForm.toolName.trim() : undefined,
                 commissionType: isRecharge ? txForm.commissionType : undefined,
                 operatorName: isRecharge ? txForm.operatorName : undefined,
+                serviceType: isService ? txForm.serviceType : undefined,
                 note: txForm.note.trim(),
               }
             : tx
@@ -405,6 +420,7 @@ export default function TelecomApp() {
         toolName: isTools ? txForm.toolName.trim() : undefined,
         commissionType: isRecharge ? txForm.commissionType : undefined,
         operatorName: isRecharge ? txForm.operatorName : undefined,
+        serviceType: isService ? txForm.serviceType : undefined,
         date: txForm.date,
         note: txForm.note.trim(),
         createdAt: Date.now(),
@@ -1067,7 +1083,7 @@ export default function TelecomApp() {
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-lg font-bold text-slate-900">
-                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / রিচার্জ / খরচ / টুলস'}
+                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / সার্ভিস / রিচার্জ / খরচ'}
               </h3>
               <button
                 type="button"
@@ -1089,19 +1105,30 @@ export default function TelecomApp() {
                   value={txForm.kind}
                   onChange={(e) => {
                     const nextKind = e.target.value as TelecomTxKind;
-                    setTxForm((prev) => ({
-                      ...prev,
-                      kind: nextKind,
-                      inventoryId: '',
-                      title:
-                        nextKind === 'recharge_income' && !prev.title.trim()
-                          ? prev.commissionType
-                          : prev.title,
-                    }));
+                    setTxForm((prev) => {
+                      const wasAutoTitle =
+                        !prev.title.trim() ||
+                        RECHARGE_COMMISSION_TYPES.includes(prev.title.trim() as RechargeCommissionType) ||
+                        SHOP_SERVICE_TYPES.includes(prev.title.trim() as ShopServiceType);
+                      return {
+                        ...prev,
+                        kind: nextKind,
+                        inventoryId: '',
+                        title:
+                          nextKind === 'recharge_income' && wasAutoTitle
+                            ? prev.commissionType
+                            : nextKind === 'service_income' && wasAutoTitle
+                              ? prev.serviceType
+                              : wasAutoTitle
+                                ? ''
+                                : prev.title,
+                      };
+                    });
                   }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
                 >
                   <option value="income">দৈনিক আয় (+)</option>
+                  <option value="service_income">দোকানের সার্ভিস হতে আয় (+)</option>
                   <option value="recharge_income">রিচার্জ ও কমিশন আয় (+)</option>
                   <option value="expense">দৈনিক খরচ (-)</option>
                   <option value="tools_income">টুলস থেকে আয় (+)</option>
@@ -1162,6 +1189,38 @@ export default function TelecomApp() {
                       className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold tabular-nums disabled:opacity-50"
                     />
                   </div>
+                </div>
+              )}
+
+              {txForm.kind === 'service_income' && (
+                <div>
+                  <label htmlFor="tx-service-type" className="block text-xs font-semibold text-slate-700">
+                    সার্ভিসের ধরন
+                  </label>
+                  <select
+                    id="tx-service-type"
+                    value={txForm.serviceType}
+                    onChange={(e) => {
+                      const nextService = e.target.value as ShopServiceType;
+                      setTxForm((prev) => {
+                        const wasAutoTitle =
+                          !prev.title.trim() ||
+                          SHOP_SERVICE_TYPES.includes(prev.title.trim() as ShopServiceType);
+                        return {
+                          ...prev,
+                          serviceType: nextService,
+                          title: wasAutoTitle ? nextService : prev.title,
+                        };
+                      });
+                    }}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                  >
+                    {SHOP_SERVICE_TYPES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
 

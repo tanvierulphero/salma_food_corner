@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Edit3,
   Plus,
+  Printer,
   Search,
   Smartphone,
   Trash2,
@@ -24,6 +25,7 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   tools_income: 'টুলস আয়',
   tools_expense: 'টুলস খরচ',
   recharge_income: 'রিচার্জ কমিশন',
+  service_income: 'দোকানের সার্ভিস',
 };
 
 export const TelecomLedgerTab: React.FC<Props> = ({
@@ -44,6 +46,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
       return (
         tx.title.toLowerCase().includes(q) ||
         (tx.category || '').toLowerCase().includes(q) ||
+        (tx.serviceType || '').toLowerCase().includes(q) ||
         (tx.commissionType || '').toLowerCase().includes(q) ||
         (tx.operatorName || '').toLowerCase().includes(q) ||
         (tx.toolName || '').toLowerCase().includes(q) ||
@@ -59,7 +62,8 @@ export const TelecomLedgerTab: React.FC<Props> = ({
       if (
         tx.kind === 'income' ||
         tx.kind === 'tools_income' ||
-        tx.kind === 'recharge_income'
+        tx.kind === 'recharge_income' ||
+        tx.kind === 'service_income'
       ) {
         inc += tx.amount;
       } else {
@@ -73,7 +77,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">দৈনিক আয়, রিচার্জ, টুলস ও খরচ খাতা</h2>
+          <h2 className="text-lg font-bold text-slate-900">দৈনিক আয়, সার্ভিস, রিচার্জ, টুলস ও খরচ খাতা</h2>
           <p className="text-xs text-slate-500 tabular-nums">
             ফিল্টারকৃত আয়: ৳ {totals.inc.toLocaleString('en-US')} · খরচ: ৳{' '}
             {totals.exp.toLocaleString('en-US')}
@@ -88,6 +92,14 @@ export const TelecomLedgerTab: React.FC<Props> = ({
           >
             <Plus className="h-4 w-4" />
             <span className="whitespace-nowrap">আয় যোগ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onAddNew('service_income')}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          >
+            <Printer className="h-4 w-4" />
+            <span className="whitespace-nowrap">সার্ভিস আয়</span>
           </button>
           <button
             type="button"
@@ -123,6 +135,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
             [
               ['all', 'সব'],
               ['income', 'দৈনিক আয়'],
+              ['service_income', 'সার্ভিস আয়'],
               ['recharge_income', 'রিচার্জ আয়'],
               ['expense', 'দৈনিক খরচ'],
               ['tools_income', 'টুলস আয়'],
@@ -169,7 +182,8 @@ export const TelecomLedgerTab: React.FC<Props> = ({
               const isPositive =
                 tx.kind === 'income' ||
                 tx.kind === 'tools_income' ||
-                tx.kind === 'recharge_income';
+                tx.kind === 'recharge_income' ||
+                tx.kind === 'service_income';
               return (
                 <div
                   key={tx.id}
@@ -193,6 +207,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
                       <p className="text-sm font-semibold text-slate-900">{tx.title}</p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {KIND_LABELS[tx.kind]}
+                        {tx.serviceType ? ` · ${tx.serviceType}` : ''}
                         {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                         {tx.operatorName ? ` (${tx.operatorName})` : ''}
                         {tx.toolName ? ` · ${tx.toolName}` : ''}

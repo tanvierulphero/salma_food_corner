@@ -21,13 +21,22 @@ export type TelecomTxKind =
   | 'expense'
   | 'tools_income'
   | 'tools_expense'
-  | 'recharge_income';
+  | 'recharge_income'
+  | 'service_income';
 
 export type RechargeCommissionType =
   | 'অফার বিক্রয়ের কমিশন'
   | 'কোম্পানি থেকে প্রাপ্ত কমিশন'
   | 'সিম বিক্রয়ের কমিশন'
   | 'সাধারণ রিচার্জ কমিশন';
+
+export type ShopServiceType =
+  | 'ফটোকপি'
+  | 'ডকুমেন্ট প্রিন্ট'
+  | 'ছবি'
+  | 'অনলাইন আবেদন'
+  | 'মোবাইল সার্ভিস'
+  | 'অন্যান্য সার্ভিস';
 
 export interface TelecomTx {
   id: string;
@@ -41,6 +50,7 @@ export interface TelecomTx {
   toolName?: string;
   commissionType?: RechargeCommissionType;
   operatorName?: string;
+  serviceType?: ShopServiceType;
   date: string; // YYYY-MM-DD
   note?: string;
   createdAt: number;
@@ -119,6 +129,13 @@ export interface TelecomSummary {
   rechargeCompanyCommission: number;
   rechargeSimCommission: number;
   rechargeRegularCommission: number;
+  serviceIncome: number;
+  servicePhotocopy: number;
+  servicePrint: number;
+  servicePhoto: number;
+  serviceOnlineApp: number;
+  serviceMobileService: number;
+  serviceOther: number;
   totalSalesAndToolsIncome: number;
   dailyExpense: number;
   totalBusinessExpense: number;
@@ -170,6 +187,15 @@ export const TELECOM_OPERATORS = [
   'বাংলালিংক (BL)',
   'টেলিটক (Teletalk)',
   'সকল অপারেটর',
+];
+
+export const SHOP_SERVICE_TYPES: ShopServiceType[] = [
+  'ফটোকপি',
+  'ডকুমেন্ট প্রিন্ট',
+  'ছবি',
+  'অনলাইন আবেদন',
+  'মোবাইল সার্ভিস',
+  'অন্যান্য সার্ভিস',
 ];
 
 export const DEFAULT_TOOL_NAMES = [
@@ -405,6 +431,13 @@ export function calculateTelecomSummary(params: {
   let rechargeCompanyCommission = 0;
   let rechargeSimCommission = 0;
   let rechargeRegularCommission = 0;
+  let serviceIncome = 0;
+  let servicePhotocopy = 0;
+  let servicePrint = 0;
+  let servicePhoto = 0;
+  let serviceOnlineApp = 0;
+  let serviceMobileService = 0;
+  let serviceOther = 0;
 
   for (const tx of scopedTxs) {
     const amt = Math.max(0, Number(tx.amount) || 0);
@@ -427,12 +460,28 @@ export function calculateTelecomSummary(params: {
       } else {
         rechargeRegularCommission += amt;
       }
+    } else if (tx.kind === 'service_income') {
+      serviceIncome += amt;
+      if (tx.serviceType === 'ফটোকপি') {
+        servicePhotocopy += amt;
+      } else if (tx.serviceType === 'ডকুমেন্ট প্রিন্ট') {
+        servicePrint += amt;
+      } else if (tx.serviceType === 'ছবি') {
+        servicePhoto += amt;
+      } else if (tx.serviceType === 'অনলাইন আবেদন') {
+        serviceOnlineApp += amt;
+      } else if (tx.serviceType === 'মোবাইল সার্ভিস') {
+        serviceMobileService += amt;
+      } else {
+        serviceOther += amt;
+      }
     }
   }
 
   let allTimeIncome = 0;
   let allTimeToolsIncome = 0;
   let allTimeRechargeIncome = 0;
+  let allTimeServiceIncome = 0;
   let allTimeToolsExpense = 0;
   let allTimeExpense = 0;
 
@@ -441,6 +490,7 @@ export function calculateTelecomSummary(params: {
     if (tx.kind === 'income') allTimeIncome += amt;
     else if (tx.kind === 'tools_income') allTimeToolsIncome += amt;
     else if (tx.kind === 'recharge_income') allTimeRechargeIncome += amt;
+    else if (tx.kind === 'service_income') allTimeServiceIncome += amt;
     else if (tx.kind === 'tools_expense') allTimeToolsExpense += amt;
     else if (tx.kind === 'expense') allTimeExpense += amt;
   }
@@ -486,11 +536,12 @@ export function calculateTelecomSummary(params: {
   }
   const netSavingsBalance = totalSavingsDeposited - totalSavingsWithdrawn;
 
-  // Real Cash-in-Hand across all operations, recharge commissions, baki recovery, loans, and savings transfers
+  // Real Cash-in-Hand across all operations, shop services, recharge commissions, baki recovery, loans, and savings transfers
   const cashInflows =
     allTimeIncome +
     allTimeToolsIncome +
     allTimeRechargeIncome +
+    allTimeServiceIncome +
     totalBakiCollected +
     totalLoanTaken +
     totalSavingsWithdrawn;
@@ -503,7 +554,8 @@ export function calculateTelecomSummary(params: {
 
   const cashInHand = cashInflows - cashOutflows;
 
-  const totalSalesAndToolsIncome = dailyIncome + toolsIncome + rechargeIncome;
+  const totalSalesAndToolsIncome =
+    dailyIncome + toolsIncome + rechargeIncome + serviceIncome;
   const totalBusinessExpense = dailyExpense + toolsExpense;
   const toolsNetProfit = toolsIncome - toolsExpense;
   const operatingProfit = totalSalesAndToolsIncome - totalBusinessExpense;
@@ -518,6 +570,13 @@ export function calculateTelecomSummary(params: {
     rechargeCompanyCommission,
     rechargeSimCommission,
     rechargeRegularCommission,
+    serviceIncome,
+    servicePhotocopy,
+    servicePrint,
+    servicePhoto,
+    serviceOnlineApp,
+    serviceMobileService,
+    serviceOther,
     totalSalesAndToolsIncome,
     dailyExpense,
     totalBusinessExpense,

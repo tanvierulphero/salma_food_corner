@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS `telecom_transactions` (
   `tool_name` varchar(128) DEFAULT NULL,
   `commission_type` varchar(128) DEFAULT NULL,
   `operator_name` varchar(64) DEFAULT NULL,
+  `service_type` varchar(128) DEFAULT NULL,
   `entry_date` varchar(32) NOT NULL,
   `note` text,
   `created_at_ms` bigint(20) DEFAULT NULL,

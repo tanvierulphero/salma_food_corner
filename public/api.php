@@ -528,6 +528,7 @@ function initMysqlTables($conn) {
       `tool_name` varchar(128) DEFAULT NULL,
       `commission_type` varchar(128) DEFAULT NULL,
       `operator_name` varchar(64) DEFAULT NULL,
+      `service_type` varchar(128) DEFAULT NULL,
       `entry_date` varchar(32) NOT NULL,
       `note` text,
       `created_at_ms` bigint(20) DEFAULT NULL,
@@ -537,6 +538,7 @@ function initMysqlTables($conn) {
 
     ensureColumn($conn, 'telecom_transactions', 'commission_type', "varchar(128) DEFAULT NULL");
     ensureColumn($conn, 'telecom_transactions', 'operator_name', "varchar(64) DEFAULT NULL");
+    ensureColumn($conn, 'telecom_transactions', 'service_type', "varchar(128) DEFAULT NULL");
 
     $conn->query("CREATE TABLE IF NOT EXISTS `telecom_baki` (
       `id` varchar(64) NOT NULL,
@@ -792,11 +794,12 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $tool = isset($tx['toolName']) ? "'" . $conn->real_escape_string((string)$tx['toolName']) . "'" : 'NULL';
             $commType = isset($tx['commissionType']) && $tx['commissionType'] !== '' ? "'" . $conn->real_escape_string((string)$tx['commissionType']) . "'" : 'NULL';
             $opName = isset($tx['operatorName']) && $tx['operatorName'] !== '' ? "'" . $conn->real_escape_string((string)$tx['operatorName']) . "'" : 'NULL';
+            $svcType = isset($tx['serviceType']) && $tx['serviceType'] !== '' ? "'" . $conn->real_escape_string((string)$tx['serviceType']) . "'" : 'NULL';
             $eDate = $conn->real_escape_string((string)($tx['date'] ?? date('Y-m-d')));
             $note = $conn->real_escape_string((string)($tx['note'] ?? ''));
             $cMs = isset($tx['createdAt']) ? intval($tx['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`commission_type`,`operator_name`,`entry_date`,`note`,`created_at_ms`)
-                VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,$commType,$opName,'$eDate','$note',$cMs)");
+            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`commission_type`,`operator_name`,`service_type`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,$commType,$opName,$svcType,'$eDate','$note',$cMs)");
         }
     } elseif ($rawKey === 'tanvir_telecom_baki') {
         $execSql("DELETE FROM `telecom_baki`");
