@@ -226,17 +226,25 @@ export default function PersonalApp() {
 
   const netBalance = totalBusinessIncome - totalHouseholdExpense;
 
-  const salmaTotal = useMemo(() => {
-    const inc = entries.filter(i => i.person === 'Salma' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
-    const exp = entries.filter(i => i.person === 'Salma' && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-    return inc - exp;
+  const salmaIncome = useMemo(() => {
+    return entries.filter(i => i.person === 'Salma' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
   }, [entries]);
 
-  const tanvirTotal = useMemo(() => {
-    const inc = entries.filter(i => i.person === 'Tanvir' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
-    const exp = entries.filter(i => i.person === 'Tanvir' && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-    return inc - exp;
+  const salmaExpense = useMemo(() => {
+    return entries.filter(i => i.person === 'Salma' && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
   }, [entries]);
+
+  const salmaTotal = salmaIncome - salmaExpense;
+
+  const tanvirIncome = useMemo(() => {
+    return entries.filter(i => i.person === 'Tanvir' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
+  }, [entries]);
+
+  const tanvirExpense = useMemo(() => {
+    return entries.filter(i => i.person === 'Tanvir' && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  }, [entries]);
+
+  const tanvirTotal = tanvirIncome - tanvirExpense;
 
   // Filtered list for entries tab
   const filteredEntries = useMemo(() => {
@@ -450,22 +458,46 @@ export default function PersonalApp() {
 
             {/* Person-wise breakdown */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-gradient-to-br from-pink-50 to-rose-50 border border-pink-200 p-5 rounded-2xl shadow-xs space-y-2">
+              <div className="bg-gradient-to-br from-pink-50 to-rose-50 border border-pink-200 p-5 rounded-2xl shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-pink-700 uppercase tracking-wider">সালমা (Salma) হিসাব</span>
                   <User className="w-5 h-5 text-pink-600" />
                 </div>
-                <p className="text-3xl font-black text-pink-900">৳ {salmaTotal.toLocaleString('en-IN')}</p>
-                <p className="text-xs text-pink-600">সালমার নামীয় মোট আয় ও খরচের ব্যালেন্স</p>
+                <div className="grid grid-cols-3 gap-2 text-center bg-white/70 p-3 rounded-xl border border-pink-100 text-xs">
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">মোট আয়</p>
+                    <p className="font-black text-emerald-700">৳ {salmaIncome.toLocaleString('en-IN')}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">মোট খরচ</p>
+                    <p className="font-black text-rose-600">৳ {salmaExpense.toLocaleString('en-IN')}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">ব্যালেন্স</p>
+                    <p className={`font-black ${salmaTotal >= 0 ? 'text-pink-900' : 'text-red-600'}`}>৳ {salmaTotal.toLocaleString('en-IN')}</p>
+                  </div>
+                </div>
               </div>
 
-              <div className="bg-gradient-to-br from-blue-50 to-sky-50 border border-blue-200 p-5 rounded-2xl shadow-xs space-y-2">
+              <div className="bg-gradient-to-br from-blue-50 to-sky-50 border border-blue-200 p-5 rounded-2xl shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-blue-700 uppercase tracking-wider">তানভীর (Tanvir) হিসাব</span>
                   <User className="w-5 h-5 text-blue-600" />
                 </div>
-                <p className="text-3xl font-black text-blue-900">৳ {tanvirTotal.toLocaleString('en-IN')}</p>
-                <p className="text-xs text-blue-600">তানভীরের নামীয় মোট আয় ও খরচের ব্যালেন্স</p>
+                <div className="grid grid-cols-3 gap-2 text-center bg-white/70 p-3 rounded-xl border border-blue-100 text-xs">
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">মোট আয়</p>
+                    <p className="font-black text-emerald-700">৳ {tanvirIncome.toLocaleString('en-IN')}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">মোট খরচ</p>
+                    <p className="font-black text-rose-600">৳ {tanvirExpense.toLocaleString('en-IN')}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400 font-medium text-[10px]">ব্যালেন্স</p>
+                    <p className={`font-black ${tanvirTotal >= 0 ? 'text-blue-900' : 'text-red-600'}`}>৳ {tanvirTotal.toLocaleString('en-IN')}</p>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -665,16 +697,26 @@ export default function PersonalApp() {
                 })()}
               </div>
 
-              {/* Person Contribution */}
+              {/* Person Contribution & Expense Report */}
               <div className="bg-white p-5 rounded-2xl shadow-xs border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">ব্যক্তিভিত্তিক অবদান</h3>
+                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">ব্যক্তিভিত্তিক আয় ও খরচ রিপোর্ট</h3>
                   <Users className="w-4 h-4 text-sky-600" />
                 </div>
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between"><span className="text-pink-700 font-bold">সালমা মোট:</span><span className="font-bold text-slate-800">৳ {salmaTotal.toLocaleString('en-IN')}</span></div>
-                  <div className="flex justify-between"><span className="text-blue-700 font-bold">তানভীর মোট:</span><span className="font-bold text-slate-800">৳ {tanvirTotal.toLocaleString('en-IN')}</span></div>
-                  <div className="flex justify-between pt-2 border-t border-slate-100 font-extrabold"><span className="text-slate-700">মোট এন্ট্রি সংখ্যা:</span><span className="text-sky-700">{entries.length} টি</span></div>
+                <div className="space-y-3 text-xs">
+                  <div className="bg-pink-50 p-2.5 rounded-xl border border-pink-100 space-y-1">
+                    <p className="font-extrabold text-pink-800">সালমা (Salma)</p>
+                    <div className="flex justify-between text-[11px]"><span className="text-slate-500">মোট আয়:</span><span className="font-bold text-emerald-700">৳ {salmaIncome.toLocaleString('en-IN')}</span></div>
+                    <div className="flex justify-between text-[11px]"><span className="text-slate-500">মোট খরচ:</span><span className="font-bold text-rose-600">৳ {salmaExpense.toLocaleString('en-IN')}</span></div>
+                    <div className="flex justify-between text-[11px] pt-1 border-t border-pink-200 font-bold"><span className="text-slate-700">নেট ব্যালেন্স:</span><span className={salmaTotal >= 0 ? 'text-pink-900' : 'text-red-600'}>৳ {salmaTotal.toLocaleString('en-IN')}</span></div>
+                  </div>
+
+                  <div className="bg-blue-50 p-2.5 rounded-xl border border-blue-100 space-y-1">
+                    <p className="font-extrabold text-blue-800">তানভীর (Tanvir)</p>
+                    <div className="flex justify-between text-[11px]"><span className="text-slate-500">মোট আয়:</span><span className="font-bold text-emerald-700">৳ {tanvirIncome.toLocaleString('en-IN')}</span></div>
+                    <div className="flex justify-between text-[11px]"><span className="text-slate-500">মোট খরচ:</span><span className="font-bold text-rose-600">৳ {tanvirExpense.toLocaleString('en-IN')}</span></div>
+                    <div className="flex justify-between text-[11px] pt-1 border-t border-blue-200 font-bold"><span className="text-slate-700">নেট ব্যালেন্স:</span><span className={tanvirTotal >= 0 ? 'text-blue-900' : 'text-red-600'}>৳ {tanvirTotal.toLocaleString('en-IN')}</span></div>
+                  </div>
                 </div>
               </div>
             </div>
