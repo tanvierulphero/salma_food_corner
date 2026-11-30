@@ -41,70 +41,25 @@ export const TelecomDashboardTab: React.FC<Props> = ({
 }) => {
   return (
     <div className="space-y-6">
-      {/* Primary Hero Anchor: Cash in Hand + Quick Actions */}
+      {/* Primary Hero Anchor: Cash in Hand */}
       <section className="rounded-2xl bg-slate-900 p-5 text-white shadow-sm sm:p-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-sm font-medium text-slate-300">হাতে থাকা নিট ক্যাশ (Cash in Hand)</p>
             <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
               ৳ {summary.cashInHand.toLocaleString('en-US')}
             </p>
-            <p className="mt-2 text-xs text-slate-300 tabular-nums">
-              আজকের আয় ৳ {todaySummary.totalSalesAndToolsIncome.toLocaleString('en-US')} · আজকের খরচ ৳{' '}
-              {todaySummary.totalBusinessExpense.toLocaleString('en-US')}
-            </p>
           </div>
-
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:flex lg:flex-wrap">
-            <button
-              type="button"
-              onClick={() => onQuickAction('income')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 active:scale-[0.98]"
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span className="whitespace-nowrap">দৈনিক আয়</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAction('service_income')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 active:scale-[0.98]"
-            >
-              <Printer className="h-4 w-4 shrink-0" />
-              <span className="whitespace-nowrap">সার্ভিস আয়</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAction('recharge_income')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-500 active:scale-[0.98]"
-            >
-              <Smartphone className="h-4 w-4 shrink-0" />
-              <span className="whitespace-nowrap">রিচার্জ আয়</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAction('expense')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500 active:scale-[0.98]"
-            >
-              <ArrowUpRight className="h-4 w-4 shrink-0" />
-              <span className="whitespace-nowrap">দৈনিক খরচ</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAction('tools_income')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98]"
-            >
-              <Wrench className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span className="whitespace-nowrap">টুলস আয়</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAction('savings_deposit')}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white ring-1 ring-slate-700 transition-colors hover:bg-slate-700 active:scale-[0.98]"
-            >
-              <PiggyBank className="h-4 w-4 shrink-0 text-sky-400" />
-              <span className="whitespace-nowrap">সঞ্চয় জমা</span>
-            </button>
-          </div>
+          <p className="text-xs text-slate-300 tabular-nums sm:text-sm">
+            আজকের আয়{' '}
+            <span className="font-semibold text-emerald-400">
+              ৳ {todaySummary.totalSalesAndToolsIncome.toLocaleString('en-US')}
+            </span>{' '}
+            · আজকের খরচ{' '}
+            <span className="font-semibold text-rose-400">
+              ৳ {todaySummary.totalBusinessExpense.toLocaleString('en-US')}
+            </span>
+          </p>
         </div>
       </section>
 
