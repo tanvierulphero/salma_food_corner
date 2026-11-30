@@ -25,13 +25,9 @@ import {
   applyLoanRepayment,
   calculateSavingsByFund,
   calculateTelecomSummary,
-  createSeedBaki,
-  createSeedInventory,
-  createSeedLoans,
-  createSeedSavings,
   createSeedSavingsFunds,
-  createSeedTransactions,
   deductInventoryStock,
+  stripTelecomDemoData,
   type BakiRecord,
   type InventoryCategory,
   type InventoryItem,
@@ -59,6 +55,7 @@ const TELECOM_BAKI_KEY = 'tanvir_telecom_baki';
 const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
 const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
 const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
+const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
 
 type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings';
 
@@ -87,24 +84,61 @@ export default function TelecomApp() {
   const [activeTab, setActiveTab] = useState<TelecomTab>('dashboard');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
-    loadStoredArray(TELECOM_INVENTORY_KEY, () => createSeedInventory(todayStr))
-  );
-  const [transactions, setTransactions] = useState<TelecomTx[]>(() =>
-    loadStoredArray(TELECOM_TX_KEY, () => createSeedTransactions(todayStr))
-  );
-  const [bakiRecords, setBakiRecords] = useState<BakiRecord[]>(() =>
-    loadStoredArray(TELECOM_BAKI_KEY, () => createSeedBaki(todayStr))
-  );
-  const [loans, setLoans] = useState<LoanRecord[]>(() =>
-    loadStoredArray(TELECOM_LOANS_KEY, () => createSeedLoans(todayStr))
-  );
-  const [savings, setSavings] = useState<SavingsRecord[]>(() =>
-    loadStoredArray(TELECOM_SAVINGS_KEY, () => createSeedSavings(todayStr))
-  );
+  const [initialState] = useState(() => {
+    const rawInventory = loadStoredArray<InventoryItem>(TELECOM_INVENTORY_KEY, () => []);
+    const rawTransactions = loadStoredArray<TelecomTx>(TELECOM_TX_KEY, () => []);
+    const rawBaki = loadStoredArray<BakiRecord>(TELECOM_BAKI_KEY, () => []);
+    const rawLoans = loadStoredArray<LoanRecord>(TELECOM_LOANS_KEY, () => []);
+    const rawSavings = loadStoredArray<SavingsRecord>(TELECOM_SAVINGS_KEY, () => []);
+    const needsReset = localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true';
+    if (!needsReset) {
+      return {
+        inventory: rawInventory,
+        transactions: rawTransactions,
+        bakiRecords: rawBaki,
+        loans: rawLoans,
+        savings: rawSavings,
+        demoStripped: false,
+      };
+    }
+    const stripped = stripTelecomDemoData({
+      inventory: rawInventory,
+      transactions: rawTransactions,
+      bakiRecords: rawBaki,
+      loans: rawLoans,
+      savings: rawSavings,
+    });
+    return {
+      inventory: stripped.inventory,
+      transactions: stripped.transactions,
+      bakiRecords: stripped.bakiRecords,
+      loans: stripped.loans,
+      savings: stripped.savings,
+      demoStripped: stripped.changed,
+    };
+  });
+
+  const [inventory, setInventory] = useState<InventoryItem[]>(initialState.inventory);
+  const [transactions, setTransactions] = useState<TelecomTx[]>(initialState.transactions);
+  const [bakiRecords, setBakiRecords] = useState<BakiRecord[]>(initialState.bakiRecords);
+  const [loans, setLoans] = useState<LoanRecord[]>(initialState.loans);
+  const [savings, setSavings] = useState<SavingsRecord[]>(initialState.savings);
   const [savingsFunds, setSavingsFunds] = useState<SavingsFundItem[]>(() =>
     loadStoredArray(TELECOM_SAVINGS_FUNDS_KEY, () => createSeedSavingsFunds())
   );
+
+  useEffect(() => {
+    if (localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true') {
+      localStorage.setItem(TELECOM_DEMO_RESET_KEY, 'true');
+      if (initialState.demoStripped) {
+        saveToCpanelDb(TELECOM_INVENTORY_KEY, initialState.inventory);
+        saveToCpanelDb(TELECOM_TX_KEY, initialState.transactions);
+        saveToCpanelDb(TELECOM_BAKI_KEY, initialState.bakiRecords);
+        saveToCpanelDb(TELECOM_LOANS_KEY, initialState.loans);
+        saveToCpanelDb(TELECOM_SAVINGS_KEY, initialState.savings);
+      }
+    }
+  }, [initialState]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_INVENTORY_KEY, JSON.stringify(inventory));

@@ -5,7 +5,13 @@ import {
   applyLoanRepayment,
   calculateSavingsByFund,
   calculateTelecomSummary,
+  createSeedBaki,
+  createSeedInventory,
+  createSeedLoans,
+  createSeedSavings,
+  createSeedTransactions,
   deductInventoryStock,
+  stripTelecomDemoData,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
@@ -184,4 +190,55 @@ test('summary calculates shop services, recharge commissions, tools profit, baki
   assert.equal(funds[0].balance, 1000);
   assert.equal(funds[1].fundName, 'জরুরি ফান্ড');
   assert.equal(funds[1].balance, 0);
+});
+
+test('stripTelecomDemoData clears all demo seed items while preserving real user records', () => {
+  const realProduct: InventoryItem = {
+    id: 'inv-1760000000000',
+    name: 'Real Cable',
+    category: 'এক্সেসরিজ',
+    purchasePrice: 100,
+    sellingPrice: 180,
+    stock: 10,
+    lowStockAlert: 2,
+    updatedAt: 1,
+  };
+  const realTx: TelecomTx = {
+    id: 'tx-1760000000000',
+    kind: 'service_income',
+    title: 'ফটোকপি',
+    category: 'ফটোকপি',
+    serviceType: 'ফটোকপি',
+    amount: 250,
+    date: '2026-11-30',
+    createdAt: 1,
+  };
+
+  const cleaned = stripTelecomDemoData({
+    inventory: [...createSeedInventory('2026-11-30'), realProduct],
+    transactions: [...createSeedTransactions('2026-11-30'), realTx],
+    bakiRecords: createSeedBaki('2026-11-30'),
+    loans: createSeedLoans('2026-11-30'),
+    savings: createSeedSavings('2026-11-30'),
+  });
+
+  assert.equal(cleaned.changed, true);
+  assert.equal(cleaned.inventory.length, 1);
+  assert.equal(cleaned.inventory[0].id, realProduct.id);
+  assert.equal(cleaned.transactions.length, 1);
+  assert.equal(cleaned.transactions[0].id, realTx.id);
+  assert.equal(cleaned.bakiRecords.length, 0);
+  assert.equal(cleaned.loans.length, 0);
+  assert.equal(cleaned.savings.length, 0);
+
+  const zeroSummary = calculateTelecomSummary({
+    inventory: [],
+    transactions: [],
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+  });
+  assert.equal(zeroSummary.cashInHand, 0);
+  assert.equal(zeroSummary.totalLoanRemaining, 0);
+  assert.equal(zeroSummary.inventoryCostValue, 0);
 });

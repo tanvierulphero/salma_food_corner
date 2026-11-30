@@ -408,6 +408,62 @@ export function createSeedSavings(todayStr: string): SavingsRecord[] {
   ];
 }
 
+const DEMO_INVENTORY_SIGNATURES = new Map<string, string>([
+  ['inv-1', 'Type-C ফাস্ট চার্জার 33W'],
+  ['inv-2', 'অরিজিনাল নেকব্যান্ড হেডফোন'],
+  ['inv-3', 'মোবাইল ডিসপ্লে ও গ্লাস প্রটেক্টর'],
+  ['inv-4', 'নতুন প্রিপেইড সিম কার্ড প্যাক'],
+]);
+
+const DEMO_TX_SIGNATURES = new Map<string, string>([
+  ['tx-1', 'Type-C ফাস্ট চার্জার বিক্রি (২ পিস)'],
+  ['tx-2', 'FRP লক ও সফটওয়্যার আনলক সার্ভিস'],
+  ['tx-3', 'দোকানের চা-নাস্তা ও কুরিয়ার খরচ'],
+  ['tx-4', 'UnlockTool সার্ভার ক্রেডিট রিনিউ'],
+  ['tx-5', 'ড্রাইভ প্যাক ও অফার বিক্রি কমিশন'],
+  ['tx-6', 'সিম অ্যাক্টিভেশন ও বিক্রি কমিশন'],
+]);
+
+export function stripTelecomDemoData(params: {
+  inventory: InventoryItem[];
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+  loans: LoanRecord[];
+  savings: SavingsRecord[];
+}): {
+  inventory: InventoryItem[];
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+  loans: LoanRecord[];
+  savings: SavingsRecord[];
+  changed: boolean;
+} {
+  const inventory = params.inventory.filter(
+    (item) => DEMO_INVENTORY_SIGNATURES.get(item.id) !== item.name
+  );
+  const transactions = params.transactions.filter(
+    (tx) => DEMO_TX_SIGNATURES.get(tx.id) !== tx.title
+  );
+  const bakiRecords = params.bakiRecords.filter(
+    (b) => !(b.id === 'baki-1' && b.customerName === 'মোঃ রফিকুল ইসলাম')
+  );
+  const loans = params.loans.filter(
+    (l) => !(l.id === 'loan-1' && l.lenderName === 'ব্যবসায়িক পুঁজি লোন')
+  );
+  const savings = params.savings.filter(
+    (s) => !(s.id === 'sav-1' && s.fundName === 'দোকান সেভিংস ফান্ড' && s.amount === 2000)
+  );
+
+  const changed =
+    inventory.length !== params.inventory.length ||
+    transactions.length !== params.transactions.length ||
+    bakiRecords.length !== params.bakiRecords.length ||
+    loans.length !== params.loans.length ||
+    savings.length !== params.savings.length;
+
+  return { inventory, transactions, bakiRecords, loans, savings, changed };
+}
+
 export function calculateTelecomSummary(params: {
   inventory: InventoryItem[];
   transactions: TelecomTx[];
