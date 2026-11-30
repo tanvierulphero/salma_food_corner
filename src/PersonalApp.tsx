@@ -13,10 +13,16 @@ import {
 import { saveToCpanelDb } from './utils/sqlSync';
 import { formatDateDMY } from './utils/dateFormatter';
 
+export interface SourceItem {
+  id: string;
+  name: string;
+  type: 'business' | 'household' | 'other';
+}
+
 export interface PersonalEntry {
   id: string;
   type: 'income' | 'expense';
-  source: 'business_1' | 'business_2' | 'household';
+  source: string;
   person: 'Salma' | 'Tanvir';
   amount: number;
   category: string;
@@ -27,8 +33,62 @@ export interface PersonalEntry {
 
 const PERSONAL_PIN_KEY = 'salma_personal_auth';
 const PERSONAL_LEDGER_KEY = 'salma_personal_ledger';
+const PERSONAL_SOURCES_KEY = 'salma_personal_sources';
 
 export default function PersonalApp() {
+  const [sources, setSources] = useState<SourceItem[]>(() => {
+    const saved = localStorage.getItem(PERSONAL_SOURCES_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {}
+    }
+    return [
+      { id: 'business_1', name: 'ব্যবসা ১ (Business Income)', type: 'business' },
+      { id: 'business_2', name: 'ব্যবসা ২ (Business Income)', type: 'business' },
+      { id: 'household', name: 'সংসার খরচ (Household Expense)', type: 'household' },
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem(PERSONAL_SOURCES_KEY, JSON.stringify(sources));
+    saveToCpanelDb(PERSONAL_SOURCES_KEY, sources);
+  }, [sources]);
+
+  const handleAddSourcePrompt = () => {
+    const name = window.prompt('নতুন খাতা বা উৎসের নাম লিখুন (যেমন: নতুন ব্যবসা, অতিরিক্ত আয় ইত্যাদি):');
+    if (name && name.trim()) {
+      const id = 'src_' + Date.now();
+      const newSource: SourceItem = {
+        id,
+        name: name.trim(),
+        type: 'business'
+      };
+      const updated = [...sources, newSource];
+      setSources(updated);
+      setForm(prev => ({ ...prev, source: id }));
+      showNotice('ok', 'নতুন খাতা বা উৎস সফলভাবে যোগ করা হয়েছে।');
+    }
+  };
+
+  const handleDeleteSource = (sourceId: string) => {
+    if (window.confirm('এই খাতা বা উৎসটি মুছে ফেলতে চান?')) {
+      const updated = sources.filter(s => s.id !== sourceId);
+      setSources(updated);
+      setForm(prev => ({ ...prev, source: updated[0]?.id || 'business_1' }));
+      showNotice('ok', 'খাতা বা উৎস মুছে ফেলা হয়েছে।');
+    }
+  };
+
+  const getSourceName = (sourceId: string) => {
+    const found = sources.find(s => s.id === sourceId);
+    if (found) return found.name;
+    if (sourceId === 'business_1') return 'ব্যবসা ১';
+    if (sourceId === 'business_2') return 'ব্যবসা ২';
+    if (sourceId === 'household') return 'সংসার খরচ';
+    return sourceId;
+  };
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return localStorage.getItem(PERSONAL_PIN_KEY) === 'true';
   });
@@ -97,7 +157,7 @@ export default function PersonalApp() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     type: 'income' as 'income' | 'expense',
-    source: 'business_1' as 'business_1' | 'business_2' | 'household',
+    source: 'business_1' as string,
     person: 'Salma' as 'Salma' | 'Tanvir',
     amount: '',
     category: '',
@@ -327,75 +387,52 @@ export default function PersonalApp() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col font-['Hind_Siliguri',sans-serif]">
-      {/* Top Header */}
-      <header className="bg-gradient-to-r from-sky-700 to-indigo-800 text-white shadow-md sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center font-black">
-              ST
+    <div className="min-h-screen bg-slate-900 sm:py-6 flex items-center justify-center font-['Hind_Siliguri',sans-serif]">
+      <div className="max-w-md w-full bg-slate-100 min-h-screen sm:min-h-[92vh] sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden relative">
+        {/* Top Header */}
+        <header className="bg-gradient-to-r from-sky-700 to-indigo-800 text-white shadow-md sticky top-0 z-30">
+          <div className="px-4 py-3.5 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center font-black">
+                ST
+              </div>
+              <div>
+                <h1 className="text-base font-black leading-tight">Personal Panel</h1>
+                <p className="text-[10px] text-sky-200">সালমা ও তানভীর — হিসাব প্যানেল</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-black leading-tight">Personal Panel</h1>
-              <p className="text-[11px] text-sky-200">সালমা ও তানভীর — পারিবারিক হিসাব ও ব্যবসা আয়</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <a
-              href="/"
-              className="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-2 rounded-xl transition flex items-center gap-1.5"
-            >
-              <span>হোম</span>
-            </a>
-            <button
-              onClick={handleLogout}
-              className="text-xs font-bold bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>লগআউট</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="max-w-6xl mx-auto px-4 flex gap-2 pb-2 overflow-x-auto">
-          {[
-            { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: BarChart2 },
-            { id: 'entries', label: 'সকল হিসাব ও এন্ট্রি', icon: FileText },
-            { id: 'reports', label: 'সাপ্তাহিক, মাসিক ও বাৎসরিক রিপোর্ট', icon: Calendar },
-          ].map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-                  isActive ? 'bg-white text-sky-800 shadow-md' : 'bg-sky-800/50 hover:bg-sky-800 text-sky-100'
-                }`}
+            <div className="flex items-center gap-2">
+              <a
+                href="/"
+                className="text-xs font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1.5 rounded-xl transition flex items-center gap-1"
               >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
+                <span>হোম</span>
+              </a>
+              <button
+                onClick={handleLogout}
+                className="text-xs font-bold bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 cursor-pointer shadow-xs"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>লগআউট</span>
               </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* Notice Banner */}
-      {notice && (
-        <div className={`max-w-6xl mx-auto w-full px-4 mt-3`}>
-          <div className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm ${
-            notice.type === 'ok' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-red-50 text-red-800 border border-red-200'
-          }`}>
-            {notice.type === 'ok' ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />}
-            <span>{notice.text}</span>
+            </div>
           </div>
-        </div>
-      )}
+        </header>
 
-      {/* Main Content Area */}
-      <main className="max-w-6xl mx-auto w-full p-4 flex-1 space-y-6 pb-20">
+        {/* Notice Banner */}
+        {notice && (
+          <div className="w-full px-4 mt-3">
+            <div className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm ${
+              notice.type === 'ok' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-red-50 text-red-800 border border-red-200'
+            }`}>
+              {notice.type === 'ok' ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />}
+              <span>{notice.text}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <main className="w-full p-4 flex-1 space-y-4 pb-24 overflow-y-auto">
         
         {/* Quick Add Button Bar */}
         <div className="flex items-center justify-between bg-white p-4 rounded-2xl shadow-xs border border-slate-200">
@@ -528,7 +565,7 @@ export default function PersonalApp() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-400">
-                        {item.source === 'business_1' ? 'ব্যবসা ১' : item.source === 'business_2' ? 'ব্যবসা ২' : 'সংসার খরচ'} • {formatDateDMY(item.date)} {item.note ? `• ${item.note}` : ''}
+                        {getSourceName(item.source)} • {formatDateDMY(item.date)} {item.note ? `• ${item.note}` : ''}
                       </p>
                     </div>
                     <div className={`text-sm font-black ${item.type === 'income' ? 'text-emerald-700' : 'text-rose-600'}`}>
@@ -578,9 +615,9 @@ export default function PersonalApp() {
                   className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none"
                 >
                   <option value="All">সকল খাত (All)</option>
-                  <option value="business_1">ব্যবসা ১</option>
-                  <option value="business_2">ব্যবসা ২</option>
-                  <option value="household">সংসার খরচ</option>
+                  {sources.map(src => (
+                    <option key={src.id} value={src.id}>{src.name}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -610,7 +647,7 @@ export default function PersonalApp() {
                         </span>
                       </td>
                       <td className="p-3 font-semibold text-slate-700">
-                        {item.source === 'business_1' ? 'ব্যবসা ১' : item.source === 'business_2' ? 'ব্যবসা ২' : 'সংসার খরচ'}
+                        {getSourceName(item.source)}
                       </td>
                       <td className="p-3">
                         <span className="font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md">
@@ -768,16 +805,38 @@ export default function PersonalApp() {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">খাত / উৎস (Source)</label>
-                <select
-                  value={form.source}
-                  onChange={(e) => setForm({ ...form, source: e.target.value as any })}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
-                >
-                  <option value="business_1">ব্যবসা ১ (Business Income)</option>
-                  <option value="business_2">ব্যবসা ২ (Business Income)</option>
-                  <option value="household">সংসার খরচ (Household Expense)</option>
-                </select>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-700">খাত / উৎস (Source)</label>
+                  <button
+                    type="button"
+                    onClick={handleAddSourcePrompt}
+                    className="text-[11px] font-bold text-sky-600 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>নতুন খাত যোগ করুন</span>
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={form.source}
+                    onChange={(e) => setForm({ ...form, source: e.target.value })}
+                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
+                  >
+                    {sources.map(src => (
+                      <option key={src.id} value={src.id}>{src.name}</option>
+                    ))}
+                  </select>
+                  {sources.length > 1 && !['business_1', 'business_2', 'household'].includes(form.source) && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSource(form.source)}
+                      className="px-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center"
+                      title="এই খাত ডিলেট করুন"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -848,6 +907,38 @@ export default function PersonalApp() {
           </div>
         </div>
       )}
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="bg-white border-t border-slate-200 py-2 px-4 flex items-center justify-around absolute inset-x-0 bottom-0 z-30 shadow-lg">
+          {[
+            { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: BarChart2 },
+            { id: 'entries', label: 'সকল হিসাব', icon: FileText },
+            { id: 'reports', label: 'রিপোর্ট', icon: Calendar },
+          ].map(tab => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  isActive ? 'text-sky-600 bg-sky-50' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+          <button
+            onClick={openAddModal}
+            className="flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[10px] font-bold text-white bg-sky-600 hover:bg-sky-700 shadow-md transition cursor-pointer"
+          >
+            <Plus className="w-5 h-5" />
+            <span>নতুন এন্ট্রি</span>
+          </button>
+        </nav>
+      </div>
     </div>
   );
 }
