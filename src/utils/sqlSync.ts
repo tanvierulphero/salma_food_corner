@@ -23,13 +23,15 @@ export const SYNCED_KEYS = new Set([
   'salma_sms_logs',
   'salma_active_offer',
   'salma_menu_categories',
-  'salma_bazarpay_settings'
+  'salma_bazarpay_settings',
+  'salma_personal_ledger',
+  'salma_personal_sources'
 ]);
 
 const SYNC_META_STORAGE_KEY = 'salma_sync_meta_ts';
 const AUTO_BACKUP_STORAGE_KEY = 'salma_auto_backup_v1';
 
-const SESSION_KEYS = new Set(['salma_logged_customer', 'salma_admin_auth']);
+const SESSION_KEYS = new Set(['salma_logged_customer', 'salma_admin_auth', 'salma_personal_auth']);
 
 const memoryStore = new Map<string, string>();
 let syncMetaMap: Record<string, number> = {};
@@ -131,8 +133,8 @@ function notifyStatusListeners() {
 function getApiUrl(action: string): string {
   if (typeof window !== 'undefined') {
     const path = window.location.pathname || '/';
-    // If URL is /admin/ with trailing slash, step up one level so we always hit root api.php
-    if (/\/admin\/$/i.test(path)) {
+    // If URL is /admin/ or /personal/ with trailing slash, step up one level so we always hit root api.php
+    if (/\/(admin|personal)\/$/i.test(path)) {
       return `../api.php?action=${action}&_t=${Date.now()}`;
     }
     if (/^\/(bazarpay|checkout)(\/|$)/i.test(path)) {
