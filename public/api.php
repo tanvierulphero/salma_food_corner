@@ -480,6 +480,101 @@ function initMysqlTables($conn) {
       `paid_at_ms` bigint(20) DEFAULT NULL,
       PRIMARY KEY (`payment_id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `personal_sources` (
+      `id` varchar(64) NOT NULL,
+      `name` varchar(255) NOT NULL,
+      `kind` varchar(32) NOT NULL DEFAULT 'business',
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `personal_ledger` (
+      `id` varchar(64) NOT NULL,
+      `type` varchar(32) NOT NULL,
+      `source_id` varchar(64) NOT NULL,
+      `person` varchar(64) NOT NULL,
+      `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `category` varchar(255) DEFAULT NULL,
+      `entry_date` varchar(32) NOT NULL,
+      `note` text,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_inventory` (
+      `id` varchar(64) NOT NULL,
+      `name` varchar(255) NOT NULL,
+      `category` varchar(100) NOT NULL,
+      `purchase_price` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `selling_price` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `stock` int(11) NOT NULL DEFAULT 0,
+      `low_stock_alert` int(11) NOT NULL DEFAULT 5,
+      `updated_at_ms` bigint(20) DEFAULT NULL,
+      `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_transactions` (
+      `id` varchar(64) NOT NULL,
+      `kind` varchar(32) NOT NULL,
+      `title` varchar(255) NOT NULL,
+      `category` varchar(100) DEFAULT NULL,
+      `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `quantity` int(11) DEFAULT NULL,
+      `unit_cost` decimal(10,2) DEFAULT NULL,
+      `inventory_id` varchar(64) DEFAULT NULL,
+      `tool_name` varchar(128) DEFAULT NULL,
+      `entry_date` varchar(32) NOT NULL,
+      `note` text,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_baki` (
+      `id` varchar(64) NOT NULL,
+      `customer_name` varchar(255) NOT NULL,
+      `phone` varchar(32) DEFAULT NULL,
+      `description` text,
+      `total_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `paid_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `due_date` varchar(32) DEFAULT NULL,
+      `entry_date` varchar(32) NOT NULL,
+      `payments_json` longtext,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_loans` (
+      `id` varchar(64) NOT NULL,
+      `lender_name` varchar(255) NOT NULL,
+      `lender_type` varchar(64) NOT NULL,
+      `principal_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `total_payable` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `paid_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `installment_type` varchar(64) NOT NULL,
+      `start_date` varchar(32) NOT NULL,
+      `note` text,
+      `repayments_json` longtext,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_savings` (
+      `id` varchar(64) NOT NULL,
+      `fund_name` varchar(255) NOT NULL,
+      `action` enum('deposit','withdraw') NOT NULL DEFAULT 'deposit',
+      `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `entry_date` varchar(32) NOT NULL,
+      `note` text,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 }
 
 function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
@@ -625,6 +720,114 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
 
             $execSql("REPLACE INTO `customers` (`phone`,`name`,`address`,`loyalty_points`,`registered_at`,`total_orders`,`total_spent`)
                 VALUES ('$phone','$name','$addr',$pts,'$reg',$tOrd,$tSpent)");
+        }
+    } elseif ($rawKey === 'salma_personal_sources') {
+        $execSql("DELETE FROM `personal_sources`");
+        foreach ($parsed as $src) {
+            if (!is_array($src)) continue;
+            $id = $conn->real_escape_string((string)($src['id'] ?? ('src-' . uniqid())));
+            $name = $conn->real_escape_string((string)($src['name'] ?? ''));
+            $kind = $conn->real_escape_string((string)($src['kind'] ?? 'business'));
+            $execSql("REPLACE INTO `personal_sources` (`id`,`name`,`kind`) VALUES ('$id','$name','$kind')");
+        }
+    } elseif ($rawKey === 'salma_personal_ledger') {
+        $execSql("DELETE FROM `personal_ledger`");
+        foreach ($parsed as $pe) {
+            if (!is_array($pe)) continue;
+            $id = $conn->real_escape_string((string)($pe['id'] ?? ('p-' . uniqid())));
+            $type = $conn->real_escape_string((string)($pe['type'] ?? 'income'));
+            $srcId = $conn->real_escape_string((string)($pe['source'] ?? 'business_1'));
+            $person = $conn->real_escape_string((string)($pe['person'] ?? 'Salma'));
+            $amt = floatval($pe['amount'] ?? 0);
+            $cat = $conn->real_escape_string((string)($pe['category'] ?? ''));
+            $eDate = $conn->real_escape_string((string)($pe['date'] ?? date('Y-m-d')));
+            $note = $conn->real_escape_string((string)($pe['note'] ?? ''));
+            $cMs = isset($pe['createdAt']) ? intval($pe['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `personal_ledger` (`id`,`type`,`source_id`,`person`,`amount`,`category`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id','$type','$srcId','$person',$amt,'$cat','$eDate','$note',$cMs)");
+        }
+    } elseif ($rawKey === 'tanvir_telecom_inventory') {
+        $execSql("DELETE FROM `telecom_inventory`");
+        foreach ($parsed as $item) {
+            if (!is_array($item)) continue;
+            $id = $conn->real_escape_string((string)($item['id'] ?? ('inv-' . uniqid())));
+            $name = $conn->real_escape_string((string)($item['name'] ?? ''));
+            $cat = $conn->real_escape_string((string)($item['category'] ?? 'অন্যান্য'));
+            $buy = floatval($item['purchasePrice'] ?? 0);
+            $sell = floatval($item['sellingPrice'] ?? 0);
+            $stock = intval($item['stock'] ?? 0);
+            $alert = intval($item['lowStockAlert'] ?? 5);
+            $uMs = isset($item['updatedAt']) ? intval($item['updatedAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_inventory` (`id`,`name`,`category`,`purchase_price`,`selling_price`,`stock`,`low_stock_alert`,`updated_at_ms`)
+                VALUES ('$id','$name','$cat',$buy,$sell,$stock,$alert,$uMs)");
+        }
+    } elseif ($rawKey === 'tanvir_telecom_transactions') {
+        $execSql("DELETE FROM `telecom_transactions`");
+        foreach ($parsed as $tx) {
+            if (!is_array($tx)) continue;
+            $id = $conn->real_escape_string((string)($tx['id'] ?? ('tx-' . uniqid())));
+            $kind = $conn->real_escape_string((string)($tx['kind'] ?? 'income'));
+            $title = $conn->real_escape_string((string)($tx['title'] ?? ''));
+            $cat = $conn->real_escape_string((string)($tx['category'] ?? ''));
+            $amt = floatval($tx['amount'] ?? 0);
+            $qty = isset($tx['quantity']) && $tx['quantity'] !== '' ? intval($tx['quantity']) : 'NULL';
+            $uCost = isset($tx['unitCost']) && $tx['unitCost'] !== '' ? floatval($tx['unitCost']) : 'NULL';
+            $invId = isset($tx['inventoryId']) ? "'" . $conn->real_escape_string((string)$tx['inventoryId']) . "'" : 'NULL';
+            $tool = isset($tx['toolName']) ? "'" . $conn->real_escape_string((string)$tx['toolName']) . "'" : 'NULL';
+            $eDate = $conn->real_escape_string((string)($tx['date'] ?? date('Y-m-d')));
+            $note = $conn->real_escape_string((string)($tx['note'] ?? ''));
+            $cMs = isset($tx['createdAt']) ? intval($tx['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,'$eDate','$note',$cMs)");
+        }
+    } elseif ($rawKey === 'tanvir_telecom_baki') {
+        $execSql("DELETE FROM `telecom_baki`");
+        foreach ($parsed as $b) {
+            if (!is_array($b)) continue;
+            $id = $conn->real_escape_string((string)($b['id'] ?? ('baki-' . uniqid())));
+            $cName = $conn->real_escape_string((string)($b['customerName'] ?? ''));
+            $phone = $conn->real_escape_string((string)($b['phone'] ?? ''));
+            $desc = $conn->real_escape_string((string)($b['description'] ?? ''));
+            $tot = floatval($b['totalAmount'] ?? 0);
+            $paid = floatval($b['paidAmount'] ?? 0);
+            $dDate = $conn->real_escape_string((string)($b['dueDate'] ?? ''));
+            $eDate = $conn->real_escape_string((string)($b['date'] ?? date('Y-m-d')));
+            $pJson = $conn->real_escape_string(json_encode($b['payments'] ?? [], JSON_UNESCAPED_UNICODE));
+            $cMs = isset($b['createdAt']) ? intval($b['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_baki` (`id`,`customer_name`,`phone`,`description`,`total_amount`,`paid_amount`,`due_date`,`entry_date`,`payments_json`,`created_at_ms`)
+                VALUES ('$id','$cName','$phone','$desc',$tot,$paid,'$dDate','$eDate','$pJson',$cMs)");
+        }
+    } elseif ($rawKey === 'tanvir_telecom_loans') {
+        $execSql("DELETE FROM `telecom_loans`");
+        foreach ($parsed as $l) {
+            if (!is_array($l)) continue;
+            $id = $conn->real_escape_string((string)($l['id'] ?? ('loan-' . uniqid())));
+            $lName = $conn->real_escape_string((string)($l['lenderName'] ?? ''));
+            $lType = $conn->real_escape_string((string)($l['lenderType'] ?? 'অন্যান্য'));
+            $prin = floatval($l['principalAmount'] ?? 0);
+            $pay = floatval($l['totalPayable'] ?? 0);
+            $paid = floatval($l['paidAmount'] ?? 0);
+            $inst = $conn->real_escape_string((string)($l['installmentType'] ?? 'মাসিক'));
+            $sDate = $conn->real_escape_string((string)($l['startDate'] ?? date('Y-m-d')));
+            $note = $conn->real_escape_string((string)($l['note'] ?? ''));
+            $rJson = $conn->real_escape_string(json_encode($l['repayments'] ?? [], JSON_UNESCAPED_UNICODE));
+            $cMs = isset($l['createdAt']) ? intval($l['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_loans` (`id`,`lender_name`,`lender_type`,`principal_amount`,`total_payable`,`paid_amount`,`installment_type`,`start_date`,`note`,`repayments_json`,`created_at_ms`)
+                VALUES ('$id','$lName','$lType',$prin,$pay,$paid,'$inst','$sDate','$note','$rJson',$cMs)");
+        }
+    } elseif ($rawKey === 'tanvir_telecom_savings') {
+        $execSql("DELETE FROM `telecom_savings`");
+        foreach ($parsed as $s) {
+            if (!is_array($s)) continue;
+            $id = $conn->real_escape_string((string)($s['id'] ?? ('sav-' . uniqid())));
+            $fName = $conn->real_escape_string((string)($s['fundName'] ?? ''));
+            $act = ($s['action'] ?? 'deposit') === 'withdraw' ? 'withdraw' : 'deposit';
+            $amt = floatval($s['amount'] ?? 0);
+            $eDate = $conn->real_escape_string((string)($s['date'] ?? date('Y-m-d')));
+            $note = $conn->real_escape_string((string)($s['note'] ?? ''));
+            $cMs = isset($s['createdAt']) ? intval($s['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_savings` (`id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
+                VALUES ('$id','$fName','$act',$amt,'$eDate','$note',$cMs)");
         }
     }
 
@@ -825,11 +1028,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'load' || $action === '
 
         // ৩) যদি কোনো রিলেশনাল টেবিলে (menu_items, orders, ledger_entries, due_entries, customers) ডাটার তুলনায় রো কম থাকে বা action=status কল করা হয়, তবে স্বয়ংক্রিয়ভাবে পপুলেট করা
         $relationalMap = [
-            'salma_menu_items' => 'menu_items',
-            'salma_orders'     => 'orders',
-            'salma_ledger'     => 'ledger_entries',
-            'salma_due_ledger' => 'due_entries',
-            'salma_customers'  => 'customers'
+            'salma_menu_items'            => 'menu_items',
+            'salma_orders'                => 'orders',
+            'salma_ledger'                => 'ledger_entries',
+            'salma_due_ledger'            => 'due_entries',
+            'salma_customers'             => 'customers',
+            'salma_personal_sources'      => 'personal_sources',
+            'salma_personal_ledger'       => 'personal_ledger',
+            'tanvir_telecom_inventory'    => 'telecom_inventory',
+            'tanvir_telecom_transactions' => 'telecom_transactions',
+            'tanvir_telecom_baki'         => 'telecom_baki',
+            'tanvir_telecom_loans'        => 'telecom_loans',
+            'tanvir_telecom_savings'      => 'telecom_savings',
         ];
         $tableCounts = [];
         $syncErrors = [];

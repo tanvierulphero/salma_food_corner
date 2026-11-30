@@ -525,6 +525,15 @@ async function setupServer() {
     }
   });
 
+  app.get(['/telecom', '/telecom.html'], (_req, res) => {
+    if (process.env.NODE_ENV !== 'production') {
+      res.sendFile(path.resolve(appRoot, 'telecom.html'));
+    } else {
+      const distPath = path.resolve(appRoot, 'dist');
+      res.sendFile(path.join(distPath, 'telecom.html'));
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

@@ -17,6 +17,7 @@ export default defineConfig(() => {
           main: path.resolve(import.meta.dirname || '.', 'index.html'),
           admin: path.resolve(import.meta.dirname || '.', 'admin.html'),
           personal: path.resolve(import.meta.dirname || '.', 'personal.html'),
+          telecom: path.resolve(import.meta.dirname || '.', 'telecom.html'),
         },
       },
     },

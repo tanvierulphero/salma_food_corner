@@ -1,0 +1,565 @@
+export type InventoryCategory =
+  | 'এক্সেসরিজ'
+  | 'সিম কার্ড'
+  | 'মোবাইল ও গ্যাজেট'
+  | 'সার্ভিস পার্টস'
+  | 'অন্যান্য';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category: InventoryCategory;
+  purchasePrice: number;
+  sellingPrice: number;
+  stock: number;
+  lowStockAlert: number;
+  updatedAt: number;
+}
+
+export type TelecomTxKind = 'income' | 'expense' | 'tools_income' | 'tools_expense';
+
+export interface TelecomTx {
+  id: string;
+  kind: TelecomTxKind;
+  title: string;
+  category: string;
+  amount: number;
+  quantity?: number;
+  unitCost?: number;
+  inventoryId?: string;
+  toolName?: string;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  createdAt: number;
+}
+
+export interface BakiPayment {
+  id: string;
+  amount: number;
+  date: string;
+  note?: string;
+}
+
+export interface BakiRecord {
+  id: string;
+  customerName: string;
+  phone: string;
+  description: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueDate?: string;
+  date: string;
+  payments: BakiPayment[];
+  createdAt: number;
+}
+
+export type LoanLenderType = 'ব্যাংক' | 'এনজিও / কিস্তি' | 'ব্যক্তিগত / মহাজন' | 'অন্যান্য';
+export type LoanInstallmentType = 'দৈনিক' | 'সাপ্তাহিক' | 'মাসিক' | 'এককালীন';
+
+export interface LoanRepayment {
+  id: string;
+  amount: number;
+  date: string;
+  note?: string;
+}
+
+export interface LoanRecord {
+  id: string;
+  lenderName: string;
+  lenderType: LoanLenderType;
+  principalAmount: number;
+  totalPayable: number;
+  paidAmount: number;
+  installmentType: LoanInstallmentType;
+  startDate: string;
+  note?: string;
+  repayments: LoanRepayment[];
+  createdAt: number;
+}
+
+export type SavingsAction = 'deposit' | 'withdraw';
+
+export interface SavingsRecord {
+  id: string;
+  fundName: string;
+  action: SavingsAction;
+  amount: number;
+  date: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface TelecomSummary {
+  dailyIncome: number;
+  toolsIncome: number;
+  toolsExpense: number;
+  toolsNetProfit: number;
+  totalSalesAndToolsIncome: number;
+  dailyExpense: number;
+  totalBusinessExpense: number;
+  inventoryCostValue: number;
+  inventoryRetailValue: number;
+  inventoryItemCount: number;
+  lowStockCount: number;
+  totalBakiBilled: number;
+  totalBakiCollected: number;
+  totalBakiRemaining: number;
+  totalLoanTaken: number;
+  totalLoanPayable: number;
+  totalLoanRepaid: number;
+  totalLoanRemaining: number;
+  totalSavingsDeposited: number;
+  totalSavingsWithdrawn: number;
+  netSavingsBalance: number;
+  cashInHand: number;
+  operatingProfit: number;
+}
+
+export interface SavingsFundSummary {
+  fundName: string;
+  deposited: number;
+  withdrawn: number;
+  balance: number;
+}
+
+export const INVENTORY_CATEGORIES: InventoryCategory[] = [
+  'এক্সেসরিজ',
+  'সিম কার্ড',
+  'মোবাইল ও গ্যাজেট',
+  'সার্ভিস পার্টস',
+  'অন্যান্য',
+];
+
+export const DEFAULT_TOOL_NAMES = [
+  'UnlockTool',
+  'Chimera Tool',
+  'Borneo Schematic',
+  'EFT Pro',
+  'সার্ভার / আইফোন সার্ভিস',
+  'সফটওয়্যার ও ফ্ল্যাশিং',
+];
+
+export const DEFAULT_SAVINGS_FUNDS = [
+  'দোকান সেভিংস ফান্ড',
+  'ব্যাংক ডিপিএস',
+  'জরুরি ব্যবসা তহবিল',
+];
+
+export function createSeedInventory(todayStr: string): InventoryItem[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'inv-1',
+      name: 'Type-C ফাস্ট চার্জার 33W',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 280,
+      sellingPrice: 450,
+      stock: 14,
+      lowStockAlert: 5,
+      updatedAt: now - 3600000,
+    },
+    {
+      id: 'inv-2',
+      name: 'অরিজিনাল নেকব্যান্ড হেডফোন',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 520,
+      sellingPrice: 850,
+      stock: 8,
+      lowStockAlert: 3,
+      updatedAt: now - 7200000,
+    },
+    {
+      id: 'inv-3',
+      name: 'মোবাইল ডিসপ্লে ও গ্লাস প্রটেক্টর',
+      category: 'সার্ভিস পার্টস',
+      purchasePrice: 700,
+      sellingPrice: 1200,
+      stock: 4,
+      lowStockAlert: 5,
+      updatedAt: now - 10800000,
+    },
+    {
+      id: 'inv-4',
+      name: 'নতুন প্রিপেইড সিম কার্ড প্যাক',
+      category: 'সিম কার্ড',
+      purchasePrice: 150,
+      sellingPrice: 250,
+      stock: 20,
+      lowStockAlert: 5,
+      updatedAt: now - 14400000,
+    },
+  ];
+}
+
+export function createSeedTransactions(todayStr: string): TelecomTx[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'tx-1',
+      kind: 'income',
+      title: 'Type-C ফাস্ট চার্জার বিক্রি (২ পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 900,
+      quantity: 2,
+      unitCost: 560,
+      inventoryId: 'inv-1',
+      date: todayStr,
+      note: 'ক্যাশ পেমেন্ট',
+      createdAt: now - 1800000,
+    },
+    {
+      id: 'tx-2',
+      kind: 'tools_income',
+      title: 'FRP লক ও সফটওয়্যার আনলক সার্ভিস',
+      category: 'টুলস সার্ভিস',
+      toolName: 'UnlockTool',
+      amount: 600,
+      date: todayStr,
+      note: 'Samsung A15 আনলক',
+      createdAt: now - 3600000,
+    },
+    {
+      id: 'tx-3',
+      kind: 'expense',
+      title: 'দোকানের চা-নাস্তা ও কুরিয়ার খরচ',
+      category: 'দৈনিক খরচ',
+      amount: 250,
+      date: todayStr,
+      note: 'মালামাল ডেলিভারি',
+      createdAt: now - 5400000,
+    },
+    {
+      id: 'tx-4',
+      kind: 'tools_expense',
+      title: 'UnlockTool সার্ভার ক্রেডিট রিনিউ',
+      category: 'টুলস খরচ',
+      toolName: 'UnlockTool',
+      amount: 300,
+      date: todayStr,
+      note: 'মাসিক শেয়ার ক্রেডিট',
+      createdAt: now - 7200000,
+    },
+  ];
+}
+
+export function createSeedBaki(todayStr: string): BakiRecord[] {
+  return [
+    {
+      id: 'baki-1',
+      customerName: 'মোঃ রফিকুল ইসলাম',
+      phone: '01711223344',
+      description: 'ডিসপ্লে পরিবর্তন ও গ্লাস',
+      totalAmount: 1500,
+      paidAmount: 500,
+      date: todayStr,
+      dueDate: todayStr,
+      payments: [
+        {
+          id: 'bp-1',
+          amount: 500,
+          date: todayStr,
+          note: 'অগ্রিম জমা',
+        },
+      ],
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+}
+
+export function createSeedLoans(todayStr: string): LoanRecord[] {
+  return [
+    {
+      id: 'loan-1',
+      lenderName: 'ব্যবসায়িক পুঁজি লোন',
+      lenderType: 'ব্যক্তিগত / মহাজন',
+      principalAmount: 20000,
+      totalPayable: 20000,
+      paidAmount: 5000,
+      installmentType: 'মাসিক',
+      startDate: todayStr,
+      note: 'নতুন স্টক তোলার জন্য পুঁজি',
+      repayments: [
+        {
+          id: 'lr-1',
+          amount: 5000,
+          date: todayStr,
+          note: '১ম কিস্তি পরিশোধ',
+        },
+      ],
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+}
+
+export function createSeedSavings(todayStr: string): SavingsRecord[] {
+  return [
+    {
+      id: 'sav-1',
+      fundName: 'দোকান সেভিংস ফান্ড',
+      action: 'deposit',
+      amount: 2000,
+      date: todayStr,
+      note: 'দৈনিক লাভ থেকে সঞ্চয় জমা',
+      createdAt: Date.now() - 3600000,
+    },
+  ];
+}
+
+export function calculateTelecomSummary(params: {
+  inventory: InventoryItem[];
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+  loans: LoanRecord[];
+  savings: SavingsRecord[];
+  dateFilter?: string; // if provided (e.g. todayStr), scopes income/expense/tools to that date while keeping balances accurate
+}): TelecomSummary {
+  const { inventory, transactions, bakiRecords, loans, savings, dateFilter } = params;
+
+  const scopedTxs = dateFilter
+    ? transactions.filter((t) => t.date === dateFilter)
+    : transactions;
+
+  let dailyIncome = 0;
+  let toolsIncome = 0;
+  let toolsExpense = 0;
+  let dailyExpense = 0;
+
+  for (const tx of scopedTxs) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (tx.kind === 'income') dailyIncome += amt;
+    else if (tx.kind === 'tools_income') toolsIncome += amt;
+    else if (tx.kind === 'tools_expense') toolsExpense += amt;
+    else if (tx.kind === 'expense') dailyExpense += amt;
+  }
+
+  let allTimeIncome = 0;
+  let allTimeToolsIncome = 0;
+  let allTimeToolsExpense = 0;
+  let allTimeExpense = 0;
+
+  for (const tx of transactions) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (tx.kind === 'income') allTimeIncome += amt;
+    else if (tx.kind === 'tools_income') allTimeToolsIncome += amt;
+    else if (tx.kind === 'tools_expense') allTimeToolsExpense += amt;
+    else if (tx.kind === 'expense') allTimeExpense += amt;
+  }
+
+  let inventoryCostValue = 0;
+  let inventoryRetailValue = 0;
+  let lowStockCount = 0;
+  for (const item of inventory) {
+    const stock = Math.max(0, Number(item.stock) || 0);
+    inventoryCostValue += stock * (Number(item.purchasePrice) || 0);
+    inventoryRetailValue += stock * (Number(item.sellingPrice) || 0);
+    if (stock <= (Number(item.lowStockAlert) || 0)) {
+      lowStockCount += 1;
+    }
+  }
+
+  let totalBakiBilled = 0;
+  let totalBakiCollected = 0;
+  for (const b of bakiRecords) {
+    const total = Math.max(0, Number(b.totalAmount) || 0);
+    const paid = Math.max(0, Number(b.paidAmount) || 0);
+    totalBakiBilled += total;
+    totalBakiCollected += Math.min(total, paid);
+  }
+  const totalBakiRemaining = Math.max(0, totalBakiBilled - totalBakiCollected);
+
+  let totalLoanTaken = 0;
+  let totalLoanPayable = 0;
+  let totalLoanRepaid = 0;
+  for (const l of loans) {
+    totalLoanTaken += Math.max(0, Number(l.principalAmount) || 0);
+    totalLoanPayable += Math.max(0, Number(l.totalPayable) || 0);
+    totalLoanRepaid += Math.max(0, Number(l.paidAmount) || 0);
+  }
+  const totalLoanRemaining = Math.max(0, totalLoanPayable - totalLoanRepaid);
+
+  let totalSavingsDeposited = 0;
+  let totalSavingsWithdrawn = 0;
+  for (const s of savings) {
+    const amt = Math.max(0, Number(s.amount) || 0);
+    if (s.action === 'deposit') totalSavingsDeposited += amt;
+    else totalSavingsWithdrawn += amt;
+  }
+  const netSavingsBalance = totalSavingsDeposited - totalSavingsWithdrawn;
+
+  // Real Cash-in-Hand across all capital, operations, baki recovery, loans, and savings transfers
+  const cashInflows =
+    allTimeIncome +
+    allTimeToolsIncome +
+    totalBakiCollected +
+    totalLoanTaken +
+    totalSavingsWithdrawn;
+
+  const cashOutflows =
+    allTimeExpense +
+    allTimeToolsExpense +
+    totalLoanRepaid +
+    totalSavingsDeposited;
+
+  const cashInHand = cashInflows - cashOutflows;
+
+  const totalSalesAndToolsIncome = dailyIncome + toolsIncome;
+  const totalBusinessExpense = dailyExpense + toolsExpense;
+  const toolsNetProfit = toolsIncome - toolsExpense;
+  const operatingProfit = totalSalesAndToolsIncome - totalBusinessExpense;
+
+  return {
+    dailyIncome,
+    toolsIncome,
+    toolsExpense,
+    toolsNetProfit,
+    totalSalesAndToolsIncome,
+    dailyExpense,
+    totalBusinessExpense,
+    inventoryCostValue,
+    inventoryRetailValue,
+    inventoryItemCount: inventory.length,
+    lowStockCount,
+    totalBakiBilled,
+    totalBakiCollected,
+    totalBakiRemaining,
+    totalLoanTaken,
+    totalLoanPayable,
+    totalLoanRepaid,
+    totalLoanRemaining,
+    totalSavingsDeposited,
+    totalSavingsWithdrawn,
+    netSavingsBalance,
+    cashInHand,
+    operatingProfit,
+  };
+}
+
+export function calculateSavingsByFund(savings: SavingsRecord[]): SavingsFundSummary[] {
+  const map = new Map<string, SavingsFundSummary>();
+  for (const s of savings) {
+    const name = (s.fundName || 'সাধারণ সঞ্চয়').trim();
+    const existing = map.get(name) || {
+      fundName: name,
+      deposited: 0,
+      withdrawn: 0,
+      balance: 0,
+    };
+    const amt = Math.max(0, Number(s.amount) || 0);
+    if (s.action === 'deposit') {
+      existing.deposited += amt;
+    } else {
+      existing.withdrawn += amt;
+    }
+    existing.balance = existing.deposited - existing.withdrawn;
+    map.set(name, existing);
+  }
+  return Array.from(map.values());
+}
+
+export function deductInventoryStock(
+  inventory: InventoryItem[],
+  inventoryId: string,
+  qty: number
+): { ok: boolean; updatedInventory: InventoryItem[]; item?: InventoryItem; error?: string } {
+  const target = inventory.find((i) => i.id === inventoryId);
+  if (!target) {
+    return { ok: false, updatedInventory: inventory, error: 'পণ্যটি খুঁজে পাওয়া যায়নি।' };
+  }
+  const cleanQty = Math.floor(Number(qty) || 0);
+  if (cleanQty <= 0) {
+    return { ok: false, updatedInventory: inventory, error: 'সঠিক পরিমাণ (কমপক্ষে ১) দিন।' };
+  }
+  if (target.stock < cleanQty) {
+    return {
+      ok: false,
+      updatedInventory: inventory,
+      error: `পর্যাপ্ত স্টক নেই (বর্তমান স্টক: ${target.stock})।`,
+    };
+  }
+  const updatedInventory = inventory.map((i) =>
+    i.id === inventoryId ? { ...i, stock: i.stock - cleanQty, updatedAt: Date.now() } : i
+  );
+  return { ok: true, updatedInventory, item: target };
+}
+
+export function applyBakiPayment(
+  records: BakiRecord[],
+  recordId: string,
+  paymentAmount: number,
+  date: string,
+  note?: string
+): { ok: boolean; updatedRecords: BakiRecord[]; error?: string } {
+  const target = records.find((r) => r.id === recordId);
+  if (!target) {
+    return { ok: false, updatedRecords: records, error: 'বাকি রেকর্ড পাওয়া যায়নি।' };
+  }
+  const amt = Number(paymentAmount) || 0;
+  if (amt <= 0) {
+    return { ok: false, updatedRecords: records, error: 'সঠিক টাকার পরিমাণ লিখুন।' };
+  }
+  const remaining = Math.max(0, target.totalAmount - target.paidAmount);
+  if (amt > remaining) {
+    return {
+      ok: false,
+      updatedRecords: records,
+      error: `বাকি টাকার (৳${remaining}) চেয়ে বেশি জমা দেওয়া যাবে না।`,
+    };
+  }
+  const payment: BakiPayment = {
+    id: `bp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    amount: amt,
+    date,
+    note: note?.trim() || 'বাকি আদায়',
+  };
+  const updatedRecords = records.map((r) =>
+    r.id === recordId
+      ? {
+          ...r,
+          paidAmount: r.paidAmount + amt,
+          payments: [payment, ...(r.payments || [])],
+        }
+      : r
+  );
+  return { ok: true, updatedRecords };
+}
+
+export function applyLoanRepayment(
+  loans: LoanRecord[],
+  loanId: string,
+  repayAmount: number,
+  date: string,
+  note?: string
+): { ok: boolean; updatedLoans: LoanRecord[]; error?: string } {
+  const target = loans.find((l) => l.id === loanId);
+  if (!target) {
+    return { ok: false, updatedLoans: loans, error: 'লোন রেকর্ড পাওয়া যায়নি।' };
+  }
+  const amt = Number(repayAmount) || 0;
+  if (amt <= 0) {
+    return { ok: false, updatedLoans: loans, error: 'সঠিক কিস্তির পরিমাণ লিখুন।' };
+  }
+  const remaining = Math.max(0, target.totalPayable - target.paidAmount);
+  if (amt > remaining) {
+    return {
+      ok: false,
+      updatedLoans: loans,
+      error: `অবশিষ্ট লোনের (৳${remaining}) চেয়ে বেশি পরিশোধ করা যাবে না।`,
+    };
+  }
+  const repayment: LoanRepayment = {
+    id: `lr-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    amount: amt,
+    date,
+    note: note?.trim() || 'লোন কিস্তি পরিশোধ',
+  };
+  const updatedLoans = loans.map((l) =>
+    l.id === loanId
+      ? {
+          ...l,
+          paidAmount: l.paidAmount + amt,
+          repayments: [repayment, ...(l.repayments || [])],
+        }
+      : l
+  );
+  return { ok: true, updatedLoans };
+}

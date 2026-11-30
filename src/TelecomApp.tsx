@@ -1,0 +1,1893 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  Home,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Package,
+  PiggyBank,
+  Receipt,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { saveToCpanelDb } from './utils/sqlSync';
+import {
+  DEFAULT_SAVINGS_FUNDS,
+  DEFAULT_TOOL_NAMES,
+  INVENTORY_CATEGORIES,
+  applyBakiPayment,
+  applyLoanRepayment,
+  calculateTelecomSummary,
+  createSeedBaki,
+  createSeedInventory,
+  createSeedLoans,
+  createSeedSavings,
+  createSeedTransactions,
+  deductInventoryStock,
+  type BakiRecord,
+  type InventoryCategory,
+  type InventoryItem,
+  type LoanInstallmentType,
+  type LoanLenderType,
+  type LoanRecord,
+  type SavingsAction,
+  type SavingsRecord,
+  type TelecomTx,
+  type TelecomTxKind,
+} from './utils/telecomLedger';
+import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
+import { TelecomLedgerTab } from './components/telecom/TelecomLedgerTab';
+import { TelecomInventoryTab } from './components/telecom/TelecomInventoryTab';
+import { TelecomBakiLoanTab } from './components/telecom/TelecomBakiLoanTab';
+import { TelecomSavingsTab } from './components/telecom/TelecomSavingsTab';
+
+const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
+const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
+const TELECOM_TX_KEY = 'tanvir_telecom_transactions';
+const TELECOM_BAKI_KEY = 'tanvir_telecom_baki';
+const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
+const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
+
+type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings';
+
+function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
+  const raw = localStorage.getItem(key);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // Fallback to default seed
+    }
+  }
+  return fallback();
+}
+
+export default function TelecomApp() {
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return localStorage.getItem(TELECOM_AUTH_KEY) === 'true';
+  });
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  const [activeTab, setActiveTab] = useState<TelecomTab>('dashboard');
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
+    loadStoredArray(TELECOM_INVENTORY_KEY, () => createSeedInventory(todayStr))
+  );
+  const [transactions, setTransactions] = useState<TelecomTx[]>(() =>
+    loadStoredArray(TELECOM_TX_KEY, () => createSeedTransactions(todayStr))
+  );
+  const [bakiRecords, setBakiRecords] = useState<BakiRecord[]>(() =>
+    loadStoredArray(TELECOM_BAKI_KEY, () => createSeedBaki(todayStr))
+  );
+  const [loans, setLoans] = useState<LoanRecord[]>(() =>
+    loadStoredArray(TELECOM_LOANS_KEY, () => createSeedLoans(todayStr))
+  );
+  const [savings, setSavings] = useState<SavingsRecord[]>(() =>
+    loadStoredArray(TELECOM_SAVINGS_KEY, () => createSeedSavings(todayStr))
+  );
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_INVENTORY_KEY, JSON.stringify(inventory));
+    saveToCpanelDb(TELECOM_INVENTORY_KEY, inventory);
+  }, [inventory]);
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_TX_KEY, JSON.stringify(transactions));
+    saveToCpanelDb(TELECOM_TX_KEY, transactions);
+  }, [transactions]);
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_BAKI_KEY, JSON.stringify(bakiRecords));
+    saveToCpanelDb(TELECOM_BAKI_KEY, bakiRecords);
+  }, [bakiRecords]);
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_LOANS_KEY, JSON.stringify(loans));
+    saveToCpanelDb(TELECOM_LOANS_KEY, loans);
+  }, [loans]);
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_SAVINGS_KEY, JSON.stringify(savings));
+    saveToCpanelDb(TELECOM_SAVINGS_KEY, savings);
+  }, [savings]);
+
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setToast({ text, type });
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  // Modals
+  const [txModalOpen, setTxModalOpen] = useState(false);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [txForm, setTxForm] = useState<{
+    kind: TelecomTxKind;
+    title: string;
+    amount: string;
+    date: string;
+    toolName: string;
+    inventoryId: string;
+    quantity: string;
+    note: string;
+  }>({
+    kind: 'income',
+    title: '',
+    amount: '',
+    date: todayStr,
+    toolName: DEFAULT_TOOL_NAMES[0],
+    inventoryId: '',
+    quantity: '1',
+    note: '',
+  });
+
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [productForm, setProductForm] = useState<{
+    name: string;
+    category: InventoryCategory;
+    purchasePrice: string;
+    sellingPrice: string;
+    stock: string;
+    lowStockAlert: string;
+  }>({
+    name: '',
+    category: INVENTORY_CATEGORIES[0],
+    purchasePrice: '',
+    sellingPrice: '',
+    stock: '',
+    lowStockAlert: '5',
+  });
+
+  const [sellItem, setSellItem] = useState<InventoryItem | null>(null);
+  const [sellForm, setSellForm] = useState<{
+    quantity: string;
+    unitPrice: string;
+    paymentMode: 'cash' | 'baki';
+    customerName: string;
+    phone: string;
+    paidNow: string;
+    note: string;
+  }>({
+    quantity: '1',
+    unitPrice: '',
+    paymentMode: 'cash',
+    customerName: '',
+    phone: '',
+    paidNow: '0',
+    note: '',
+  });
+
+  const [bakiModalOpen, setBakiModalOpen] = useState(false);
+  const [bakiForm, setBakiForm] = useState({
+    customerName: '',
+    phone: '',
+    description: '',
+    totalAmount: '',
+    paidAmount: '0',
+    date: todayStr,
+  });
+
+  const [loanModalOpen, setLoanModalOpen] = useState(false);
+  const [loanForm, setLoanForm] = useState<{
+    lenderName: string;
+    lenderType: LoanLenderType;
+    principalAmount: string;
+    totalPayable: string;
+    installmentType: LoanInstallmentType;
+    startDate: string;
+    note: string;
+  }>({
+    lenderName: '',
+    lenderType: 'ব্যক্তিগত / মহাজন',
+    principalAmount: '',
+    totalPayable: '',
+    installmentType: 'মাসিক',
+    startDate: todayStr,
+    note: '',
+  });
+
+  const [savingsModalOpen, setSavingsModalOpen] = useState(false);
+  const [savingsForm, setSavingsForm] = useState<{
+    fundName: string;
+    action: SavingsAction;
+    amount: string;
+    date: string;
+    note: string;
+  }>({
+    fundName: DEFAULT_SAVINGS_FUNDS[0],
+    action: 'deposit',
+    amount: '',
+    date: todayStr,
+    note: '',
+  });
+
+  const summary = useMemo(
+    () =>
+      calculateTelecomSummary({
+        inventory,
+        transactions,
+        bakiRecords,
+        loans,
+        savings,
+      }),
+    [inventory, transactions, bakiRecords, loans, savings]
+  );
+
+  const todaySummary = useMemo(
+    () =>
+      calculateTelecomSummary({
+        inventory,
+        transactions,
+        bakiRecords,
+        loans,
+        savings,
+        dateFilter: todayStr,
+      }),
+    [inventory, transactions, bakiRecords, loans, savings, todayStr]
+  );
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pinInput.trim() === '1234' || pinInput.trim() === '2026') {
+      localStorage.setItem(TELECOM_AUTH_KEY, 'true');
+      setIsAuthenticated(true);
+      setPinError('');
+    } else {
+      setPinError('সঠিক পিন কোড দিন (ডিফল্ট: 1234)');
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(TELECOM_AUTH_KEY);
+    setIsAuthenticated(false);
+    setPinInput('');
+  };
+
+  const openTxModal = (defaultKind: TelecomTxKind = 'income', existing?: TelecomTx) => {
+    if (existing) {
+      setEditingTxId(existing.id);
+      setTxForm({
+        kind: existing.kind,
+        title: existing.title,
+        amount: String(existing.amount),
+        date: existing.date,
+        toolName: existing.toolName || DEFAULT_TOOL_NAMES[0],
+        inventoryId: '',
+        quantity: String(existing.quantity || 1),
+        note: existing.note || '',
+      });
+    } else {
+      setEditingTxId(null);
+      setTxForm({
+        kind: defaultKind,
+        title: '',
+        amount: '',
+        date: todayStr,
+        toolName: DEFAULT_TOOL_NAMES[0],
+        inventoryId: '',
+        quantity: '1',
+        note: '',
+      });
+    }
+    setTxModalOpen(true);
+  };
+
+  const handleSaveTx = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Number(txForm.amount);
+    if (!txForm.title.trim()) {
+      showToast('বিবরণ লিখুন।', 'error');
+      return;
+    }
+    if (!amount || amount <= 0) {
+      showToast('সঠিক টাকার পরিমাণ দিন।', 'error');
+      return;
+    }
+
+    let updatedInv = inventory;
+    let unitCost: number | undefined;
+    let quantity: number | undefined;
+    let inventoryId: string | undefined;
+
+    if (!editingTxId && txForm.kind === 'income' && txForm.inventoryId) {
+      const qty = Math.floor(Number(txForm.quantity) || 1);
+      const res = deductInventoryStock(inventory, txForm.inventoryId, qty);
+      if (!res.ok) {
+        showToast(res.error || 'স্টক সমস্যা', 'error');
+        return;
+      }
+      updatedInv = res.updatedInventory;
+      setInventory(updatedInv);
+      quantity = qty;
+      inventoryId = txForm.inventoryId;
+      unitCost = res.item ? res.item.purchasePrice * qty : undefined;
+    }
+
+    const isTools = txForm.kind === 'tools_income' || txForm.kind === 'tools_expense';
+    const categoryLabel =
+      txForm.kind === 'income'
+        ? inventoryId
+          ? 'পণ্য বিক্রি'
+          : 'দৈনিক আয়'
+        : txForm.kind === 'expense'
+          ? 'দৈনিক খরচ'
+          : txForm.kind === 'tools_income'
+            ? 'টুলস সার্ভিস'
+            : 'টুলস খরচ';
+
+    if (editingTxId) {
+      setTransactions((prev) =>
+        prev.map((tx) =>
+          tx.id === editingTxId
+            ? {
+                ...tx,
+                kind: txForm.kind,
+                title: txForm.title.trim(),
+                category: categoryLabel,
+                amount,
+                date: txForm.date,
+                toolName: isTools ? txForm.toolName.trim() : undefined,
+                note: txForm.note.trim(),
+              }
+            : tx
+        )
+      );
+      showToast('লেনদেন আপডেট হয়েছে।');
+    } else {
+      const newTx: TelecomTx = {
+        id: `tx-${Date.now()}`,
+        kind: txForm.kind,
+        title: txForm.title.trim(),
+        category: categoryLabel,
+        amount,
+        quantity,
+        unitCost,
+        inventoryId,
+        toolName: isTools ? txForm.toolName.trim() : undefined,
+        date: txForm.date,
+        note: txForm.note.trim(),
+        createdAt: Date.now(),
+      };
+      setTransactions((prev) => [newTx, ...prev]);
+      showToast('নতুন লেনদেন সংরক্ষিত হয়েছে।');
+    }
+
+    setTxModalOpen(false);
+  };
+
+  const openProductModal = (existing?: InventoryItem) => {
+    if (existing) {
+      setEditingProductId(existing.id);
+      setProductForm({
+        name: existing.name,
+        category: existing.category,
+        purchasePrice: String(existing.purchasePrice),
+        sellingPrice: String(existing.sellingPrice),
+        stock: String(existing.stock),
+        lowStockAlert: String(existing.lowStockAlert),
+      });
+    } else {
+      setEditingProductId(null);
+      setProductForm({
+        name: '',
+        category: INVENTORY_CATEGORIES[0],
+        purchasePrice: '',
+        sellingPrice: '',
+        stock: '',
+        lowStockAlert: '5',
+      });
+    }
+    setProductModalOpen(true);
+  };
+
+  const handleSaveProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    const purchasePrice = Number(productForm.purchasePrice);
+    const sellingPrice = Number(productForm.sellingPrice);
+    const stock = Math.max(0, Math.floor(Number(productForm.stock) || 0));
+    const lowStockAlert = Math.max(0, Math.floor(Number(productForm.lowStockAlert) || 0));
+
+    if (!productForm.name.trim()) {
+      showToast('পণ্যের নাম লিখুন।', 'error');
+      return;
+    }
+    if (purchasePrice < 0 || sellingPrice <= 0 || Number.isNaN(purchasePrice) || Number.isNaN(sellingPrice)) {
+      showToast('সঠিক ক্রয়মূল্য ও বিক্রয়মূল্য দিন।', 'error');
+      return;
+    }
+
+    if (editingProductId) {
+      setInventory((prev) =>
+        prev.map((item) =>
+          item.id === editingProductId
+            ? {
+                ...item,
+                name: productForm.name.trim(),
+                category: productForm.category,
+                purchasePrice,
+                sellingPrice,
+                stock,
+                lowStockAlert,
+                updatedAt: Date.now(),
+              }
+            : item
+        )
+      );
+      showToast('পণ্যের তথ্য আপডেট হয়েছে।');
+    } else {
+      const newItem: InventoryItem = {
+        id: `inv-${Date.now()}`,
+        name: productForm.name.trim(),
+        category: productForm.category,
+        purchasePrice,
+        sellingPrice,
+        stock,
+        lowStockAlert,
+        updatedAt: Date.now(),
+      };
+      setInventory((prev) => [newItem, ...prev]);
+      showToast('নতুন পণ্য ইনভেন্টরিতে যোগ হয়েছে।');
+    }
+    setProductModalOpen(false);
+  };
+
+  const handleRestockProduct = (id: string, addedQty: number, recordAsExpense: boolean) => {
+    const target = inventory.find((i) => i.id === id);
+    if (!target || addedQty <= 0) return;
+
+    setInventory((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, stock: item.stock + addedQty, updatedAt: Date.now() } : item
+      )
+    );
+
+    if (recordAsExpense && target.purchasePrice > 0) {
+      const costTotal = target.purchasePrice * addedQty;
+      const expTx: TelecomTx = {
+        id: `tx-${Date.now()}`,
+        kind: 'expense',
+        title: `${target.name} স্টক ক্রয় (${addedQty} পিস)`,
+        category: 'স্টক ক্রয়',
+        amount: costTotal,
+        quantity: addedQty,
+        inventoryId: target.id,
+        date: todayStr,
+        note: 'ইনভেন্টরি রিস্টক',
+        createdAt: Date.now(),
+      };
+      setTransactions((prev) => [expTx, ...prev]);
+    }
+    showToast(`${target.name} (+${addedQty} পিস) স্টকে যোগ হয়েছে।`);
+  };
+
+  const openSellModal = (item: InventoryItem) => {
+    setSellItem(item);
+    setSellForm({
+      quantity: '1',
+      unitPrice: String(item.sellingPrice),
+      paymentMode: 'cash',
+      customerName: '',
+      phone: '',
+      paidNow: '0',
+      note: '',
+    });
+  };
+
+  const handleConfirmSell = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sellItem) return;
+
+    const qty = Math.floor(Number(sellForm.quantity) || 0);
+    const unitPrice = Number(sellForm.unitPrice) || 0;
+    if (qty <= 0 || unitPrice <= 0) {
+      showToast('সঠিক পরিমাণ ও বিক্রয়মূল্য দিন।', 'error');
+      return;
+    }
+
+    const stockRes = deductInventoryStock(inventory, sellItem.id, qty);
+    if (!stockRes.ok) {
+      showToast(stockRes.error || 'স্টক পর্যাপ্ত নয়।', 'error');
+      return;
+    }
+
+    const totalAmount = qty * unitPrice;
+
+    if (sellForm.paymentMode === 'cash') {
+      setInventory(stockRes.updatedInventory);
+      const saleTx: TelecomTx = {
+        id: `tx-${Date.now()}`,
+        kind: 'income',
+        title: `${sellItem.name} বিক্রি (${qty} পিস)`,
+        category: 'পণ্য বিক্রি',
+        amount: totalAmount,
+        quantity: qty,
+        unitCost: sellItem.purchasePrice * qty,
+        inventoryId: sellItem.id,
+        date: todayStr,
+        note: sellForm.note.trim() || 'ক্যাশ বিক্রি',
+        createdAt: Date.now(),
+      };
+      setTransactions((prev) => [saleTx, ...prev]);
+      showToast(`৳ ${totalAmount.toLocaleString('en-US')} ক্যাশ বিক্রি সম্পন্ন হয়েছে।`);
+    } else {
+      if (!sellForm.customerName.trim()) {
+        showToast('বাকি বিক্রির জন্য কাস্টমারের নাম লিখুন।', 'error');
+        return;
+      }
+      const paidNow = Math.max(0, Math.min(totalAmount, Number(sellForm.paidNow) || 0));
+      setInventory(stockRes.updatedInventory);
+
+      const newBaki: BakiRecord = {
+        id: `baki-${Date.now()}`,
+        customerName: sellForm.customerName.trim(),
+        phone: sellForm.phone.trim(),
+        description: `${sellItem.name} (${qty} পিস)`,
+        totalAmount,
+        paidAmount: paidNow,
+        date: todayStr,
+        payments:
+          paidNow > 0
+            ? [
+                {
+                  id: `bp-${Date.now()}`,
+                  amount: paidNow,
+                  date: todayStr,
+                  note: 'বিক্রির সময় অগ্রিম জমা',
+                },
+              ]
+            : [],
+        createdAt: Date.now(),
+      };
+      setBakiRecords((prev) => [newBaki, ...prev]);
+      showToast('বাকি বিক্রি খাতায় সংরক্ষিত হয়েছে।');
+    }
+
+    setSellItem(null);
+  };
+
+  const handleSaveBaki = (e: React.FormEvent) => {
+    e.preventDefault();
+    const totalAmount = Number(bakiForm.totalAmount) || 0;
+    const paidAmount = Math.max(0, Math.min(totalAmount, Number(bakiForm.paidAmount) || 0));
+
+    if (!bakiForm.customerName.trim() || totalAmount <= 0) {
+      showToast('কাস্টমারের নাম ও সঠিক টাকার পরিমাণ দিন।', 'error');
+      return;
+    }
+
+    const rec: BakiRecord = {
+      id: `baki-${Date.now()}`,
+      customerName: bakiForm.customerName.trim(),
+      phone: bakiForm.phone.trim(),
+      description: bakiForm.description.trim() || 'টেলিকম বাকি',
+      totalAmount,
+      paidAmount,
+      date: bakiForm.date,
+      payments:
+        paidAmount > 0
+          ? [{ id: `bp-${Date.now()}`, amount: paidAmount, date: bakiForm.date, note: 'প্রাথমিক জমা' }]
+          : [],
+      createdAt: Date.now(),
+    };
+    setBakiRecords((prev) => [rec, ...prev]);
+    setBakiModalOpen(false);
+    setBakiForm({ customerName: '', phone: '', description: '', totalAmount: '', paidAmount: '0', date: todayStr });
+    showToast('নতুন বাকি হিসাব যোগ হয়েছে।');
+  };
+
+  const handlePayBaki = (recordId: string, amount: number, note: string): boolean => {
+    const res = applyBakiPayment(bakiRecords, recordId, amount, todayStr, note);
+    if (!res.ok) {
+      showToast(res.error || 'বাকি জমা দেওয়া যায়নি।', 'error');
+      return false;
+    }
+    setBakiRecords(res.updatedRecords);
+    showToast(`৳ ${amount.toLocaleString('en-US')} বাকি আদায় হয়েছে।`);
+    return true;
+  };
+
+  const handleSaveLoan = (e: React.FormEvent) => {
+    e.preventDefault();
+    const principalAmount = Number(loanForm.principalAmount) || 0;
+    const totalPayable = Number(loanForm.totalPayable) || principalAmount;
+
+    if (!loanForm.lenderName.trim() || principalAmount <= 0 || totalPayable < principalAmount) {
+      showToast('দাতার নাম ও সঠিক লোনের পরিমাণ দিন।', 'error');
+      return;
+    }
+
+    const rec: LoanRecord = {
+      id: `loan-${Date.now()}`,
+      lenderName: loanForm.lenderName.trim(),
+      lenderType: loanForm.lenderType,
+      principalAmount,
+      totalPayable,
+      paidAmount: 0,
+      installmentType: loanForm.installmentType,
+      startDate: loanForm.startDate,
+      note: loanForm.note.trim(),
+      repayments: [],
+      createdAt: Date.now(),
+    };
+    setLoans((prev) => [rec, ...prev]);
+    setLoanModalOpen(false);
+    setLoanForm({
+      lenderName: '',
+      lenderType: 'ব্যক্তিগত / মহাজন',
+      principalAmount: '',
+      totalPayable: '',
+      installmentType: 'মাসিক',
+      startDate: todayStr,
+      note: '',
+    });
+    showToast('নতুন ব্যবসা লোন যুক্ত হয়েছে ও ক্যাশে যোগ হয়েছে।');
+  };
+
+  const handleRepayLoan = (loanId: string, amount: number, note: string): boolean => {
+    const res = applyLoanRepayment(loans, loanId, amount, todayStr, note);
+    if (!res.ok) {
+      showToast(res.error || 'লোন পরিশোধ ব্যর্থ হয়েছে।', 'error');
+      return false;
+    }
+    setLoans(res.updatedLoans);
+    showToast(`৳ ${amount.toLocaleString('en-US')} লোন কিস্তি পরিশোধ হয়েছে।`);
+    return true;
+  };
+
+  const handleSaveSavings = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Number(savingsForm.amount) || 0;
+    if (!savingsForm.fundName.trim() || amount <= 0) {
+      showToast('সঞ্চয় খাতের নাম ও সঠিক টাকার পরিমাণ দিন।', 'error');
+      return;
+    }
+    if (savingsForm.action === 'withdraw' && amount > summary.netSavingsBalance) {
+      showToast(`মোট সঞ্চয় ব্যালেন্সের (৳${summary.netSavingsBalance}) বেশি উত্তোলন করা যাবে না।`, 'error');
+      return;
+    }
+    const rec: SavingsRecord = {
+      id: `sav-${Date.now()}`,
+      fundName: savingsForm.fundName.trim(),
+      action: savingsForm.action,
+      amount,
+      date: savingsForm.date,
+      note: savingsForm.note.trim(),
+      createdAt: Date.now(),
+    };
+    setSavings((prev) => [rec, ...prev]);
+    setSavingsModalOpen(false);
+    setSavingsForm({
+      fundName: DEFAULT_SAVINGS_FUNDS[0],
+      action: 'deposit',
+      amount: '',
+      date: todayStr,
+      note: '',
+    });
+    showToast(
+      savingsForm.action === 'deposit'
+        ? `৳ ${amount.toLocaleString('en-US')} সঞ্চয় জমা হয়েছে।`
+        : `৳ ${amount.toLocaleString('en-US')} সঞ্চয় থেকে উত্তোলন হয়েছে।`
+    );
+  };
+
+  const handleQuickAction = (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => {
+    if (action === 'savings_deposit') {
+      setSavingsForm({
+        fundName: DEFAULT_SAVINGS_FUNDS[0],
+        action: 'deposit',
+        amount: '',
+        date: todayStr,
+        note: '',
+      });
+      setSavingsModalOpen(true);
+    } else if (action === 'baki_add') {
+      setBakiModalOpen(true);
+    } else {
+      openTxModal(action);
+    }
+  };
+
+  if (!isAuthenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-center text-2xl font-bold text-slate-900">তানভীর টেলিকম</h1>
+          <p className="mt-1 text-center text-sm text-slate-500">
+            ইনভেন্টরি, দৈনিক আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয় প্যানেল
+          </p>
+
+          <form onSubmit={handleLogin} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="telecom-pin" className="block text-xs font-semibold text-slate-700">
+                সিকিউরিটি পিন কোড
+              </label>
+              <input
+                id="telecom-pin"
+                type="password"
+                inputMode="numeric"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="পিন দিন (যেমন: 1234)"
+                className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-center text-lg font-bold tracking-widest text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+              />
+            </div>
+
+            {pinError && (
+              <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-rose-600">
+                <AlertCircle className="h-4 w-4" />
+                <span>{pinError}</span>
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500"
+            >
+              <Unlock className="h-4 w-4" />
+              <span>তানভীর টেলিকমে প্রবেশ করুন</span>
+            </button>
+          </form>
+
+          <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
+            <a href="/" className="hover:text-slate-900 hover:underline">
+              ← মূল ওয়েবসাইট
+            </a>
+            <a href="/personal" className="hover:text-slate-900 hover:underline">
+              পার্সোনাল প্যানেল →
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const navItems: Array<{ id: TelecomTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
+    { id: 'ledger', label: 'আয়-খরচ', icon: Receipt },
+    { id: 'inventory', label: 'ইনভেন্টরি', icon: Package },
+    { id: 'baki_loan', label: 'বাকি ও লোন', icon: BookOpen },
+    { id: 'savings', label: 'সঞ্চয়', icon: PiggyBank },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-10">
+      {/* Compact Sticky Top Bar (3-zone contract on desktop, clean mobile app bar on mobile) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
+          <a
+            href="/telecom"
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
+            তানভীর টেলিকম
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
+            {navItems.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[40px] whitespace-nowrap shrink-0 border-b-2 px-1 transition-colors ${
+                  activeTab === tab.id
+                    ? 'border-emerald-600 text-emerald-700'
+                    : 'border-transparent hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/"
+              aria-label="হোম পেজে যান"
+              className="hidden sm:inline-flex min-h-[40px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap"
+            >
+              <Home className="h-4 w-4" />
+              <span>হোম</span>
+            </a>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>লগআউট</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Toast Banner */}
+      {toast && (
+        <div className="mx-auto max-w-6xl px-4 pt-3">
+          <div
+            className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold ${
+              toast.type === 'error'
+                ? 'border-rose-200 bg-rose-50 text-rose-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-6xl px-4 py-5">
+        {activeTab === 'dashboard' && (
+          <TelecomDashboardTab
+            summary={summary}
+            todaySummary={todaySummary}
+            recentTransactions={transactions}
+            onQuickAction={handleQuickAction}
+            onNavigateTab={setActiveTab}
+          />
+        )}
+
+        {activeTab === 'ledger' && (
+          <TelecomLedgerTab
+            transactions={transactions}
+            onAddNew={(kind) => openTxModal(kind)}
+            onEdit={(tx) => openTxModal(tx.kind, tx)}
+            onDelete={(id) => {
+              setTransactions((prev) => prev.filter((t) => t.id !== id));
+              showToast('লেনদেন মুছে ফেলা হয়েছে।');
+            }}
+          />
+        )}
+
+        {activeTab === 'inventory' && (
+          <TelecomInventoryTab
+            inventory={inventory}
+            onAddProduct={() => openProductModal()}
+            onEditProduct={(item) => openProductModal(item)}
+            onDeleteProduct={(id) => {
+              setInventory((prev) => prev.filter((i) => i.id !== id));
+              showToast('পণ্য মুছে ফেলা হয়েছে।');
+            }}
+            onRestockProduct={handleRestockProduct}
+            onSellProduct={openSellModal}
+          />
+        )}
+
+        {activeTab === 'baki_loan' && (
+          <TelecomBakiLoanTab
+            bakiRecords={bakiRecords}
+            loans={loans}
+            onAddBaki={() => setBakiModalOpen(true)}
+            onPayBaki={handlePayBaki}
+            onDeleteBaki={(id) => {
+              setBakiRecords((prev) => prev.filter((r) => r.id !== id));
+              showToast('বাকি রেকর্ড মুছে ফেলা হয়েছে।');
+            }}
+            onAddLoan={() => setLoanModalOpen(true)}
+            onRepayLoan={handleRepayLoan}
+            onDeleteLoan={(id) => {
+              setLoans((prev) => prev.filter((l) => l.id !== id));
+              showToast('লোন রেকর্ড মুছে ফেলা হয়েছে।');
+            }}
+          />
+        )}
+
+        {activeTab === 'savings' && (
+          <TelecomSavingsTab
+            savings={savings}
+            onAddSavings={(action) => {
+              setSavingsForm({
+                fundName: DEFAULT_SAVINGS_FUNDS[0],
+                action,
+                amount: '',
+                date: todayStr,
+                note: '',
+              });
+              setSavingsModalOpen(true);
+            }}
+            onDeleteSavings={(id) => {
+              setSavings((prev) => prev.filter((s) => s.id !== id));
+              showToast('সঞ্চয় রেকর্ড মুছে ফেলা হয়েছে।');
+            }}
+          />
+        )}
+      </main>
+
+      {/* Mobile Fixed Bottom Navigation (Thumb Zone <= 64px height) */}
+      <nav
+        aria-label="মোবাইল ন্যাভিগেশন"
+        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+      >
+        {navItems.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                isActive ? 'text-emerald-700' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="truncate max-w-full px-1">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* 1) Transaction Modal (Income / Expense / Tools) */}
+      {txModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / খরচ / টুলস এন্ট্রি'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTxModalOpen(false)}
+                aria-label="মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTx} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="tx-kind" className="block text-xs font-semibold text-slate-700">
+                  লেনদেনের ধরন
+                </label>
+                <select
+                  id="tx-kind"
+                  value={txForm.kind}
+                  onChange={(e) =>
+                    setTxForm((prev) => ({
+                      ...prev,
+                      kind: e.target.value as TelecomTxKind,
+                      inventoryId: '',
+                    }))
+                  }
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                >
+                  <option value="income">দৈনিক আয় (+)</option>
+                  <option value="expense">দৈনিক খরচ (-)</option>
+                  <option value="tools_income">টুলস থেকে আয় (+)</option>
+                  <option value="tools_expense">টুলস ক্রেডিট / খরচ (-)</option>
+                </select>
+              </div>
+
+              {!editingTxId && txForm.kind === 'income' && inventory.length > 0 && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label htmlFor="tx-inv" className="block text-xs font-semibold text-slate-700">
+                      স্টক থেকে বিক্রি (ঐচ্ছিক)
+                    </label>
+                    <select
+                      id="tx-inv"
+                      value={txForm.inventoryId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        const item = inventory.find((i) => i.id === id);
+                        const qty = Math.max(1, Math.floor(Number(txForm.quantity) || 1));
+                        setTxForm((prev) => ({
+                          ...prev,
+                          inventoryId: id,
+                          title: item ? `${item.name} বিক্রি (${qty} পিস)` : prev.title,
+                          amount: item ? String(item.sellingPrice * qty) : prev.amount,
+                        }));
+                      }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                    >
+                      <option value="">সাধারণ আয় (স্টক নয়)</option>
+                      {inventory.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.name} (স্টক: {i.stock})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tx-qty" className="block text-xs font-semibold text-slate-700">
+                      পরিমাণ
+                    </label>
+                    <input
+                      id="tx-qty"
+                      type="number"
+                      min={1}
+                      disabled={!txForm.inventoryId}
+                      value={txForm.quantity}
+                      onChange={(e) => {
+                        const qty = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                        const item = inventory.find((i) => i.id === txForm.inventoryId);
+                        setTxForm((prev) => ({
+                          ...prev,
+                          quantity: e.target.value,
+                          title: item ? `${item.name} বিক্রি (${qty} পিস)` : prev.title,
+                          amount: item ? String(item.sellingPrice * qty) : prev.amount,
+                        }));
+                      }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold tabular-nums disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(txForm.kind === 'tools_income' || txForm.kind === 'tools_expense') && (
+                <div>
+                  <label htmlFor="tx-tool" className="block text-xs font-semibold text-slate-700">
+                    টুলসের নাম
+                  </label>
+                  <select
+                    id="tx-tool"
+                    value={txForm.toolName}
+                    onChange={(e) => setTxForm((prev) => ({ ...prev, toolName: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                  >
+                    {DEFAULT_TOOL_NAMES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="tx-title" className="block text-xs font-semibold text-slate-700">
+                  বিবরণ / শিরোনাম
+                </label>
+                <input
+                  id="tx-title"
+                  type="text"
+                  required
+                  value={txForm.title}
+                  onChange={(e) => setTxForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="যেমন: চার্জার বিক্রি, দোকান ভাড়া, FRP আনলক"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-700">
+                    টাকার পরিমাণ (৳)
+                  </label>
+                  <input
+                    id="tx-amount"
+                    type="number"
+                    required
+                    min={1}
+                    value={txForm.amount}
+                    onChange={(e) => setTxForm((prev) => ({ ...prev, amount: e.target.value }))}
+                    placeholder="0"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="tx-date" className="block text-xs font-semibold text-slate-700">
+                    তারিখ
+                  </label>
+                  <input
+                    id="tx-date"
+                    type="date"
+                    required
+                    value={txForm.date}
+                    onChange={(e) => setTxForm((prev) => ({ ...prev, date: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="tx-note" className="block text-xs font-semibold text-slate-700">
+                  নোট (ঐচ্ছিক)
+                </label>
+                <input
+                  id="tx-note"
+                  type="text"
+                  value={txForm.note}
+                  onChange={(e) => setTxForm((prev) => ({ ...prev, note: e.target.value }))}
+                  placeholder="অতিরিক্ত তথ্য..."
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTxModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
+                >
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2) Inventory Product Modal */}
+      {productModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingProductId ? 'পণ্য এডিট করুন' : 'নতুন ইনভেন্টরি পণ্য'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProductModalOpen(false)}
+                aria-label="পণ্য মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700">
+                  পণ্যের নাম
+                </label>
+                <input
+                  id="prod-name"
+                  type="text"
+                  required
+                  value={productForm.name}
+                  onChange={(e) => setProductForm((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="যেমন: Type-C Fast Charger 33W"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="prod-cat" className="block text-xs font-semibold text-slate-700">
+                  ক্যাটাগরি
+                </label>
+                <select
+                  id="prod-cat"
+                  value={productForm.category}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      category: e.target.value as InventoryCategory,
+                    }))
+                  }
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                >
+                  {INVENTORY_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prod-buy" className="block text-xs font-semibold text-slate-700">
+                    ক্রয়মূল্য (৳)
+                  </label>
+                  <input
+                    id="prod-buy"
+                    type="number"
+                    min={0}
+                    required
+                    value={productForm.purchasePrice}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, purchasePrice: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prod-sell" className="block text-xs font-semibold text-slate-700">
+                    বিক্রয়মূল্য (৳)
+                  </label>
+                  <input
+                    id="prod-sell"
+                    type="number"
+                    min={1}
+                    required
+                    value={productForm.sellingPrice}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, sellingPrice: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="prod-stock" className="block text-xs font-semibold text-slate-700">
+                    স্টক সংখ্যা
+                  </label>
+                  <input
+                    id="prod-stock"
+                    type="number"
+                    min={0}
+                    required
+                    value={productForm.stock}
+                    onChange={(e) => setProductForm((prev) => ({ ...prev, stock: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prod-alert" className="block text-xs font-semibold text-slate-700">
+                    লো-স্টক সতর্কতা
+                  </label>
+                  <input
+                    id="prod-alert"
+                    type="number"
+                    min={0}
+                    value={productForm.lowStockAlert}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, lowStockAlert: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setProductModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
+                >
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 3) Quick Sell Modal (Cash or Baki from Inventory) */}
+      {sellItem && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">পণ্য বিক্রি করুন</h3>
+                <p className="text-xs text-slate-500">
+                  {sellItem.name} · স্টক: {sellItem.stock} পিস
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSellItem(null)}
+                aria-label="বিক্রি মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSell} className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="sell-qty" className="block text-xs font-semibold text-slate-700">
+                    বিক্রির পরিমাণ
+                  </label>
+                  <input
+                    id="sell-qty"
+                    type="number"
+                    min={1}
+                    max={sellItem.stock}
+                    required
+                    value={sellForm.quantity}
+                    onChange={(e) => setSellForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sell-price" className="block text-xs font-semibold text-slate-700">
+                    প্রতি পিস দাম (৳)
+                  </label>
+                  <input
+                    id="sell-price"
+                    type="number"
+                    min={1}
+                    required
+                    value={sellForm.unitPrice}
+                    onChange={(e) => setSellForm((prev) => ({ ...prev, unitPrice: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50 p-3 text-center">
+                <p className="text-xs text-emerald-700">মোট বিল</p>
+                <p className="text-xl font-bold text-emerald-800 tabular-nums">
+                  ৳{' '}
+                  {(
+                    (Number(sellForm.quantity) || 0) * (Number(sellForm.unitPrice) || 0)
+                  ).toLocaleString('en-US')}
+                </p>
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold text-slate-700">পেমেন্ট ধরন</span>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSellForm((prev) => ({ ...prev, paymentMode: 'cash' }))}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
+                      sellForm.paymentMode === 'cash'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    নগদ (ক্যাশ)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSellForm((prev) => ({ ...prev, paymentMode: 'baki' }))}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
+                      sellForm.paymentMode === 'baki'
+                        ? 'border-amber-600 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    বাকি খাতায় লিখুন
+                  </button>
+                </div>
+              </div>
+
+              {sellForm.paymentMode === 'baki' ? (
+                <div className="space-y-3">
+                  <div>
+                    <label htmlFor="sell-cust" className="block text-xs font-semibold text-slate-700">
+                      কাস্টমারের নাম
+                    </label>
+                    <input
+                      id="sell-cust"
+                      type="text"
+                      required
+                      value={sellForm.customerName}
+                      onChange={(e) =>
+                        setSellForm((prev) => ({ ...prev, customerName: e.target.value }))
+                      }
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="sell-phone" className="block text-xs font-semibold text-slate-700">
+                        মোবাইল নম্বর
+                      </label>
+                      <input
+                        id="sell-phone"
+                        type="tel"
+                        value={sellForm.phone}
+                        onChange={(e) => setSellForm((prev) => ({ ...prev, phone: e.target.value }))}
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="sell-paid" className="block text-xs font-semibold text-slate-700">
+                        অগ্রিম জমা (৳)
+                      </label>
+                      <input
+                        id="sell-paid"
+                        type="number"
+                        min={0}
+                        value={sellForm.paidNow}
+                        onChange={(e) =>
+                          setSellForm((prev) => ({ ...prev, paidNow: e.target.value }))
+                        }
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="sell-note" className="block text-xs font-semibold text-slate-700">
+                    নোট (ঐচ্ছিক)
+                  </label>
+                  <input
+                    id="sell-note"
+                    type="text"
+                    value={sellForm.note}
+                    onChange={(e) => setSellForm((prev) => ({ ...prev, note: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSellItem(null)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
+                >
+                  বিক্রি নিশ্চিত করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 4) Baki Modal */}
+      {bakiModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">নতুন বাকি খাতা এন্ট্রি</h3>
+              <button
+                type="button"
+                onClick={() => setBakiModalOpen(false)}
+                aria-label="বাকি মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBaki} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="baki-name" className="block text-xs font-semibold text-slate-700">
+                  কাস্টমারের নাম
+                </label>
+                <input
+                  id="baki-name"
+                  type="text"
+                  required
+                  value={bakiForm.customerName}
+                  onChange={(e) => setBakiForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="baki-phone" className="block text-xs font-semibold text-slate-700">
+                    মোবাইল নম্বর
+                  </label>
+                  <input
+                    id="baki-phone"
+                    type="tel"
+                    value={bakiForm.phone}
+                    onChange={(e) => setBakiForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="baki-date" className="block text-xs font-semibold text-slate-700">
+                    তারিখ
+                  </label>
+                  <input
+                    id="baki-date"
+                    type="date"
+                    required
+                    value={bakiForm.date}
+                    onChange={(e) => setBakiForm((prev) => ({ ...prev, date: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="baki-desc" className="block text-xs font-semibold text-slate-700">
+                  বিবরণ
+                </label>
+                <input
+                  id="baki-desc"
+                  type="text"
+                  value={bakiForm.description}
+                  onChange={(e) => setBakiForm((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="যেমন: ব্যাটারি ও সার্ভিস চার্জ"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="baki-total" className="block text-xs font-semibold text-slate-700">
+                    মোট বিল (৳)
+                  </label>
+                  <input
+                    id="baki-total"
+                    type="number"
+                    required
+                    min={1}
+                    value={bakiForm.totalAmount}
+                    onChange={(e) =>
+                      setBakiForm((prev) => ({ ...prev, totalAmount: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="baki-paid" className="block text-xs font-semibold text-slate-700">
+                    নগদ জমা (৳)
+                  </label>
+                  <input
+                    id="baki-paid"
+                    type="number"
+                    min={0}
+                    value={bakiForm.paidAmount}
+                    onChange={(e) =>
+                      setBakiForm((prev) => ({ ...prev, paidAmount: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setBakiModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-amber-600 text-sm font-semibold text-white hover:bg-amber-500"
+                >
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 5) Business Loan Modal */}
+      {loanModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">নতুন ব্যবসা লোন এন্ট্রি</h3>
+              <button
+                type="button"
+                onClick={() => setLoanModalOpen(false)}
+                aria-label="লোন মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLoan} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="loan-name" className="block text-xs font-semibold text-slate-700">
+                  দাতা / প্রতিষ্ঠানের নাম
+                </label>
+                <input
+                  id="loan-name"
+                  type="text"
+                  required
+                  value={loanForm.lenderName}
+                  onChange={(e) => setLoanForm((prev) => ({ ...prev, lenderName: e.target.value }))}
+                  placeholder="যেমন: ব্র্যাক / সিটি ব্যাংক / বড় ভাই"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loan-type" className="block text-xs font-semibold text-slate-700">
+                    লোনের উৎস
+                  </label>
+                  <select
+                    id="loan-type"
+                    value={loanForm.lenderType}
+                    onChange={(e) =>
+                      setLoanForm((prev) => ({
+                        ...prev,
+                        lenderType: e.target.value as LoanLenderType,
+                      }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold"
+                  >
+                    <option value="ব্যাংক">ব্যাংক</option>
+                    <option value="এনজিও / কিস্তি">এনজিও / কিস্তি</option>
+                    <option value="ব্যক্তিগত / মহাজন">ব্যক্তিগত / মহাজন</option>
+                    <option value="অন্যান্য">অন্যান্য</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="loan-inst" className="block text-xs font-semibold text-slate-700">
+                    কিস্তির ধরন
+                  </label>
+                  <select
+                    id="loan-inst"
+                    value={loanForm.installmentType}
+                    onChange={(e) =>
+                      setLoanForm((prev) => ({
+                        ...prev,
+                        installmentType: e.target.value as LoanInstallmentType,
+                      }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold"
+                  >
+                    <option value="দৈনিক">দৈনিক</option>
+                    <option value="সাপ্তাহিক">সাপ্তাহিক</option>
+                    <option value="মাসিক">মাসিক</option>
+                    <option value="এককালীন">এককালীন</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loan-prin" className="block text-xs font-semibold text-slate-700">
+                    মূল লোন নেওয়া (৳)
+                  </label>
+                  <input
+                    id="loan-prin"
+                    type="number"
+                    required
+                    min={1}
+                    value={loanForm.principalAmount}
+                    onChange={(e) =>
+                      setLoanForm((prev) => ({
+                        ...prev,
+                        principalAmount: e.target.value,
+                        totalPayable: prev.totalPayable || e.target.value,
+                      }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loan-pay" className="block text-xs font-semibold text-slate-700">
+                    মোট পরিশোধযোগ্য (৳)
+                  </label>
+                  <input
+                    id="loan-pay"
+                    type="number"
+                    required
+                    min={1}
+                    value={loanForm.totalPayable}
+                    onChange={(e) =>
+                      setLoanForm((prev) => ({ ...prev, totalPayable: e.target.value }))
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loan-date" className="block text-xs font-semibold text-slate-700">
+                    তারিখ
+                  </label>
+                  <input
+                    id="loan-date"
+                    type="date"
+                    required
+                    value={loanForm.startDate}
+                    onChange={(e) => setLoanForm((prev) => ({ ...prev, startDate: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loan-note" className="block text-xs font-semibold text-slate-700">
+                    নোট (ঐচ্ছিক)
+                  </label>
+                  <input
+                    id="loan-note"
+                    type="text"
+                    value={loanForm.note}
+                    onChange={(e) => setLoanForm((prev) => ({ ...prev, note: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLoanModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800"
+                >
+                  লোন সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 6) Savings Deposit / Withdraw Modal */}
+      {savingsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {savingsForm.action === 'deposit' ? 'সঞ্চয় জমা (Savings Deposit)' : 'সঞ্চয় উত্তোলন'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSavingsModalOpen(false)}
+                aria-label="সঞ্চয় মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSavings} className="mt-4 space-y-4">
+              <div>
+                <span className="block text-xs font-semibold text-slate-700">ধরন</span>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'deposit' }))}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
+                      savingsForm.action === 'deposit'
+                        ? 'border-sky-600 bg-sky-50 text-sky-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    সঞ্চয় জমা (+)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'withdraw' }))}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
+                      savingsForm.action === 'withdraw'
+                        ? 'border-amber-600 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    উত্তোলন (-)
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="sav-fund" className="block text-xs font-semibold text-slate-700">
+                  সঞ্চয় খাত / ফান্ড
+                </label>
+                <input
+                  id="sav-fund"
+                  list="savings-fund-suggestions"
+                  type="text"
+                  required
+                  value={savingsForm.fundName}
+                  onChange={(e) => setSavingsForm((prev) => ({ ...prev, fundName: e.target.value }))}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                />
+                <datalist id="savings-fund-suggestions">
+                  {DEFAULT_SAVINGS_FUNDS.map((f) => (
+                    <option key={f} value={f} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="sav-amt" className="block text-xs font-semibold text-slate-700">
+                    টাকার পরিমাণ (৳)
+                  </label>
+                  <input
+                    id="sav-amt"
+                    type="number"
+                    required
+                    min={1}
+                    value={savingsForm.amount}
+                    onChange={(e) => setSavingsForm((prev) => ({ ...prev, amount: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sav-date" className="block text-xs font-semibold text-slate-700">
+                    তারিখ
+                  </label>
+                  <input
+                    id="sav-date"
+                    type="date"
+                    required
+                    value={savingsForm.date}
+                    onChange={(e) => setSavingsForm((prev) => ({ ...prev, date: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="sav-note" className="block text-xs font-semibold text-slate-700">
+                  নোট (ঐচ্ছিক)
+                </label>
+                <input
+                  id="sav-note"
+                  type="text"
+                  value={savingsForm.note}
+                  onChange={(e) => setSavingsForm((prev) => ({ ...prev, note: e.target.value }))}
+                  placeholder="যেমন: দৈনিক সঞ্চয় জমা"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSavingsModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-sky-700 text-sm font-semibold text-white hover:bg-sky-600"
+                >
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
