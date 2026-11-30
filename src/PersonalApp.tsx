@@ -260,10 +260,6 @@ export default function PersonalApp() {
       showNotice('err', 'সঠিক টাকার পরিমাণ দিন।');
       return;
     }
-    if (!form.category.trim()) {
-      showNotice('err', 'ক্যাটাগরি বা বিবরণ লিখুন।');
-      return;
-    }
 
     const validSourceId = sources.some((s) => s.id === form.source)
       ? form.source
@@ -653,14 +649,16 @@ export default function PersonalApp() {
                           >
                             {item.type === 'income' ? 'আয় (+)' : 'খরচ (-)'}
                           </span>
-                          <span className="text-xs font-bold text-slate-700 truncate">{item.category}</span>
+                          <span className="text-xs font-bold text-slate-700 truncate">
+                            {getSourceName(sources, item.source)}
+                          </span>
                           <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-medium">
                             {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400 truncate">
-                          {getSourceName(sources, item.source)} • {formatDateDMY(item.date)}
-                          {item.note ? ` • ${item.note}` : ''}
+                          {formatDateDMY(item.date)}
+                          {item.note ? ` • ${item.note}` : item.category ? ` • ${item.category}` : ''}
                         </p>
                       </div>
                       <div
@@ -696,7 +694,7 @@ export default function PersonalApp() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ক্যাটাগরি, ব্যবসা বা নোট দিয়ে খুঁজুন..."
+                    placeholder="ব্যবসা, খাত বা নোট দিয়ে খুঁজুন..."
                     className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-sky-500"
                   />
                 </div>
@@ -761,10 +759,12 @@ export default function PersonalApp() {
                             {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
                           </span>
                         </div>
-                        <p className="text-xs font-bold text-slate-900">{item.category}</p>
+                        {(item.note || item.category) && (
+                          <p className="text-xs font-bold text-slate-900">{item.note || item.category}</p>
+                        )}
                         <p className="text-[11px] text-slate-400">
                           {formatDateDMY(item.date)}
-                          {item.note ? ` • ${item.note}` : ''}
+                          {item.note && item.category ? ` • ${item.category}` : ''}
                         </p>
                       </div>
 
@@ -781,7 +781,7 @@ export default function PersonalApp() {
                             type="button"
                             onClick={() => openEditModal(item)}
                             className="p-1.5 text-sky-600 bg-sky-50 hover:bg-sky-100 rounded-lg transition cursor-pointer"
-                            aria-label={`এডিট করুন ${item.category}`}
+                            aria-label={`এডিট করুন ${getSourceName(sources, item.source)} ${item.amount}`}
                             title="এডিট"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -808,7 +808,7 @@ export default function PersonalApp() {
                               type="button"
                               onClick={() => setConfirmDeleteEntryId(item.id)}
                               className="p-1.5 text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition cursor-pointer"
-                              aria-label={`ডিলিট করুন ${item.category}`}
+                              aria-label={`ডিলিট করুন ${getSourceName(sources, item.source)} ${item.amount}`}
                               title="ডিলিট"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1169,21 +1169,6 @@ export default function PersonalApp() {
                       required
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label htmlFor="entry-category-input" className="block font-bold text-slate-700 mb-1">
-                    ক্যাটাগরি বা বিবরণ
-                  </label>
-                  <input
-                    id="entry-category-input"
-                    type="text"
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    placeholder="যেমন: বাজার খরচ, রেস্টুরেন্ট প্রফিট, ইত্যাদি"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-none"
-                    required
-                  />
                 </div>
 
                 <div>
