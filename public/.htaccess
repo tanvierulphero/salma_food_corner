@@ -16,8 +16,9 @@
   RewriteRule ^(?:.*/)?api\.php$ api.php [QSA,L]
   RewriteRule ^uploads/ - [L]
 
-  # /admin এ গেলে সরাসরি admin.html ওপেন হবে
+  # /admin ও /personal এ গেলে যথাক্রমে admin.html ও personal.html ওপেন হবে
   RewriteRule ^admin/?$ admin.html [L]
+  RewriteRule ^personal/?$ personal.html [L]
 
   # আসল ফাইল বা ফোল্ডার থাকলে সরাসরি সার্ভ করবে
   RewriteCond %{REQUEST_FILENAME} !-f

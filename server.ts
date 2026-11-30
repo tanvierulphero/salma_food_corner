@@ -507,6 +507,24 @@ app.post('/api.php', (req, res) => {
 
 // Vite middleware setup for development
 async function setupServer() {
+  app.get(['/admin', '/admin.html'], (_req, res) => {
+    if (process.env.NODE_ENV !== 'production') {
+      res.sendFile(path.resolve(appRoot, 'admin.html'));
+    } else {
+      const distPath = path.resolve(appRoot, 'dist');
+      res.sendFile(path.join(distPath, 'admin.html'));
+    }
+  });
+
+  app.get(['/personal', '/personal.html'], (_req, res) => {
+    if (process.env.NODE_ENV !== 'production') {
+      res.sendFile(path.resolve(appRoot, 'personal.html'));
+    } else {
+      const distPath = path.resolve(appRoot, 'dist');
+      res.sendFile(path.join(distPath, 'personal.html'));
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -517,9 +535,6 @@ async function setupServer() {
   } else {
     const distPath = path.resolve(appRoot, 'dist');
     app.use(express.static(distPath));
-    app.get(['/admin', '/admin.html'], (_req, res) => {
-      res.sendFile(path.join(distPath, 'admin.html'));
-    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

@@ -16,6 +16,7 @@ export default defineConfig(() => {
         input: {
           main: path.resolve(import.meta.dirname || '.', 'index.html'),
           admin: path.resolve(import.meta.dirname || '.', 'admin.html'),
+          personal: path.resolve(import.meta.dirname || '.', 'personal.html'),
         },
       },
     },
