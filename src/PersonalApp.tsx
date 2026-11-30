@@ -826,7 +826,7 @@ export default function PersonalApp() {
                       <option key={src.id} value={src.id}>{src.name}</option>
                     ))}
                   </select>
-                  {sources.length > 1 && !['business_1', 'business_2', 'household'].includes(form.source) && (
+                  {sources.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleDeleteSource(form.source)}
