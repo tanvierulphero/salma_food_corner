@@ -270,21 +270,31 @@ export default function PersonalApp() {
   };
 
   // Calculations for Dashboard & Reports
+  const business1SourceId = sources[0]?.id || 'business_1';
+  const business2SourceId = sources[1]?.id || 'business_2';
+  const householdSourceId = sources.find(s => s.type === 'household')?.id || 'household';
+
   const totalBusiness1Income = useMemo(() => {
-    return entries.filter(i => i.source === 'business_1' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
-  }, [entries]);
+    return entries.filter(i => (i.source === business1SourceId || i.source === 'business_1' || (!sources.some(s => s.id === i.source) && i.type === 'income')) && i.type === 'income').reduce((s, i) => s + i.amount, 0);
+  }, [entries, business1SourceId, sources]);
 
   const totalBusiness2Income = useMemo(() => {
-    return entries.filter(i => i.source === 'business_2' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
+    return entries.filter(i => (i.source === business2SourceId || i.source === 'business_2') && i.type === 'income').reduce((s, i) => s + i.amount, 0);
+  }, [entries, business2SourceId]);
+
+  const totalIncome = useMemo(() => {
+    return entries.filter(i => i.type === 'income').reduce((s, i) => s + i.amount, 0);
   }, [entries]);
 
-  const totalBusinessIncome = totalBusiness1Income + totalBusiness2Income;
+  const totalExpense = useMemo(() => {
+    return entries.filter(i => i.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  }, [entries]);
 
   const totalHouseholdExpense = useMemo(() => {
-    return entries.filter(i => i.source === 'household' && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-  }, [entries]);
+    return entries.filter(i => (i.source === householdSourceId || i.source === 'household' || i.type === 'expense') && i.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  }, [entries, householdSourceId]);
 
-  const netBalance = totalBusinessIncome - totalHouseholdExpense;
+  const netBalance = totalIncome - totalExpense;
 
   const salmaIncome = useMemo(() => {
     return entries.filter(i => i.person === 'Salma' && i.type === 'income').reduce((s, i) => s + i.amount, 0);
