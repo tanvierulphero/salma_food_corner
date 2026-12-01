@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addCustomerBakiEntry,
   applyBakiPayment,
   applyLoanRepayment,
   buildTelecomPeriodReport,
@@ -9,16 +10,23 @@ import {
   calculateSavingsByFund,
   calculateTelecomSummary,
   canDeleteInventoryItem,
+  computeCustomerLedgerRows,
+  createBakiCustomer,
   createSeedBaki,
   createSeedInventory,
   createSeedLoans,
   createSeedSavings,
   createSeedTransactions,
   deductInventoryStock,
+  deleteCustomerBakiEntry,
   hasInventoryItemSales,
+  normalizeCustomerBakiRecords,
+  recordBakiSaleForCustomer,
   shiftYearMonth,
   shiftYmd,
   stripTelecomDemoData,
+  updateBakiCustomerProfile,
+  updateCustomerBakiEntry,
   validateLossInput,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
@@ -518,4 +526,176 @@ test('financial loss validation, summary metrics, and period report aggregation 
   assert.equal(csv.includes('আর্থিক ক্ষতি'), true);
   assert.equal(csv.includes('1500'), true);
 });
+
+test('customer-centric baki khata organizes due/gave and partial/full payments under each customer with running balance', () => {
+  // 1) Create customer with empty initial balance
+  const created = createBakiCustomer([], {
+    customerName: 'করিম স্টোর',
+    phone: '01755001122',
+    address: 'চৌরাস্তা',
+    date: '2026-12-01',
+  });
+  assert.equal(created.ok, true);
+  assert.ok(created.customer);
+  assert.equal(created.updatedRecords.length, 1);
+  assert.equal(created.customer.totalAmount, 0);
+  assert.equal(created.customer.paidAmount, 0);
+
+  // Duplicate customer prevention
+  const dup = createBakiCustomer(created.updatedRecords, {
+    customerName: 'করিম স্টোর',
+    phone: '01755001122',
+    date: '2026-12-01',
+  });
+  assert.equal(dup.ok, false);
+
+  const custId = created.customer.id;
+
+  // 2) Add first due (বাকি / দিলাম)
+  const step1 = addCustomerBakiEntry(created.updatedRecords, custId, {
+    type: 'due',
+    amount: 1500,
+    date: '2026-12-01',
+    description: 'স্যামসাং ডিসপ্লে',
+  });
+  assert.equal(step1.ok, true);
+  assert.equal(step1.updatedRecords[0].totalAmount, 1500);
+  assert.equal(step1.updatedRecords[0].paidAmount, 0);
+
+  // 3) Add partial payment (জমা / পেলাম আংশিকভাবে)
+  const step2 = addCustomerBakiEntry(step1.updatedRecords, custId, {
+    type: 'payment',
+    amount: 600,
+    date: '2026-12-02',
+    description: 'আংশিক নগদ জমা',
+  });
+  assert.equal(step2.ok, true);
+  assert.equal(step2.updatedRecords[0].totalAmount, 1500);
+  assert.equal(step2.updatedRecords[0].paidAmount, 600);
+
+  // 4) Add second due + another partial payment
+  const step3 = addCustomerBakiEntry(step2.updatedRecords, custId, {
+    type: 'due',
+    amount: 400,
+    date: '2026-12-03',
+    description: 'ফাস্ট চার্জার',
+  });
+  const step4 = addCustomerBakiEntry(step3.updatedRecords, custId, {
+    type: 'payment',
+    amount: 300,
+    date: '2026-12-04',
+    description: 'আংশিক বিকাশ জমা',
+  });
+  assert.equal(step4.updatedRecords[0].totalAmount, 1900);
+  assert.equal(step4.updatedRecords[0].paidAmount, 900);
+
+  // Running balance check (newest first)
+  const rows = computeCustomerLedgerRows(step4.updatedRecords[0]);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].runningBalance, 1000); // after -300 on 12-04
+  assert.equal(rows[1].runningBalance, 1300); // after +400 on 12-03
+  assert.equal(rows[2].runningBalance, 900);  // after -600 on 12-02
+  assert.equal(rows[3].runningBalance, 1500); // after +1500 on 12-01
+
+  // 5) Edit and delete entry updates customer totals cleanly
+  const edited = updateCustomerBakiEntry(step4.updatedRecords, custId, rows[0].id, {
+    type: 'payment',
+    amount: 500,
+    date: '2026-12-04',
+    description: 'আপডেটেড জমা',
+  });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.updatedRecords[0].paidAmount, 1100);
+
+  const deleted = deleteCustomerBakiEntry(edited.updatedRecords, custId, rows[0].id);
+  assert.equal(deleted.ok, true);
+  assert.equal(deleted.updatedRecords[0].paidAmount, 600);
+
+  // 6) Update customer profile
+  const renamed = updateBakiCustomerProfile(deleted.updatedRecords, custId, {
+    customerName: 'করিম টেলিকম',
+    phone: '01755001122',
+    address: 'নতুন বাজার',
+  });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.updatedRecords[0].customerName, 'করিম টেলিকম');
+
+  // 7) Inventory baki sale attaches directly to existing customer + protects inventory item
+  const soldRes = recordBakiSaleForCustomer(renamed.updatedRecords, {
+    customerId: custId,
+    customerName: 'করিম টেলিকম',
+    phone: '01755001122',
+    productName: 'Earphone',
+    quantity: 1,
+    totalAmount: 500,
+    paidNow: 200,
+    inventoryId: 'inv-protected-1',
+    date: '2026-12-05',
+  });
+  assert.equal(soldRes.ok, true);
+  assert.equal(soldRes.customerId, custId);
+  assert.equal(soldRes.updatedRecords[0].totalAmount, 2400); // 1900 + 500
+  assert.equal(soldRes.updatedRecords[0].paidAmount, 800);   // 600 + 200
+  assert.equal(
+    hasInventoryItemSales(
+      {
+        id: 'inv-protected-1',
+        name: 'Earphone',
+        category: 'এক্সেসরিজ',
+        purchasePrice: 300,
+        sellingPrice: 500,
+        stock: 3,
+        lowStockAlert: 1,
+        updatedAt: 1,
+      },
+      [],
+      soldRes.updatedRecords
+    ),
+    true
+  );
+
+  // 8) Period report accurately scopes per-entry dates within a customer
+  const dec5Report = buildTelecomPeriodReport({
+    period: 'weekly',
+    anchorDate: '2026-12-05',
+    transactions: [],
+    bakiRecords: soldRes.updatedRecords,
+    loans: [],
+    savings: [],
+  });
+  assert.equal(dec5Report.bakiBilledInPeriod, 2400);
+  assert.equal(dec5Report.bakiCollectedInPeriod, 800);
+
+  // 9) Legacy flat BakiRecords sharing the same phone merge cleanly under 1 customer
+  const legacy: BakiRecord[] = [
+    {
+      id: 'leg-1',
+      customerName: 'রফিক',
+      phone: '01811223344',
+      description: 'ব্যাটারি',
+      totalAmount: 500,
+      paidAmount: 100,
+      date: '2026-11-20',
+      payments: [{ id: 'p1', amount: 100, date: '2026-11-21', note: 'আংশিক' }],
+      createdAt: 10,
+    },
+    {
+      id: 'leg-2',
+      customerName: 'রফিক',
+      phone: '01811223344',
+      description: 'কেবল',
+      totalAmount: 300,
+      paidAmount: 0,
+      date: '2026-11-22',
+      payments: [],
+      createdAt: 20,
+    },
+  ];
+  const migrated = normalizeCustomerBakiRecords(legacy);
+  assert.equal(migrated.length, 1);
+  assert.equal(migrated[0].totalAmount, 800);
+  assert.equal(migrated[0].paidAmount, 100);
+  assert.equal(migrated[0].entries?.length, 3);
+});
+
 

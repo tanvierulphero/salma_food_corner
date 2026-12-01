@@ -544,16 +544,21 @@ function initMysqlTables($conn) {
       `id` varchar(64) NOT NULL,
       `customer_name` varchar(255) NOT NULL,
       `phone` varchar(32) DEFAULT NULL,
+      `address` varchar(255) DEFAULT NULL,
       `description` text,
       `total_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
       `paid_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
       `due_date` varchar(32) DEFAULT NULL,
       `entry_date` varchar(32) NOT NULL,
       `payments_json` longtext,
+      `entries_json` longtext,
       `created_at_ms` bigint(20) DEFAULT NULL,
       `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    ensureColumn($conn, 'telecom_baki', 'address', "varchar(255) DEFAULT NULL");
+    ensureColumn($conn, 'telecom_baki', 'entries_json', "longtext");
 
     $conn->query("CREATE TABLE IF NOT EXISTS `telecom_loans` (
       `id` varchar(64) NOT NULL,
@@ -819,15 +824,17 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $id = $conn->real_escape_string((string)($b['id'] ?? ('baki-' . uniqid())));
             $cName = $conn->real_escape_string((string)($b['customerName'] ?? ''));
             $phone = $conn->real_escape_string((string)($b['phone'] ?? ''));
+            $addr = $conn->real_escape_string((string)($b['address'] ?? ''));
             $desc = $conn->real_escape_string((string)($b['description'] ?? ''));
             $tot = floatval($b['totalAmount'] ?? 0);
             $paid = floatval($b['paidAmount'] ?? 0);
             $dDate = $conn->real_escape_string((string)($b['dueDate'] ?? ''));
             $eDate = $conn->real_escape_string((string)($b['date'] ?? date('Y-m-d')));
             $pJson = $conn->real_escape_string(json_encode($b['payments'] ?? [], JSON_UNESCAPED_UNICODE));
+            $eJson = isset($b['entries']) ? "'" . $conn->real_escape_string(json_encode($b['entries'], JSON_UNESCAPED_UNICODE)) . "'" : 'NULL';
             $cMs = isset($b['createdAt']) ? intval($b['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_baki` (`id`,`customer_name`,`phone`,`description`,`total_amount`,`paid_amount`,`due_date`,`entry_date`,`payments_json`,`created_at_ms`)
-                VALUES ('$id','$cName','$phone','$desc',$tot,$paid,'$dDate','$eDate','$pJson',$cMs)");
+            $execSql("REPLACE INTO `telecom_baki` (`id`,`customer_name`,`phone`,`address`,`description`,`total_amount`,`paid_amount`,`due_date`,`entry_date`,`payments_json`,`entries_json`,`created_at_ms`)
+                VALUES ('$id','$cName','$phone','$addr','$desc',$tot,$paid,'$dDate','$eDate','$pJson',$eJson,$cMs)");
         }
     } elseif ($rawKey === 'tanvir_telecom_loans') {
         $execSql("DELETE FROM `telecom_loans`");

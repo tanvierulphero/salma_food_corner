@@ -25,17 +25,24 @@ import {
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
   TELECOM_OPERATORS,
-  applyBakiPayment,
+  addCustomerBakiEntry,
   applyLoanRepayment,
   calculateSavingsByFund,
   calculateTelecomSummary,
   canDeleteInventoryItem,
+  createBakiCustomer,
   createSeedSavingsFunds,
   deductInventoryStock,
+  deleteCustomerBakiEntry,
   hasInventoryItemSales,
+  normalizeCustomerBakiRecords,
+  recordBakiSaleForCustomer,
   stripTelecomDemoData,
+  updateBakiCustomerProfile,
+  updateCustomerBakiEntry,
   validateLossInput,
   type BakiRecord,
+  type BakiTxType,
   type InventoryCategory,
   type InventoryItem,
   type LoanInstallmentType,
@@ -106,7 +113,7 @@ export default function TelecomApp() {
       return {
         inventory: rawInventory,
         transactions: rawTransactions,
-        bakiRecords: rawBaki,
+        bakiRecords: normalizeCustomerBakiRecords(rawBaki),
         loans: rawLoans,
         savings: rawSavings,
         demoStripped: false,
@@ -122,7 +129,7 @@ export default function TelecomApp() {
     return {
       inventory: stripped.inventory,
       transactions: stripped.transactions,
-      bakiRecords: stripped.bakiRecords,
+      bakiRecords: normalizeCustomerBakiRecords(stripped.bakiRecords),
       loans: stripped.loans,
       savings: stripped.savings,
       demoStripped: stripped.changed,
@@ -246,6 +253,7 @@ export default function TelecomApp() {
     quantity: string;
     unitPrice: string;
     paymentMode: 'cash' | 'baki';
+    customerId: string;
     customerName: string;
     phone: string;
     paidNow: string;
@@ -254,19 +262,25 @@ export default function TelecomApp() {
     quantity: '1',
     unitPrice: '',
     paymentMode: 'cash',
+    customerId: '',
     customerName: '',
     phone: '',
     paidNow: '0',
     note: '',
   });
 
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(
+    () => initialState.bakiRecords[0]?.id || null
+  );
   const [bakiModalOpen, setBakiModalOpen] = useState(false);
   const [bakiForm, setBakiForm] = useState({
     customerName: '',
     phone: '',
-    description: '',
-    totalAmount: '',
-    paidAmount: '0',
+    address: '',
+    note: '',
+    initialDueAmount: '',
+    initialDueDescription: '',
+    initialPaidAmount: '',
     date: todayStr,
   });
 
@@ -619,6 +633,7 @@ export default function TelecomApp() {
       quantity: '1',
       unitPrice: String(item.sellingPrice),
       paymentMode: 'cash',
+      customerId: '',
       customerName: '',
       phone: '',
       paidNow: '0',
@@ -663,37 +678,27 @@ export default function TelecomApp() {
       setTransactions((prev) => [saleTx, ...prev]);
       showToast(`৳ ${totalAmount.toLocaleString('en-US')} ক্যাশ বিক্রি সম্পন্ন হয়েছে।`);
     } else {
-      if (!sellForm.customerName.trim()) {
-        showToast('বাকি বিক্রির জন্য কাস্টমারের নাম লিখুন।', 'error');
-        return;
-      }
       const paidNow = Math.max(0, Math.min(totalAmount, parseAmountValue(sellForm.paidNow)));
-      setInventory(stockRes.updatedInventory);
-
-      const newBaki: BakiRecord = {
-        id: `baki-${Date.now()}`,
-        customerName: sellForm.customerName.trim(),
-        phone: sellForm.phone.trim(),
-        description: `${sellItem.name} (${qty} পিস)`,
+      const bakiSaleRes = recordBakiSaleForCustomer(bakiRecords, {
+        customerId: sellForm.customerId || undefined,
+        customerName: sellForm.customerName,
+        phone: sellForm.phone,
+        productName: sellItem.name,
+        quantity: qty,
         totalAmount,
-        paidAmount: paidNow,
+        paidNow,
         inventoryId: sellItem.id,
         date: todayStr,
-        payments:
-          paidNow > 0
-            ? [
-                {
-                  id: `bp-${Date.now()}`,
-                  amount: paidNow,
-                  date: todayStr,
-                  note: 'বিক্রির সময় অগ্রিম জমা',
-                },
-              ]
-            : [],
-        createdAt: Date.now(),
-      };
-      setBakiRecords((prev) => [newBaki, ...prev]);
-      showToast('বাকি বিক্রি খাতায় সংরক্ষিত হয়েছে।');
+        note: sellForm.note,
+      });
+      if (!bakiSaleRes.ok) {
+        showToast(bakiSaleRes.error || 'বাকি বিক্রি সম্পন্ন করা যায়নি।', 'error');
+        return;
+      }
+      setInventory(stockRes.updatedInventory);
+      setBakiRecords(bakiSaleRes.updatedRecords);
+      setSelectedCustomerId(bakiSaleRes.customerId);
+      showToast('বাকি বিক্রি কাস্টমারের খাতায় সংরক্ষিত হয়েছে।');
     }
 
     setSellItem(null);
@@ -701,43 +706,109 @@ export default function TelecomApp() {
 
   const handleSaveBaki = (e: React.FormEvent) => {
     e.preventDefault();
-    const totalAmount = parseAmountValue(bakiForm.totalAmount);
-    const paidAmount = Math.max(0, Math.min(totalAmount, parseAmountValue(bakiForm.paidAmount)));
+    const initialDueAmount = bakiForm.initialDueAmount.trim()
+      ? parseAmountValue(bakiForm.initialDueAmount)
+      : 0;
+    const initialPaidAmount = bakiForm.initialPaidAmount.trim()
+      ? parseAmountValue(bakiForm.initialPaidAmount)
+      : 0;
 
-    if (!bakiForm.customerName.trim() || totalAmount <= 0) {
-      showToast('কাস্টমারের নাম ও সঠিক টাকার পরিমাণ দিন।', 'error');
+    const res = createBakiCustomer(bakiRecords, {
+      customerName: bakiForm.customerName,
+      phone: bakiForm.phone,
+      address: bakiForm.address,
+      date: bakiForm.date,
+      note: bakiForm.note,
+      initialDueAmount,
+      initialDueDescription: bakiForm.initialDueDescription,
+      initialPaidAmount,
+    });
+
+    if (!res.ok || !res.customer) {
+      showToast(res.error || 'কাস্টমার তৈরি করা যায়নি।', 'error');
       return;
     }
 
-    const rec: BakiRecord = {
-      id: `baki-${Date.now()}`,
-      customerName: bakiForm.customerName.trim(),
-      phone: bakiForm.phone.trim(),
-      description: bakiForm.description.trim() || 'টেলিকম বাকি',
-      totalAmount,
-      paidAmount,
-      date: bakiForm.date,
-      payments:
-        paidAmount > 0
-          ? [{ id: `bp-${Date.now()}`, amount: paidAmount, date: bakiForm.date, note: 'প্রাথমিক জমা' }]
-          : [],
-      createdAt: Date.now(),
-    };
-    setBakiRecords((prev) => [rec, ...prev]);
+    setBakiRecords(res.updatedRecords);
+    setSelectedCustomerId(res.customer.id);
     setBakiModalOpen(false);
-    setBakiForm({ customerName: '', phone: '', description: '', totalAmount: '', paidAmount: '0', date: todayStr });
-    showToast('নতুন বাকি হিসাব যোগ হয়েছে।');
+    setBakiForm({
+      customerName: '',
+      phone: '',
+      address: '',
+      note: '',
+      initialDueAmount: '',
+      initialDueDescription: '',
+      initialPaidAmount: '',
+      date: todayStr,
+    });
+    showToast(`নতুন কাস্টমার "${res.customer.customerName}" তৈরি হয়েছে।`);
   };
 
-  const handlePayBaki = (recordId: string, amount: number, note: string): boolean => {
-    const res = applyBakiPayment(bakiRecords, recordId, amount, todayStr, note);
+  const handleUpdateCustomer = (
+    customerId: string,
+    input: { customerName: string; phone?: string; address?: string; description?: string }
+  ): boolean => {
+    const res = updateBakiCustomerProfile(bakiRecords, customerId, input);
     if (!res.ok) {
-      showToast(res.error || 'বাকি জমা দেওয়া যায়নি।', 'error');
+      showToast(res.error || 'কাস্টমারের তথ্য আপডেট করা যায়নি।', 'error');
       return false;
     }
     setBakiRecords(res.updatedRecords);
-    showToast(`৳ ${amount.toLocaleString('en-US')} বাকি আদায় হয়েছে।`);
+    showToast('কাস্টমারের তথ্য আপডেট হয়েছে।');
     return true;
+  };
+
+  const handleDeleteCustomer = (customerId: string) => {
+    const next = bakiRecords.filter((r) => r.id !== customerId);
+    setBakiRecords(next);
+    if (selectedCustomerId === customerId) {
+      setSelectedCustomerId(next[0]?.id || null);
+    }
+    showToast('কাস্টমার ও তার খাতা মুছে ফেলা হয়েছে।');
+  };
+
+  const handleAddCustomerEntry = (
+    customerId: string,
+    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+  ): boolean => {
+    const res = addCustomerBakiEntry(bakiRecords, customerId, input);
+    if (!res.ok) {
+      showToast(res.error || 'লেনদেন সংরক্ষণ করা যায়নি।', 'error');
+      return false;
+    }
+    setBakiRecords(res.updatedRecords);
+    showToast(
+      input.type === 'due'
+        ? `৳ ${input.amount.toLocaleString('en-US')} বাকি / দিলাম যোগ হয়েছে।`
+        : `৳ ${input.amount.toLocaleString('en-US')} জমা / পেলাম সংরক্ষিত হয়েছে।`
+    );
+    return true;
+  };
+
+  const handleUpdateCustomerEntry = (
+    customerId: string,
+    entryId: string,
+    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+  ): boolean => {
+    const res = updateCustomerBakiEntry(bakiRecords, customerId, entryId, input);
+    if (!res.ok) {
+      showToast(res.error || 'লেনদেন আপডেট করা যায়নি।', 'error');
+      return false;
+    }
+    setBakiRecords(res.updatedRecords);
+    showToast('লেনদেন আপডেট হয়েছে।');
+    return true;
+  };
+
+  const handleDeleteCustomerEntry = (customerId: string, entryId: string) => {
+    const res = deleteCustomerBakiEntry(bakiRecords, customerId, entryId);
+    if (!res.ok) {
+      showToast(res.error || 'লেনদেন মুছা যায়নি।', 'error');
+      return;
+    }
+    setBakiRecords(res.updatedRecords);
+    showToast('লেনদেন মুছে ফেলা হয়েছে।');
   };
 
   const handleSaveLoan = (e: React.FormEvent) => {
@@ -1180,14 +1251,17 @@ export default function TelecomApp() {
 
         {activeTab === 'baki_loan' && (
           <TelecomBakiLoanTab
+            todayStr={todayStr}
             bakiRecords={bakiRecords}
             loans={loans}
-            onAddBaki={() => setBakiModalOpen(true)}
-            onPayBaki={handlePayBaki}
-            onDeleteBaki={(id) => {
-              setBakiRecords((prev) => prev.filter((r) => r.id !== id));
-              showToast('বাকি রেকর্ড মুছে ফেলা হয়েছে।');
-            }}
+            selectedCustomerId={selectedCustomerId}
+            onSelectCustomer={setSelectedCustomerId}
+            onOpenCreateCustomer={() => setBakiModalOpen(true)}
+            onUpdateCustomer={handleUpdateCustomer}
+            onDeleteCustomer={handleDeleteCustomer}
+            onAddCustomerEntry={handleAddCustomerEntry}
+            onUpdateCustomerEntry={handleUpdateCustomerEntry}
+            onDeleteCustomerEntry={handleDeleteCustomerEntry}
             onAddLoan={() => setLoanModalOpen(true)}
             onRepayLoan={handleRepayLoan}
             onDeleteLoan={(id) => {
@@ -1796,6 +1870,40 @@ export default function TelecomApp() {
 
               {sellForm.paymentMode === 'baki' ? (
                 <div className="space-y-3">
+                  {bakiRecords.length > 0 && (
+                    <div>
+                      <label
+                        htmlFor="sell-cust-select"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        কাস্টমার বাছুন (অথবা নতুন লিখুন)
+                      </label>
+                      <select
+                        id="sell-cust-select"
+                        value={sellForm.customerId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          const matched = bakiRecords.find((c) => c.id === cid);
+                          setSellForm((prev) => ({
+                            ...prev,
+                            customerId: cid,
+                            customerName: matched ? matched.customerName : '',
+                            phone: matched ? matched.phone : '',
+                          }));
+                        }}
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                      >
+                        <option value="">+ নতুন কাস্টমার লিখুন</option>
+                        {bakiRecords.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.customerName}
+                            {c.phone ? ` (${c.phone})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div>
                     <label htmlFor="sell-cust" className="block text-xs font-semibold text-slate-700">
                       কাস্টমারের নাম
@@ -1803,12 +1911,13 @@ export default function TelecomApp() {
                     <input
                       id="sell-cust"
                       type="text"
-                      required
+                      required={!sellForm.customerId}
+                      disabled={Boolean(sellForm.customerId)}
                       value={sellForm.customerName}
                       onChange={(e) =>
                         setSellForm((prev) => ({ ...prev, customerName: e.target.value }))
                       }
-                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm disabled:opacity-70"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1819,14 +1928,15 @@ export default function TelecomApp() {
                       <input
                         id="sell-phone"
                         type="tel"
+                        disabled={Boolean(sellForm.customerId)}
                         value={sellForm.phone}
                         onChange={(e) => setSellForm((prev) => ({ ...prev, phone: e.target.value }))}
-                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm disabled:opacity-70"
                       />
                     </div>
                     <div>
                       <label htmlFor="sell-paid" className="block text-xs font-semibold text-slate-700">
-                        অগ্রিম জমা (৳)
+                        অগ্রিম / আংশিক জমা (৳)
                       </label>
                       <AmountCalcInput
                         id="sell-paid"
@@ -1875,16 +1985,16 @@ export default function TelecomApp() {
         </div>
       )}
 
-      {/* 4) Baki Modal */}
+      {/* 4) Create Customer Modal (বাকি খাতা) */}
       {bakiModalOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">নতুন বাকি খাতা এন্ট্রি</h3>
+              <h3 className="text-lg font-bold text-slate-900">নতুন কাস্টমার তৈরি করুন</h3>
               <button
                 type="button"
                 onClick={() => setBakiModalOpen(false)}
-                aria-label="বাকি মডাল বন্ধ করুন"
+                aria-label="কাস্টমার মডাল বন্ধ করুন"
                 className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
@@ -1902,6 +2012,7 @@ export default function TelecomApp() {
                   required
                   value={bakiForm.customerName}
                   onChange={(e) => setBakiForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                  placeholder="যেমন: মোঃ রফিকুল ইসলাম"
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                 />
               </div>
@@ -1909,13 +2020,14 @@ export default function TelecomApp() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="baki-phone" className="block text-xs font-semibold text-slate-700">
-                    মোবাইল নম্বর
+                    মোবাইল নম্বর (ঐচ্ছিক)
                   </label>
                   <input
                     id="baki-phone"
                     type="tel"
                     value={bakiForm.phone}
                     onChange={(e) => setBakiForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    placeholder="017XXXXXXXX"
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
@@ -1934,49 +2046,86 @@ export default function TelecomApp() {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="baki-desc" className="block text-xs font-semibold text-slate-700">
-                  বিবরণ
-                </label>
-                <input
-                  id="baki-desc"
-                  type="text"
-                  value={bakiForm.description}
-                  onChange={(e) => setBakiForm((prev) => ({ ...prev, description: e.target.value }))}
-                  placeholder="যেমন: ব্যাটারি ও সার্ভিস চার্জ"
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
-                />
-              </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="baki-total" className="block text-xs font-semibold text-slate-700">
-                    মোট বিল (৳)
+                  <label htmlFor="baki-address" className="block text-xs font-semibold text-slate-700">
+                    ঠিকানা (ঐচ্ছিক)
                   </label>
-                  <AmountCalcInput
-                    id="baki-total"
-                    required
-                    min={1}
-                    value={bakiForm.totalAmount}
-                    onValueChange={(val) =>
-                      setBakiForm((prev) => ({ ...prev, totalAmount: val }))
-                    }
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  <input
+                    id="baki-address"
+                    type="text"
+                    value={bakiForm.address}
+                    onChange={(e) => setBakiForm((prev) => ({ ...prev, address: e.target.value }))}
+                    placeholder="যেমন: চৌরাস্তা বাজার"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="baki-paid" className="block text-xs font-semibold text-slate-700">
-                    নগদ জমা (৳)
+                  <label htmlFor="baki-note" className="block text-xs font-semibold text-slate-700">
+                    নোট (ঐচ্ছিক)
                   </label>
-                  <AmountCalcInput
-                    id="baki-paid"
-                    min={0}
-                    value={bakiForm.paidAmount}
-                    onValueChange={(val) =>
-                      setBakiForm((prev) => ({ ...prev, paidAmount: val }))
-                    }
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                  <input
+                    id="baki-note"
+                    type="text"
+                    value={bakiForm.note}
+                    onChange={(e) => setBakiForm((prev) => ({ ...prev, note: e.target.value }))}
+                    placeholder="অতিরিক্ত তথ্য"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-xs font-semibold text-slate-600">
+                  শুরুর লেনদেন থাকলে লিখুন (খালি রাখলেও কাস্টমার তৈরি হবে)
+                </p>
+                <div>
+                  <label htmlFor="baki-desc" className="block text-xs font-semibold text-slate-700">
+                    বিবরণ (ঐচ্ছিক)
+                  </label>
+                  <input
+                    id="baki-desc"
+                    type="text"
+                    value={bakiForm.initialDueDescription}
+                    onChange={(e) =>
+                      setBakiForm((prev) => ({ ...prev, initialDueDescription: e.target.value }))
+                    }
+                    placeholder="যেমন: পূর্বের বাকি বা ডিসপ্লে বিল"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="baki-total" className="block text-xs font-semibold text-slate-700">
+                      শুরুর বাকি / দিলাম (৳)
+                    </label>
+                    <AmountCalcInput
+                      id="baki-total"
+                      min={0}
+                      value={bakiForm.initialDueAmount}
+                      onValueChange={(val) =>
+                        setBakiForm((prev) => ({ ...prev, initialDueAmount: val }))
+                      }
+                      placeholder="0"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="baki-paid" className="block text-xs font-semibold text-slate-700">
+                      শুরুর জমা / পেলাম (৳)
+                    </label>
+                    <AmountCalcInput
+                      id="baki-paid"
+                      min={0}
+                      value={bakiForm.initialPaidAmount}
+                      onValueChange={(val) =>
+                        setBakiForm((prev) => ({ ...prev, initialPaidAmount: val }))
+                      }
+                      placeholder="0"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold tabular-nums"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1992,7 +2141,7 @@ export default function TelecomApp() {
                   type="submit"
                   className="min-h-[44px] flex-1 rounded-xl bg-amber-600 text-sm font-semibold text-white hover:bg-amber-500"
                 >
-                  সংরক্ষণ করুন
+                  কাস্টমার তৈরি করুন
                 </button>
               </div>
             </form>

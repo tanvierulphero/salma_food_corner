@@ -1,72 +1,158 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
   CheckCircle2,
   Landmark,
+  MapPin,
+  Pencil,
   Phone,
   Plus,
   Search,
   Trash2,
+  UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
 import { AmountCalcInput } from '../AmountCalcInput';
 import { parseAmountValue } from '../../utils/mathInput';
-import type { BakiRecord, LoanRecord } from '../../utils/telecomLedger';
+import {
+  computeCustomerLedgerRows,
+  type BakiRecord,
+  type BakiTxType,
+  type LoanRecord,
+} from '../../utils/telecomLedger';
 
 interface Props {
+  todayStr: string;
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
-  onAddBaki: () => void;
-  onPayBaki: (recordId: string, amount: number, note: string) => boolean;
-  onDeleteBaki: (recordId: string) => void;
+  selectedCustomerId: string | null;
+  onSelectCustomer: (id: string | null) => void;
+  onOpenCreateCustomer: () => void;
+  onUpdateCustomer: (
+    customerId: string,
+    input: { customerName: string; phone?: string; address?: string; description?: string }
+  ) => boolean;
+  onDeleteCustomer: (customerId: string) => void;
+  onAddCustomerEntry: (
+    customerId: string,
+    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+  ) => boolean;
+  onUpdateCustomerEntry: (
+    customerId: string,
+    entryId: string,
+    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+  ) => boolean;
+  onDeleteCustomerEntry: (customerId: string, entryId: string) => void;
   onAddLoan: () => void;
   onRepayLoan: (loanId: string, amount: number, note: string) => boolean;
   onDeleteLoan: (loanId: string) => void;
 }
 
 export const TelecomBakiLoanTab: React.FC<Props> = ({
+  todayStr,
   bakiRecords,
   loans,
-  onAddBaki,
-  onPayBaki,
-  onDeleteBaki,
+  selectedCustomerId,
+  onSelectCustomer,
+  onOpenCreateCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
+  onAddCustomerEntry,
+  onUpdateCustomerEntry,
+  onDeleteCustomerEntry,
   onAddLoan,
   onRepayLoan,
   onDeleteLoan,
 }) => {
   const [subTab, setSubTab] = useState<'baki' | 'loan'>('baki');
   const [searchQuery, setSearchQuery] = useState('');
+  const [customerStatusFilter, setCustomerStatusFilter] = useState<'all' | 'due' | 'settled'>('all');
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
-  const [payingBakiId, setPayingBakiId] = useState<string | null>(null);
-  const [payBakiAmount, setPayBakiAmount] = useState('');
-  const [payBakiNote, setPayBakiNote] = useState('');
-  const [confirmDeleteBakiId, setConfirmDeleteBakiId] = useState<string | null>(null);
+  // Selected customer entry form (inline inside customer khata)
+  const [entryFormOpen, setEntryFormOpen] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [entryForm, setEntryForm] = useState<{
+    type: BakiTxType;
+    amount: string;
+    date: string;
+    description: string;
+    note: string;
+  }>({
+    type: 'due',
+    amount: '',
+    date: todayStr,
+    description: '',
+    note: '',
+  });
+  const [entryTypeFilter, setEntryTypeFilter] = useState<'all' | 'due' | 'payment'>('all');
+  const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
 
+  // Customer edit & delete confirmation
+  const [editingCustomer, setEditingCustomer] = useState(false);
+  const [customerEditForm, setCustomerEditForm] = useState({
+    customerName: '',
+    phone: '',
+    address: '',
+    description: '',
+  });
+  const [confirmDeleteCustomerId, setConfirmDeleteCustomerId] = useState<string | null>(null);
+
+  // Loan state
   const [repayingLoanId, setRepayingLoanId] = useState<string | null>(null);
   const [repayLoanAmount, setRepayLoanAmount] = useState('');
   const [repayLoanNote, setRepayLoanNote] = useState('');
   const [confirmDeleteLoanId, setConfirmDeleteLoanId] = useState<string | null>(null);
 
-  const filteredBaki = useMemo(() => {
+  const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return bakiRecords.filter((r) => {
+      const remaining = r.totalAmount - r.paidAmount;
+      if (customerStatusFilter === 'due' && remaining <= 0) return false;
+      if (customerStatusFilter === 'settled' && remaining > 0) return false;
       if (!q) return true;
       return (
         r.customerName.toLowerCase().includes(q) ||
         r.phone.toLowerCase().includes(q) ||
+        (r.address || '').toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q)
       );
     });
-  }, [bakiRecords, searchQuery]);
+  }, [bakiRecords, searchQuery, customerStatusFilter]);
+
+  const activeCustomer = useMemo(() => {
+    if (bakiRecords.length === 0) return null;
+    if (selectedCustomerId) {
+      const found = bakiRecords.find((r) => r.id === selectedCustomerId);
+      if (found) return found;
+    }
+    return filteredCustomers[0] || bakiRecords[0] || null;
+  }, [bakiRecords, filteredCustomers, selectedCustomerId]);
+
+  const ledgerRows = useMemo(() => {
+    if (!activeCustomer) return [];
+    return computeCustomerLedgerRows(activeCustomer);
+  }, [activeCustomer]);
+
+  const filteredLedgerRows = useMemo(() => {
+    if (entryTypeFilter === 'all') return ledgerRows;
+    return ledgerRows.filter((row) => row.type === entryTypeFilter);
+  }, [ledgerRows, entryTypeFilter]);
 
   const bakiTotals = useMemo(() => {
     let billed = 0;
     let collected = 0;
+    let remaining = 0;
     for (const r of bakiRecords) {
       billed += r.totalAmount;
       collected += r.paidAmount;
+      remaining += Math.max(0, r.totalAmount - r.paidAmount);
     }
-    return { billed, collected, remaining: Math.max(0, billed - collected) };
+    return { billed, collected, remaining };
   }, [bakiRecords]);
 
   const loanTotals = useMemo(() => {
@@ -79,6 +165,79 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
     return { payable, repaid, remaining: Math.max(0, payable - repaid) };
   }, [loans]);
 
+  const openEntryForm = (type: BakiTxType, existing?: (typeof ledgerRows)[number]) => {
+    if (existing) {
+      setEditingEntryId(existing.id);
+      setEntryForm({
+        type: existing.type,
+        amount: String(existing.amount),
+        date: existing.date,
+        description: existing.description,
+        note: existing.note || '',
+      });
+    } else {
+      setEditingEntryId(null);
+      setEntryForm({
+        type,
+        amount: '',
+        date: todayStr,
+        description: '',
+        note: '',
+      });
+    }
+    setEntryFormOpen(true);
+    setConfirmDeleteEntryId(null);
+  };
+
+  const handleEntrySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCustomer) return;
+    const amt = parseAmountValue(entryForm.amount);
+    const payload = {
+      type: entryForm.type,
+      amount: amt,
+      date: entryForm.date,
+      description: entryForm.description,
+      note: entryForm.note,
+    };
+    const ok = editingEntryId
+      ? onUpdateCustomerEntry(activeCustomer.id, editingEntryId, payload)
+      : onAddCustomerEntry(activeCustomer.id, payload);
+
+    if (ok) {
+      setEntryFormOpen(false);
+      setEditingEntryId(null);
+      setEntryForm({
+        type: 'due',
+        amount: '',
+        date: todayStr,
+        description: '',
+        note: '',
+      });
+    }
+  };
+
+  const startEditCustomer = () => {
+    if (!activeCustomer) return;
+    setCustomerEditForm({
+      customerName: activeCustomer.customerName,
+      phone: activeCustomer.phone || '',
+      address: activeCustomer.address || '',
+      description: activeCustomer.description || '',
+    });
+    setEditingCustomer(true);
+  };
+
+  const handleSaveCustomerEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCustomer) return;
+    if (onUpdateCustomer(activeCustomer.id, customerEditForm)) {
+      setEditingCustomer(false);
+    }
+  };
+
+  const activeBalance = activeCustomer ? activeCustomer.totalAmount - activeCustomer.paidAmount : 0;
+
   return (
     <div className="space-y-4">
       {/* Segmented Switch: Baki Khata vs Business Loans */}
@@ -87,7 +246,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setSubTab('baki')}
-            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition-colors ${
+            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition-colors whitespace-nowrap ${
               subTab === 'baki'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -99,7 +258,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setSubTab('loan')}
-            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition-colors ${
+            className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition-colors whitespace-nowrap ${
               subTab === 'loan'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -113,17 +272,19 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
         {subTab === 'baki' ? (
           <button
             type="button"
-            onClick={onAddBaki}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500"
+            onClick={() => {
+              onOpenCreateCustomer();
+            }}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 whitespace-nowrap"
           >
-            <Plus className="h-4 w-4" />
-            <span>নতুন বাকি লিখুন</span>
+            <UserPlus className="h-4 w-4" />
+            <span>নতুন কাস্টমার তৈরি করুন</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onAddLoan}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             <span>নতুন লোন এন্ট্রি</span>
@@ -136,204 +297,754 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
           {/* Baki Summary Strip */}
           <div className="grid grid-cols-3 gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-center">
             <div>
-              <p className="text-xs text-slate-500">মোট বাকি বিল</p>
+              <p className="text-xs text-slate-500">মোট বাকি / দিলাম</p>
               <p className="mt-1 text-base font-bold text-slate-900 tabular-nums sm:text-lg">
                 ৳ {bakiTotals.billed.toLocaleString('en-US')}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">মোট আদায়</p>
+              <p className="text-xs text-slate-500">মোট জমা / পেলাম</p>
               <p className="mt-1 text-base font-bold text-emerald-700 tabular-nums sm:text-lg">
                 ৳ {bakiTotals.collected.toLocaleString('en-US')}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">পাওনা বাকি</p>
+              <p className="text-xs text-slate-500">মোট পাওনা বাকি</p>
               <p className="mt-1 text-base font-bold text-amber-700 tabular-nums sm:text-lg">
                 ৳ {bakiTotals.remaining.toLocaleString('en-US')}
               </p>
             </div>
           </div>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="কাস্টমারের নাম বা মোবাইল নম্বর খুঁজুন..."
-              aria-label="বাকি খাতা খুঁজুন"
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-amber-500"
-            />
-          </div>
-
-          {filteredBaki.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              বাকি খাতায় কোনো রেকর্ড পাওয়া যায়নি।
+          {bakiRecords.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
+                <Users className="h-6 w-6" />
+              </div>
+              <h3 className="mt-3 text-base font-bold text-slate-900">
+                এখনো কোনো কাস্টমার তৈরি করা হয়নি
+              </h3>
+              <p className="mt-1 text-sm text-slate-500">
+                প্রথমে একজন কাস্টমার তৈরি করুন, তারপর তার আন্ডারে বাকি বা দিলাম এবং আংশিক বা পূর্ণ জমা-পেলাম হিসাব রাখুন।
+              </p>
+              <button
+                type="button"
+                onClick={onOpenCreateCustomer}
+                className="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-600 px-5 text-sm font-semibold text-white hover:bg-amber-500"
+              >
+                <UserPlus className="h-4 w-4" />
+                <span>প্রথম কাস্টমার তৈরি করুন</span>
+              </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {filteredBaki.map((rec) => {
-                const remaining = Math.max(0, rec.totalAmount - rec.paidAmount);
-                const isCleared = remaining === 0;
-                return (
-                  <div
-                    key={rec.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h3 className="text-base font-bold text-slate-900">{rec.customerName}</h3>
-                          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                            {rec.phone && (
-                              <>
-                                <Phone className="h-3 w-3" />
-                                <span className="tabular-nums">{rec.phone}</span>
-                                <span>·</span>
-                              </>
-                            )}
-                            <span>{formatDateDMY(rec.date)}</span>
-                          </p>
-                          <p className="mt-1.5 text-sm text-slate-700">{rec.description}</p>
-                        </div>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+              {/* Left Panel: Customer Directory */}
+              <div
+                className={`space-y-3 lg:col-span-5 ${
+                  mobileShowDetail && activeCustomer ? 'hidden lg:block' : 'block'
+                }`}
+              >
+                <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      সকল কাস্টমার ({bakiRecords.length})
+                    </h2>
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setCustomerStatusFilter('all')}
+                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                          customerStatusFilter === 'all'
+                            ? 'bg-white text-slate-900 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        সব
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomerStatusFilter('due')}
+                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                          customerStatusFilter === 'due'
+                            ? 'bg-white text-amber-700 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        বাকি আছে
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomerStatusFilter('settled')}
+                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                          customerStatusFilter === 'settled'
+                            ? 'bg-white text-emerald-700 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        পরিশোধিত
+                      </button>
+                    </div>
+                  </div>
 
-                        {confirmDeleteBakiId === rec.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeleteBaki(rec.id);
-                                setConfirmDeleteBakiId(null);
-                              }}
-                              className="min-h-[34px] rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white"
-                            >
-                              মুছুন
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteBakiId(null)}
-                              className="min-h-[34px] rounded-lg bg-slate-100 px-2.5 text-xs font-semibold text-slate-700"
-                            >
-                              না
-                            </button>
-                          </div>
-                        ) : (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="কাস্টমারের নাম বা মোবাইল খুঁজুন..."
+                      aria-label="কাস্টমার খুঁজুন"
+                      className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-amber-500 focus:bg-white"
+                    />
+                  </div>
+
+                  {filteredCustomers.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-slate-500">
+                      এই ফিল্টারে কোনো কাস্টমার পাওয়া যায়নি।
+                    </p>
+                  ) : (
+                    <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-0.5">
+                      {filteredCustomers.map((cust) => {
+                        const bal = cust.totalAmount - cust.paidAmount;
+                        const isSelected = activeCustomer?.id === cust.id;
+                        const txCount = Array.isArray(cust.entries)
+                          ? cust.entries.length
+                          : (cust.totalAmount > 0 ? 1 : 0) + (cust.payments?.length || 0);
+
+                        return (
                           <button
+                            key={cust.id}
                             type="button"
-                            onClick={() => setConfirmDeleteBakiId(rec.id)}
-                            aria-label={`বাকি মুছুন ${rec.customerName}`}
-                            className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center">
-                        <div>
-                          <p className="text-[11px] text-slate-500">মোট বিল</p>
-                          <p className="text-sm font-semibold text-slate-900 tabular-nums">
-                            ৳ {rec.totalAmount.toLocaleString('en-US')}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] text-slate-500">জমা</p>
-                          <p className="text-sm font-semibold text-emerald-700 tabular-nums">
-                            ৳ {rec.paidAmount.toLocaleString('en-US')}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] text-slate-500">অবশিষ্ট</p>
-                          <p
-                            className={`text-sm font-bold tabular-nums ${
-                              isCleared ? 'text-emerald-700' : 'text-amber-700'
+                            onClick={() => {
+                              onSelectCustomer(cust.id);
+                              setMobileShowDetail(true);
+                              setEntryFormOpen(false);
+                              setEditingCustomer(false);
+                              setConfirmDeleteCustomerId(null);
+                            }}
+                            className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors ${
+                              isSelected
+                                ? 'border-amber-500 bg-amber-50/70'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
                             }`}
                           >
-                            ৳ {remaining.toLocaleString('en-US')}
-                          </p>
-                        </div>
-                      </div>
-
-                      {rec.payments && rec.payments.length > 0 && (
-                        <div className="mt-2.5 space-y-1 text-xs text-slate-500">
-                          {rec.payments.slice(0, 2).map((p) => (
-                            <p key={p.id} className="tabular-nums">
-                              জমা: ৳ {p.amount.toLocaleString('en-US')} · {formatDateDMY(p.date)}
-                              {p.note ? ` (${p.note})` : ''}
-                            </p>
-                          ))}
-                        </div>
-                      )}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-slate-900">
+                                {cust.customerName}
+                              </p>
+                              <p className="mt-0.5 truncate text-xs text-slate-500">
+                                {cust.phone ? `${cust.phone} · ` : ''}
+                                {txCount}টি লেনদেন
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              {bal > 0 ? (
+                                <>
+                                  <p className="text-sm font-bold text-amber-700 tabular-nums">
+                                    ৳ {bal.toLocaleString('en-US')}
+                                  </p>
+                                  <p className="text-[11px] font-medium text-amber-700">পাওনা</p>
+                                </>
+                              ) : bal < 0 ? (
+                                <>
+                                  <p className="text-sm font-bold text-sky-700 tabular-nums">
+                                    ৳ {Math.abs(bal).toLocaleString('en-US')}
+                                  </p>
+                                  <p className="text-[11px] font-medium text-sky-700">অগ্রিম জমা</p>
+                                </>
+                              ) : (
+                                <p className="text-xs font-semibold text-emerald-700">পরিশোধিত</p>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
+                  )}
+                </div>
+              </div>
 
-                    <div className="mt-3">
-                      {isCleared ? (
-                        <div className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-50 text-sm font-semibold text-emerald-700">
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>সম্পূর্ণ পরিশোধিত</span>
-                        </div>
-                      ) : payingBakiId === rec.id ? (
-                        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                          <div className="grid grid-cols-2 gap-2">
-                            <AmountCalcInput
-                              min={1}
-                              value={payBakiAmount}
-                              onValueChange={setPayBakiAmount}
-                              placeholder="জমার টাকা (যেমন: 500+200)"
-                              aria-label="জমার টাকার পরিমাণ"
-                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
-                            />
-                            <input
-                              type="text"
-                              value={payBakiNote}
-                              onChange={(e) => setPayBakiNote(e.target.value)}
-                              placeholder="নোট (ঐচ্ছিক)"
-                              aria-label="বাকি জমার নোট"
-                              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm"
-                            />
+              {/* Right Panel: Selected Customer Account & Transactions */}
+              <div
+                className={`space-y-4 lg:col-span-7 ${
+                  mobileShowDetail && activeCustomer ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                {activeCustomer && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setMobileShowDetail(false)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 lg:hidden"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>সকল কাস্টমার</span>
+                    </button>
+
+                    {/* Customer Profile & Balance Header */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4">
+                      {editingCustomer ? (
+                        <form onSubmit={handleSaveCustomerEdit} className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-bold text-slate-900">কাস্টমারের তথ্য এডিট</h3>
+                            <button
+                              type="button"
+                              onClick={() => setEditingCustomer(false)}
+                              aria-label="এডিট বাতিল করুন"
+                              className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <label
+                                htmlFor="edit-cust-name"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                কাস্টমারের নাম
+                              </label>
+                              <input
+                                id="edit-cust-name"
+                                type="text"
+                                required
+                                value={customerEditForm.customerName}
+                                onChange={(e) =>
+                                  setCustomerEditForm((p) => ({
+                                    ...p,
+                                    customerName: e.target.value,
+                                  }))
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor="edit-cust-phone"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                মোবাইল নম্বর
+                              </label>
+                              <input
+                                id="edit-cust-phone"
+                                type="tel"
+                                value={customerEditForm.phone}
+                                onChange={(e) =>
+                                  setCustomerEditForm((p) => ({ ...p, phone: e.target.value }))
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <label
+                                htmlFor="edit-cust-addr"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                ঠিকানা (ঐচ্ছিক)
+                              </label>
+                              <input
+                                id="edit-cust-addr"
+                                type="text"
+                                value={customerEditForm.address}
+                                onChange={(e) =>
+                                  setCustomerEditForm((p) => ({ ...p, address: e.target.value }))
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor="edit-cust-note"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                নোট (ঐচ্ছিক)
+                              </label>
+                              <input
+                                id="edit-cust-note"
+                                type="text"
+                                value={customerEditForm.description}
+                                onChange={(e) =>
+                                  setCustomerEditForm((p) => ({
+                                    ...p,
+                                    description: e.target.value,
+                                  }))
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                              />
+                            </div>
                           </div>
                           <div className="flex gap-2">
                             <button
-                              type="button"
-                              onClick={() => {
-                                const amt = parseAmountValue(payBakiAmount);
-                                if (onPayBaki(rec.id, amt, payBakiNote)) {
-                                  setPayingBakiId(null);
-                                  setPayBakiAmount('');
-                                  setPayBakiNote('');
-                                }
-                              }}
-                              className="min-h-[40px] flex-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white"
+                              type="submit"
+                              className="min-h-[40px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white"
                             >
-                              জমা নিশ্চিত করুন
+                              আপডেট করুন
                             </button>
                             <button
                               type="button"
-                              onClick={() => setPayingBakiId(null)}
-                              className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+                              onClick={() => setEditingCustomer(false)}
+                              className="min-h-[40px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
                             >
                               বাতিল
                             </button>
                           </div>
-                        </div>
+                        </form>
                       ) : (
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h2 className="text-lg font-bold text-slate-900">
+                              {activeCustomer.customerName}
+                            </h2>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                              {activeCustomer.phone && (
+                                <span className="inline-flex items-center gap-1 tabular-nums">
+                                  <Phone className="h-3.5 w-3.5" />
+                                  {activeCustomer.phone}
+                                </span>
+                              )}
+                              {activeCustomer.address && (
+                                <span className="inline-flex items-center gap-1">
+                                  <MapPin className="h-3.5 w-3.5" />
+                                  {activeCustomer.address}
+                                </span>
+                              )}
+                              <span>যোগ: {formatDateDMY(activeCustomer.date)}</span>
+                            </div>
+                            {activeCustomer.description && (
+                              <p className="mt-1 text-xs text-slate-600">
+                                নোট: {activeCustomer.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={startEditCustomer}
+                              aria-label={`কাস্টমার এডিট ${activeCustomer.customerName}`}
+                              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            {confirmDeleteCustomerId === activeCustomer.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteCustomer(activeCustomer.id);
+                                    setConfirmDeleteCustomerId(null);
+                                    setMobileShowDetail(false);
+                                  }}
+                                  className="min-h-[34px] rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white"
+                                >
+                                  মুছুন
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCustomerId(null)}
+                                  className="min-h-[34px] rounded-lg bg-slate-100 px-2.5 text-xs font-semibold text-slate-700"
+                                >
+                                  না
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCustomerId(activeCustomer.id)}
+                                aria-label={`কাস্টমার মুছুন ${activeCustomer.customerName}`}
+                                className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Customer Balance Strip */}
+                      <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center">
+                        <div>
+                          <p className="text-[11px] text-slate-500">মোট বাকি / দিলাম</p>
+                          <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums sm:text-base">
+                            ৳ {activeCustomer.totalAmount.toLocaleString('en-US')}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500">মোট জমা / পেলাম</p>
+                          <p className="mt-0.5 text-sm font-bold text-emerald-700 tabular-nums sm:text-base">
+                            ৳ {activeCustomer.paidAmount.toLocaleString('en-US')}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500">
+                            {activeBalance < 0 ? 'অগ্রিম জমা' : 'বর্তমান পাওনা'}
+                          </p>
+                          <p
+                            className={`mt-0.5 text-sm font-bold tabular-nums sm:text-base ${
+                              activeBalance > 0
+                                ? 'text-amber-700'
+                                : activeBalance < 0
+                                  ? 'text-sky-700'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            ৳ {Math.abs(activeBalance).toLocaleString('en-US')}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Primary Customer Ledger Action Buttons: বাকি / দিলাম vs জমা / পেলাম */}
+                      <div className="grid grid-cols-2 gap-2.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            setPayingBakiId(rec.id);
-                            setPayBakiAmount(String(remaining));
-                            setPayBakiNote('');
-                          }}
-                          className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-amber-600 px-4 text-sm font-semibold text-white hover:bg-amber-500"
+                          onClick={() => openEntryForm('due')}
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 text-sm font-semibold text-white hover:bg-amber-500"
                         >
-                          জমা নিন (বাকি আদায়)
+                          <ArrowUpRight className="h-4 w-4" />
+                          <span>বাকি / দিলাম</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => openEntryForm('payment')}
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-500"
+                        >
+                          <ArrowDownLeft className="h-4 w-4" />
+                          <span>জমা / পেলাম</span>
+                        </button>
+                      </div>
+
+                      {/* Inline Transaction Add / Edit Form under this Customer */}
+                      {entryFormOpen && (
+                        <form
+                          onSubmit={handleEntrySubmit}
+                          className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <p className="text-sm font-bold text-slate-900">
+                              {editingEntryId
+                                ? 'লেনদেন এডিট করুন'
+                                : `${activeCustomer.customerName} — নতুন লেনদেন`}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEntryFormOpen(false);
+                                setEditingEntryId(null);
+                              }}
+                              aria-label="লেনদেন ফর্ম বন্ধ করুন"
+                              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEntryForm((p) => ({ ...p, type: 'due' }))}
+                              className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                                entryForm.type === 'due'
+                                  ? 'border-amber-600 bg-amber-50 text-amber-800'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              বাকি বা দিলাম (+)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEntryForm((p) => ({ ...p, type: 'payment' }))}
+                              className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                                entryForm.type === 'payment'
+                                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              জমা বা পেলাম (-)
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <div className="flex items-center justify-between">
+                                <label
+                                  htmlFor="cust-tx-amount"
+                                  className="block text-xs font-semibold text-slate-700"
+                                >
+                                  টাকার পরিমাণ (৳)
+                                </label>
+                                {entryForm.type === 'payment' && activeBalance > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEntryForm((p) => ({
+                                        ...p,
+                                        amount: String(activeBalance),
+                                      }))
+                                    }
+                                    className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                                  >
+                                    পূর্ণ বাকি (৳ {activeBalance.toLocaleString('en-US')})
+                                  </button>
+                                )}
+                              </div>
+                              <AmountCalcInput
+                                id="cust-tx-amount"
+                                required
+                                min={1}
+                                value={entryForm.amount}
+                                onValueChange={(val) => setEntryForm((p) => ({ ...p, amount: val }))}
+                                placeholder={
+                                  entryForm.type === 'payment'
+                                    ? 'আংশিক বা পূর্ণ টাকা (যেমন: 500)'
+                                    : 'টাকা লিখুন (যেমন: 1000+250)'
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold tabular-nums"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="cust-tx-date"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                তারিখ
+                              </label>
+                              <input
+                                id="cust-tx-date"
+                                type="date"
+                                required
+                                value={entryForm.date}
+                                onChange={(e) =>
+                                  setEntryForm((p) => ({ ...p, date: e.target.value }))
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <label
+                                htmlFor="cust-tx-desc"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                বিবরণ (কি বাবদ)
+                              </label>
+                              <input
+                                id="cust-tx-desc"
+                                type="text"
+                                value={entryForm.description}
+                                onChange={(e) =>
+                                  setEntryForm((p) => ({ ...p, description: e.target.value }))
+                                }
+                                placeholder={
+                                  entryForm.type === 'due'
+                                    ? 'যেমন: ডিসপ্লে পরিবর্তন, চার্জার, নগদ'
+                                    : 'যেমন: আংশিক নগদ জমা, বিকাশ জমা'
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="cust-tx-note"
+                                className="block text-xs font-semibold text-slate-700"
+                              >
+                                নোট (ঐচ্ছিক)
+                              </label>
+                              <input
+                                id="cust-tx-note"
+                                type="text"
+                                value={entryForm.note}
+                                onChange={(e) =>
+                                  setEntryForm((p) => ({ ...p, note: e.target.value }))
+                                }
+                                placeholder="অতিরিক্ত তথ্য..."
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              className={`min-h-[42px] flex-1 rounded-xl px-4 text-xs font-semibold text-white ${
+                                entryForm.type === 'due'
+                                  ? 'bg-amber-600 hover:bg-amber-500'
+                                  : 'bg-emerald-600 hover:bg-emerald-500'
+                              }`}
+                            >
+                              {editingEntryId
+                                ? 'আপডেট সংরক্ষণ করুন'
+                                : entryForm.type === 'due'
+                                  ? 'বাকি / দিলাম সংরক্ষণ করুন'
+                                  : 'জমা / পেলাম সংরক্ষণ করুন'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEntryFormOpen(false);
+                                setEditingEntryId(null);
+                              }}
+                              className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        </form>
                       )}
                     </div>
-                  </div>
-                );
-              })}
+
+                    {/* Customer Ledger History */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          লেনদেনের খাতা ({ledgerRows.length}টি)
+                        </h3>
+
+                        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setEntryTypeFilter('all')}
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                              entryTypeFilter === 'all'
+                                ? 'bg-white text-slate-900 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            সব
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEntryTypeFilter('due')}
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                              entryTypeFilter === 'due'
+                                ? 'bg-white text-amber-700 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            বাকি / দিলাম
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEntryTypeFilter('payment')}
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                              entryTypeFilter === 'payment'
+                                ? 'bg-white text-emerald-700 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            জমা / পেলাম
+                          </button>
+                        </div>
+                      </div>
+
+                      {filteredLedgerRows.length === 0 ? (
+                        <div className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
+                          এই কাস্টমারের আন্ডারে এখনো কোনো লেনদেন যোগ করা হয়নি। উপরের{' '}
+                          <span className="font-semibold text-amber-700">বাকি / দিলাম</span> বা{' '}
+                          <span className="font-semibold text-emerald-700">জমা / পেলাম</span> বাটনে ক্লিক করে লেনদেন লিখুন।
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {filteredLedgerRows.map((row) => {
+                            const isDue = row.type === 'due';
+                            return (
+                              <div
+                                key={row.id}
+                                className="flex flex-col gap-2 py-3 first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span
+                                      className={`font-bold ${
+                                        isDue ? 'text-amber-700' : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {isDue ? 'বাকি / দিলাম' : 'জমা / পেলাম'}
+                                    </span>
+                                    <span aria-hidden="true" className="text-slate-300">
+                                      ·
+                                    </span>
+                                    <span className="tabular-nums text-slate-500">
+                                      {formatDateDMY(row.date)}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                                    {row.description}
+                                  </p>
+                                  {row.note && (
+                                    <p className="text-xs text-slate-500">{row.note}</p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-3 sm:justify-end">
+                                  <div className="text-left sm:text-right">
+                                    <p
+                                      className={`text-sm font-bold tabular-nums ${
+                                        isDue ? 'text-amber-700' : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {isDue ? '+' : '-'} ৳ {row.amount.toLocaleString('en-US')}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 tabular-nums">
+                                      ব্যালেন্স: ৳ {row.runningBalance.toLocaleString('en-US')}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEntryForm(row.type, row)}
+                                      aria-label={`লেনদেন এডিট ${row.description}`}
+                                      className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    {confirmDeleteEntryId === row.id ? (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onDeleteCustomerEntry(activeCustomer.id, row.id);
+                                            setConfirmDeleteEntryId(null);
+                                          }}
+                                          className="min-h-[30px] rounded-lg bg-rose-600 px-2 text-xs font-semibold text-white"
+                                        >
+                                          মুছুন
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteEntryId(null)}
+                                          className="min-h-[30px] rounded-lg bg-slate-100 px-2 text-xs font-semibold text-slate-700"
+                                        >
+                                          না
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteEntryId(row.id)}
+                                        aria-label={`লেনদেন মুছুন ${row.description}`}
+                                        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

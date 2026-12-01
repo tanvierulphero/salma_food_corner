@@ -64,10 +64,24 @@ export interface BakiPayment {
   note?: string;
 }
 
+export type BakiTxType = 'due' | 'payment';
+
+export interface BakiLedgerEntry {
+  id: string;
+  type: BakiTxType; // 'due' = বাকি / দিলাম (+), 'payment' = জমা / পেলাম (-)
+  amount: number;
+  date: string; // YYYY-MM-DD
+  description: string;
+  inventoryId?: string;
+  note?: string;
+  createdAt: number;
+}
+
 export interface BakiRecord {
   id: string;
   customerName: string;
   phone: string;
+  address?: string;
   description: string;
   totalAmount: number;
   paidAmount: number;
@@ -75,6 +89,7 @@ export interface BakiRecord {
   dueDate?: string;
   date: string;
   payments: BakiPayment[];
+  entries?: BakiLedgerEntry[];
   createdAt: number;
 }
 
@@ -579,13 +594,14 @@ export function calculateTelecomSummary(params: {
 
   let totalBakiBilled = 0;
   let totalBakiCollected = 0;
+  let totalBakiRemaining = 0;
   for (const b of bakiRecords) {
     const total = Math.max(0, Number(b.totalAmount) || 0);
     const paid = Math.max(0, Number(b.paidAmount) || 0);
     totalBakiBilled += total;
-    totalBakiCollected += Math.min(total, paid);
+    totalBakiCollected += paid;
+    totalBakiRemaining += Math.max(0, total - paid);
   }
-  const totalBakiRemaining = Math.max(0, totalBakiBilled - totalBakiCollected);
 
   let totalLoanTaken = 0;
   let totalLoanPayable = 0;
@@ -815,7 +831,13 @@ export function hasInventoryItemSales(
   if (transactions.some((tx) => tx.kind === 'income' && tx.inventoryId === item.id)) {
     return true;
   }
-  if (bakiRecords.some((b) => b.inventoryId === item.id)) {
+  if (
+    bakiRecords.some(
+      (b) =>
+        b.inventoryId === item.id ||
+        (Array.isArray(b.entries) && b.entries.some((e) => e.inventoryId === item.id))
+    )
+  ) {
     return true;
   }
   return false;
@@ -836,6 +858,479 @@ export function canDeleteInventoryItem(
     };
   }
   return { ok: true };
+}
+
+export function getCustomerBakiEntries(record: BakiRecord): BakiLedgerEntry[] {
+  if (Array.isArray(record.entries)) {
+    return record.entries;
+  }
+  const synthesized: BakiLedgerEntry[] = [];
+  const total = Math.max(0, Number(record.totalAmount) || 0);
+  const paid = Math.max(0, Number(record.paidAmount) || 0);
+  const baseCreated = Number(record.createdAt) || Date.now();
+  if (total > 0) {
+    synthesized.push({
+      id: `${record.id}-due-init`,
+      type: 'due',
+      amount: total,
+      date: record.date,
+      description: record.description || 'পূর্ববর্তী বাকি',
+      inventoryId: record.inventoryId,
+      createdAt: baseCreated,
+    });
+  }
+  if (Array.isArray(record.payments) && record.payments.length > 0) {
+    record.payments.forEach((p, idx) => {
+      const amt = Math.max(0, Number(p.amount) || 0);
+      if (amt > 0) {
+        synthesized.push({
+          id: p.id || `${record.id}-pay-${idx}`,
+          type: 'payment',
+          amount: amt,
+          date: p.date || record.date,
+          description: p.note?.trim() || 'জমা / আদায়',
+          note: p.note,
+          createdAt: baseCreated + idx + 1,
+        });
+      }
+    });
+  } else if (paid > 0) {
+    synthesized.push({
+      id: `${record.id}-pay-init`,
+      type: 'payment',
+      amount: paid,
+      date: record.date,
+      description: 'পূর্ববর্তী জমা',
+      createdAt: baseCreated + 1,
+    });
+  }
+  return synthesized;
+}
+
+function recomputeCustomerBakiRecord(
+  customer: BakiRecord,
+  entries: BakiLedgerEntry[]
+): BakiRecord {
+  let totalAmount = 0;
+  let paidAmount = 0;
+  const payments: BakiPayment[] = [];
+  let latestDate = customer.date;
+
+  for (const e of entries) {
+    const amt = Math.max(0, Number(e.amount) || 0);
+    if (e.date && (!latestDate || e.date > latestDate)) {
+      latestDate = e.date;
+    }
+    if (e.type === 'due') {
+      totalAmount += amt;
+    } else {
+      paidAmount += amt;
+      payments.push({
+        id: e.id,
+        amount: amt,
+        date: e.date,
+        note: e.description || e.note || 'জমা',
+      });
+    }
+  }
+
+  return {
+    ...customer,
+    totalAmount,
+    paidAmount,
+    date: latestDate || customer.date,
+    payments,
+    entries,
+  };
+}
+
+export function normalizeCustomerBakiRecords(records: BakiRecord[]): BakiRecord[] {
+  const byKey = new Map<string, BakiRecord>();
+  const orderedKeys: string[] = [];
+
+  for (const rec of records) {
+    const entries = getCustomerBakiEntries(rec);
+    const normalizedPhone = (rec.phone || '').replace(/\D/g, '');
+    const normalizedName = (rec.customerName || '').trim().toLowerCase();
+    const matchKey = !Array.isArray(rec.entries)
+      ? normalizedPhone
+        ? `p:${normalizedPhone}`
+        : `n:${normalizedName}`
+      : `id:${rec.id}`;
+
+    const existing = byKey.get(matchKey);
+    if (existing) {
+      const mergedEntries = [...getCustomerBakiEntries(existing), ...entries];
+      byKey.set(matchKey, recomputeCustomerBakiRecord(existing, mergedEntries));
+    } else {
+      byKey.set(matchKey, recomputeCustomerBakiRecord(rec, entries));
+      orderedKeys.push(matchKey);
+    }
+  }
+
+  return orderedKeys.map((k) => byKey.get(k)!);
+}
+
+export function createBakiCustomer(
+  records: BakiRecord[],
+  input: {
+    customerName: string;
+    phone?: string;
+    address?: string;
+    date: string;
+    note?: string;
+    initialDueAmount?: number;
+    initialDueDescription?: string;
+    initialPaidAmount?: number;
+  }
+): { ok: boolean; updatedRecords: BakiRecord[]; customer?: BakiRecord; error?: string } {
+  const cleanName = (input.customerName || '').trim();
+  const cleanPhone = (input.phone || '').trim();
+  const cleanAddress = (input.address || '').trim();
+  const cleanNote = (input.note || '').trim();
+
+  if (!cleanName) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমারের নাম লিখুন।' };
+  }
+
+  const normPhone = cleanPhone.replace(/\D/g, '');
+  const duplicate = records.find((r) => {
+    const rPhone = (r.phone || '').replace(/\D/g, '');
+    if (normPhone && rPhone && normPhone === rPhone) return true;
+    return r.customerName.trim().toLowerCase() === cleanName.toLowerCase();
+  });
+
+  if (duplicate) {
+    return {
+      ok: false,
+      updatedRecords: records,
+      error: `"${duplicate.customerName}" নামে কাস্টমার ইতিমধ্যে তৈরি আছে।`,
+    };
+  }
+
+  const now = Date.now();
+  const id = `cust-${now}-${Math.floor(Math.random() * 1000)}`;
+  const entries: BakiLedgerEntry[] = [];
+  const initDue = Math.max(0, Number(input.initialDueAmount) || 0);
+  const initPaid = Math.max(0, Number(input.initialPaidAmount) || 0);
+
+  if (initDue > 0) {
+    entries.push({
+      id: `be-${now}-1`,
+      type: 'due',
+      amount: initDue,
+      date: input.date,
+      description: (input.initialDueDescription || '').trim() || 'শুরুর বাকি / দিলাম',
+      note: cleanNote || undefined,
+      createdAt: now,
+    });
+  }
+  if (initPaid > 0) {
+    entries.push({
+      id: `be-${now}-2`,
+      type: 'payment',
+      amount: initPaid,
+      date: input.date,
+      description: 'প্রাথমিক জমা / পেলাম',
+      createdAt: now + 1,
+    });
+  }
+
+  const baseCustomer: BakiRecord = {
+    id,
+    customerName: cleanName,
+    phone: cleanPhone,
+    address: cleanAddress || undefined,
+    description: cleanNote,
+    totalAmount: 0,
+    paidAmount: 0,
+    date: input.date,
+    payments: [],
+    entries: [],
+    createdAt: now,
+  };
+
+  const customer = recomputeCustomerBakiRecord(baseCustomer, entries);
+  return {
+    ok: true,
+    updatedRecords: [customer, ...records],
+    customer,
+  };
+}
+
+export function updateBakiCustomerProfile(
+  records: BakiRecord[],
+  customerId: string,
+  input: {
+    customerName: string;
+    phone?: string;
+    address?: string;
+    description?: string;
+  }
+): { ok: boolean; updatedRecords: BakiRecord[]; error?: string } {
+  const cleanName = (input.customerName || '').trim();
+  if (!cleanName) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমারের নাম খালি রাখা যাবে না।' };
+  }
+  const target = records.find((r) => r.id === customerId);
+  if (!target) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমার খুঁজে পাওয়া যায়নি।' };
+  }
+  const cleanPhone = (input.phone || '').trim();
+  const normPhone = cleanPhone.replace(/\D/g, '');
+  const duplicate = records.find((r) => {
+    if (r.id === customerId) return false;
+    const rPhone = (r.phone || '').replace(/\D/g, '');
+    if (normPhone && rPhone && normPhone === rPhone) return true;
+    return r.customerName.trim().toLowerCase() === cleanName.toLowerCase();
+  });
+  if (duplicate) {
+    return {
+      ok: false,
+      updatedRecords: records,
+      error: `"${duplicate.customerName}" নামে আরেকজন কাস্টমার রয়েছে।`,
+    };
+  }
+
+  const updatedRecords = records.map((r) =>
+    r.id === customerId
+      ? {
+          ...r,
+          customerName: cleanName,
+          phone: cleanPhone,
+          address: (input.address || '').trim() || undefined,
+          description: (input.description || '').trim(),
+        }
+      : r
+  );
+  return { ok: true, updatedRecords };
+}
+
+export function addCustomerBakiEntry(
+  records: BakiRecord[],
+  customerId: string,
+  input: {
+    type: BakiTxType;
+    amount: number;
+    date: string;
+    description: string;
+    note?: string;
+    inventoryId?: string;
+  }
+): { ok: boolean; updatedRecords: BakiRecord[]; entry?: BakiLedgerEntry; error?: string } {
+  const target = records.find((r) => r.id === customerId);
+  if (!target) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমার খুঁজে পাওয়া যায়নি।' };
+  }
+  const amt = Number(input.amount) || 0;
+  if (!Number.isFinite(amt) || amt <= 0) {
+    return { ok: false, updatedRecords: records, error: 'টাকার সঠিক পরিমাণ লিখুন।' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || '')) {
+    return { ok: false, updatedRecords: records, error: 'সঠিক তারিখ নির্বাচন করুন।' };
+  }
+
+  const defaultDesc = input.type === 'due' ? 'বাকি / দিলাম' : 'নগদ জমা / পেলাম';
+  const entry: BakiLedgerEntry = {
+    id: `be-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    type: input.type,
+    amount: amt,
+    date: input.date,
+    description: (input.description || '').trim() || defaultDesc,
+    inventoryId: input.inventoryId,
+    note: (input.note || '').trim() || undefined,
+    createdAt: Date.now(),
+  };
+
+  const updatedRecords = records.map((r) => {
+    if (r.id !== customerId) return r;
+    const prevEntries = getCustomerBakiEntries(r);
+    return recomputeCustomerBakiRecord(r, [entry, ...prevEntries]);
+  });
+
+  return { ok: true, updatedRecords, entry };
+}
+
+export function updateCustomerBakiEntry(
+  records: BakiRecord[],
+  customerId: string,
+  entryId: string,
+  input: {
+    type: BakiTxType;
+    amount: number;
+    date: string;
+    description: string;
+    note?: string;
+  }
+): { ok: boolean; updatedRecords: BakiRecord[]; error?: string } {
+  const target = records.find((r) => r.id === customerId);
+  if (!target) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমার খুঁজে পাওয়া যায়নি।' };
+  }
+  const amt = Number(input.amount) || 0;
+  if (!Number.isFinite(amt) || amt <= 0) {
+    return { ok: false, updatedRecords: records, error: 'টাকার সঠিক পরিমাণ লিখুন।' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || '')) {
+    return { ok: false, updatedRecords: records, error: 'সঠিক তারিখ নির্বাচন করুন।' };
+  }
+
+  const prevEntries = getCustomerBakiEntries(target);
+  if (!prevEntries.some((e) => e.id === entryId)) {
+    return { ok: false, updatedRecords: records, error: 'লেনদেনটি খুঁজে পাওয়া যায়নি।' };
+  }
+
+  const nextEntries = prevEntries.map((e) =>
+    e.id === entryId
+      ? {
+          ...e,
+          type: input.type,
+          amount: amt,
+          date: input.date,
+          description:
+            (input.description || '').trim() ||
+            (input.type === 'due' ? 'বাকি / দিলাম' : 'নগদ জমা / পেলাম'),
+          note: (input.note || '').trim() || undefined,
+        }
+      : e
+  );
+
+  const updatedRecords = records.map((r) =>
+    r.id === customerId ? recomputeCustomerBakiRecord(r, nextEntries) : r
+  );
+  return { ok: true, updatedRecords };
+}
+
+export function deleteCustomerBakiEntry(
+  records: BakiRecord[],
+  customerId: string,
+  entryId: string
+): { ok: boolean; updatedRecords: BakiRecord[]; error?: string } {
+  const target = records.find((r) => r.id === customerId);
+  if (!target) {
+    return { ok: false, updatedRecords: records, error: 'কাস্টমার খুঁজে পাওয়া যায়নি।' };
+  }
+  const nextEntries = getCustomerBakiEntries(target).filter((e) => e.id !== entryId);
+  const updatedRecords = records.map((r) =>
+    r.id === customerId ? recomputeCustomerBakiRecord(r, nextEntries) : r
+  );
+  return { ok: true, updatedRecords };
+}
+
+export function recordBakiSaleForCustomer(
+  records: BakiRecord[],
+  params: {
+    customerId?: string;
+    customerName: string;
+    phone?: string;
+    productName: string;
+    quantity: number;
+    totalAmount: number;
+    paidNow: number;
+    inventoryId: string;
+    date: string;
+    note?: string;
+  }
+): { ok: boolean; updatedRecords: BakiRecord[]; customerId: string; error?: string } {
+  const cleanName = (params.customerName || '').trim();
+  const cleanPhone = (params.phone || '').trim();
+  if (!params.customerId && !cleanName) {
+    return {
+      ok: false,
+      updatedRecords: records,
+      customerId: '',
+      error: 'বাকি বিক্রির জন্য কাস্টমার নির্বাচন করুন বা নাম লিখুন।',
+    };
+  }
+  const totalAmt = Math.max(0, Number(params.totalAmount) || 0);
+  if (totalAmt <= 0) {
+    return { ok: false, updatedRecords: records, customerId: '', error: 'সঠিক টাকার পরিমাণ দিন।' };
+  }
+  const paidAmt = Math.max(0, Math.min(totalAmt, Number(params.paidNow) || 0));
+
+  const normPhone = cleanPhone.replace(/\D/g, '');
+  let target = params.customerId
+    ? records.find((r) => r.id === params.customerId)
+    : records.find((r) => {
+        const rPhone = (r.phone || '').replace(/\D/g, '');
+        if (normPhone && rPhone && normPhone === rPhone) return true;
+        return r.customerName.trim().toLowerCase() === cleanName.toLowerCase();
+      });
+
+  let workingRecords = records;
+  if (!target) {
+    const created = createBakiCustomer(records, {
+      customerName: cleanName,
+      phone: cleanPhone,
+      date: params.date,
+    });
+    if (!created.ok || !created.customer) {
+      return {
+        ok: false,
+        updatedRecords: records,
+        customerId: '',
+        error: created.error || 'কাস্টমার তৈরি করা যায়নি।',
+      };
+    }
+    workingRecords = created.updatedRecords;
+    target = created.customer;
+  }
+
+  const now = Date.now();
+  const dueEntry: BakiLedgerEntry = {
+    id: `be-${now}-due`,
+    type: 'due',
+    amount: totalAmt,
+    date: params.date,
+    description: `${params.productName} (${params.quantity} পিস)`,
+    inventoryId: params.inventoryId,
+    note: (params.note || '').trim() || undefined,
+    createdAt: now,
+  };
+
+  const newEntries: BakiLedgerEntry[] = [dueEntry];
+  if (paidAmt > 0) {
+    newEntries.unshift({
+      id: `be-${now}-pay`,
+      type: 'payment',
+      amount: paidAmt,
+      date: params.date,
+      description: `বিক্রির সময় আংশিক/অগ্রিম জমা (${params.productName})`,
+      createdAt: now + 1,
+    });
+  }
+
+  const updatedRecords = workingRecords.map((r) => {
+    if (r.id !== target!.id) return r;
+    const prevEntries = getCustomerBakiEntries(r);
+    return recomputeCustomerBakiRecord(r, [...newEntries, ...prevEntries]);
+  });
+
+  return { ok: true, updatedRecords, customerId: target.id };
+}
+
+export function computeCustomerLedgerRows(
+  customer: BakiRecord
+): Array<BakiLedgerEntry & { runningBalance: number }> {
+  const entries = [...getCustomerBakiEntries(customer)];
+  entries.sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    if (a.type !== b.type) return a.type === 'due' ? -1 : 1;
+    return 0;
+  });
+
+  let balance = 0;
+  const withBalance = entries.map((e) => {
+    const amt = Math.max(0, Number(e.amount) || 0);
+    balance += e.type === 'due' ? amt : -amt;
+    return {
+      ...e,
+      runningBalance: balance,
+    };
+  });
+
+  return withBalance.reverse();
 }
 
 export function applyBakiPayment(
@@ -867,15 +1362,30 @@ export function applyBakiPayment(
     date,
     note: note?.trim() || 'বাকি আদায়',
   };
-  const updatedRecords = records.map((r) =>
-    r.id === recordId
-      ? {
-          ...r,
-          paidAmount: r.paidAmount + amt,
-          payments: [payment, ...(r.payments || [])],
-        }
-      : r
-  );
+  const updatedRecords = records.map((r) => {
+    if (r.id !== recordId) return r;
+    const nextPayments = [payment, ...(r.payments || [])];
+    const nextEntries: BakiLedgerEntry[] = Array.isArray(r.entries)
+      ? [
+          {
+            id: payment.id,
+            type: 'payment',
+            amount: amt,
+            date,
+            description: payment.note || 'বাকি আদায়',
+            note: payment.note,
+            createdAt: Date.now(),
+          },
+          ...r.entries,
+        ]
+      : r.entries!;
+    return {
+      ...r,
+      paidAmount: r.paidAmount + amt,
+      payments: nextPayments,
+      ...(Array.isArray(r.entries) ? { entries: nextEntries } : {}),
+    };
+  });
   return { ok: true, updatedRecords };
 }
 
@@ -1116,17 +1626,29 @@ export function buildTelecomPeriodReport(params: {
   let bakiBilledInPeriod = 0;
   let bakiCollectedInPeriod = 0;
   for (const b of bakiRecords) {
-    if (inRange(b.date)) {
-      bakiBilledInPeriod += Math.max(0, Number(b.totalAmount) || 0);
-    }
-    if (Array.isArray(b.payments) && b.payments.length > 0) {
-      for (const p of b.payments) {
-        if (inRange(p.date)) {
-          bakiCollectedInPeriod += Math.max(0, Number(p.amount) || 0);
+    if (Array.isArray(b.entries)) {
+      for (const e of b.entries) {
+        if (!inRange(e.date)) continue;
+        const amt = Math.max(0, Number(e.amount) || 0);
+        if (e.type === 'due') {
+          bakiBilledInPeriod += amt;
+        } else {
+          bakiCollectedInPeriod += amt;
         }
       }
-    } else if (inRange(b.date) && (Number(b.paidAmount) || 0) > 0) {
-      bakiCollectedInPeriod += Math.max(0, Number(b.paidAmount) || 0);
+    } else {
+      if (inRange(b.date)) {
+        bakiBilledInPeriod += Math.max(0, Number(b.totalAmount) || 0);
+      }
+      if (Array.isArray(b.payments) && b.payments.length > 0) {
+        for (const p of b.payments) {
+          if (inRange(p.date)) {
+            bakiCollectedInPeriod += Math.max(0, Number(p.amount) || 0);
+          }
+        }
+      } else if (inRange(b.date) && (Number(b.paidAmount) || 0) > 0) {
+        bakiCollectedInPeriod += Math.max(0, Number(b.paidAmount) || 0);
+      }
     }
   }
 
