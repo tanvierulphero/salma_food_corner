@@ -593,6 +593,17 @@ function initMysqlTables($conn) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
     ensureColumn($conn, 'telecom_savings', 'fund_id', "varchar(64) DEFAULT NULL");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_losses` (
+      `id` varchar(64) NOT NULL,
+      `what_lost` varchar(255) NOT NULL,
+      `reason` text,
+      `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+      `entry_date` varchar(32) NOT NULL,
+      `created_at_ms` bigint(20) DEFAULT NULL,
+      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 }
 
 function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
@@ -861,6 +872,19 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $execSql("REPLACE INTO `telecom_savings` (`id`,`fund_id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
                 VALUES ('$id',$fId,'$fName','$act',$amt,'$eDate','$note',$cMs)");
         }
+    } elseif ($rawKey === 'tanvir_telecom_losses') {
+        $execSql("DELETE FROM `telecom_losses`");
+        foreach ($parsed as $loss) {
+            if (!is_array($loss)) continue;
+            $id = $conn->real_escape_string((string)($loss['id'] ?? ('loss-' . uniqid())));
+            $what = $conn->real_escape_string((string)($loss['whatLost'] ?? ''));
+            $reason = $conn->real_escape_string((string)($loss['reason'] ?? ''));
+            $amt = floatval($loss['amount'] ?? 0);
+            $eDate = $conn->real_escape_string((string)($loss['date'] ?? date('Y-m-d')));
+            $cMs = isset($loss['createdAt']) ? intval($loss['createdAt']) : 'NULL';
+            $execSql("REPLACE INTO `telecom_losses` (`id`,`what_lost`,`reason`,`amount`,`entry_date`,`created_at_ms`)
+                VALUES ('$id','$what','$reason',$amt,'$eDate',$cMs)");
+        }
     }
 
     return !empty($errors) ? implode(' | ', array_unique($errors)) : null;
@@ -1073,6 +1097,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'load' || $action === '
             'tanvir_telecom_loans'         => 'telecom_loans',
             'tanvir_telecom_savings_funds' => 'telecom_savings_funds',
             'tanvir_telecom_savings'       => 'telecom_savings',
+            'tanvir_telecom_losses'        => 'telecom_losses',
         ];
         $tableCounts = [];
         $syncErrors = [];

@@ -16,6 +16,7 @@ import {
   shiftYmd,
   type BakiRecord,
   type LoanRecord,
+  type LossRecord,
   type SavingsRecord,
   type TelecomReportPeriod,
   type TelecomTx,
@@ -28,6 +29,7 @@ interface Props {
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
+  losses?: LossRecord[];
 }
 
 const KIND_LABELS: Record<TelecomTxKind, string> = {
@@ -51,6 +53,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
   bakiRecords,
   loans,
   savings,
+  losses = [],
 }) => {
   const [period, setPeriod] = useState<TelecomReportPeriod>('weekly');
   const [anchorDate, setAnchorDate] = useState<string>(todayStr);
@@ -66,8 +69,11 @@ export const TelecomReportsTab: React.FC<Props> = ({
     for (const tx of transactions) {
       if (/^\d{4}/.test(tx.date)) set.add(tx.date.slice(0, 4));
     }
+    for (const l of losses) {
+      if (/^\d{4}/.test(l.date)) set.add(l.date.slice(0, 4));
+    }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [todayStr, transactions]);
+  }, [todayStr, transactions, losses]);
 
   const report = useMemo(
     () =>
@@ -80,8 +86,9 @@ export const TelecomReportsTab: React.FC<Props> = ({
         bakiRecords,
         loans,
         savings,
+        losses,
       }),
-    [period, anchorDate, anchorMonth, anchorYear, transactions, bakiRecords, loans, savings]
+    [period, anchorDate, anchorMonth, anchorYear, transactions, bakiRecords, loans, savings, losses]
   );
 
   const handleStep = (dir: -1 | 1) => {
@@ -399,6 +406,12 @@ export const TelecomReportsTab: React.FC<Props> = ({
               <span className="shrink-0 whitespace-nowrap font-semibold text-sky-700 tabular-nums">
                 জমা ৳ {report.savingsDepositedInPeriod.toLocaleString('en-US')} · উত্তোলন ৳{' '}
                 {report.savingsWithdrawnInPeriod.toLocaleString('en-US')}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <span className="text-slate-600">এই সময়ে আর্থিক ক্ষতি ({report.lossCountInPeriod}টি)</span>
+              <span className="shrink-0 whitespace-nowrap font-semibold text-rose-700 tabular-nums">
+                - ৳ {report.totalLossInPeriod.toLocaleString('en-US')}
               </span>
             </div>
           </div>

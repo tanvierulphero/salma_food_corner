@@ -20,7 +20,7 @@ interface Props {
   todaySummary: TelecomSummary;
   recentTransactions: TelecomTx[];
   onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => void;
-  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'reports') => void;
+  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports') => void;
 }
 
 const KIND_LABELS: Record<TelecomTxKind, string> = {
@@ -169,6 +169,22 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           </span>
         </button>
       </section>
+
+      {summary.totalLoss > 0 && (
+        <button
+          type="button"
+          onClick={() => onNavigateTab('loss')}
+          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-left transition-colors hover:bg-rose-50"
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold text-rose-800 sm:text-sm">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            <span>মোট নথিভুক্ত আর্থিক ক্ষতি ({summary.lossCount}টি এন্ট্রি)</span>
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-sm font-bold text-rose-700 tabular-nums sm:text-base">
+            ৳ {summary.totalLoss.toLocaleString('en-US')} →
+          </span>
+        </button>
+      )}
 
       {/* Two-column summary on Desktop: Service, Recharge & Tools Breakdown + Recent Ledger */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

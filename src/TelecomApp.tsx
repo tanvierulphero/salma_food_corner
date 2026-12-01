@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   BarChart3,
   BookOpen,
   CheckCircle2,
@@ -33,12 +34,14 @@ import {
   deductInventoryStock,
   hasInventoryItemSales,
   stripTelecomDemoData,
+  validateLossInput,
   type BakiRecord,
   type InventoryCategory,
   type InventoryItem,
   type LoanInstallmentType,
   type LoanLenderType,
   type LoanRecord,
+  type LossRecord,
   type RechargeCommissionType,
   type SavingsAction,
   type SavingsFundItem,
@@ -52,6 +55,7 @@ import { TelecomLedgerTab } from './components/telecom/TelecomLedgerTab';
 import { TelecomInventoryTab } from './components/telecom/TelecomInventoryTab';
 import { TelecomBakiLoanTab } from './components/telecom/TelecomBakiLoanTab';
 import { TelecomSavingsTab } from './components/telecom/TelecomSavingsTab';
+import { TelecomLossTab } from './components/telecom/TelecomLossTab';
 import { TelecomReportsTab } from './components/telecom/TelecomReportsTab';
 
 const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
@@ -61,9 +65,10 @@ const TELECOM_BAKI_KEY = 'tanvir_telecom_baki';
 const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
 const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
 const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
+const TELECOM_LOSSES_KEY = 'tanvir_telecom_losses';
 const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
 
-type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'reports';
+type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports';
 
 function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
   const raw = localStorage.getItem(key);
@@ -132,6 +137,9 @@ export default function TelecomApp() {
   const [savingsFunds, setSavingsFunds] = useState<SavingsFundItem[]>(() =>
     loadStoredArray(TELECOM_SAVINGS_FUNDS_KEY, () => createSeedSavingsFunds())
   );
+  const [losses, setLosses] = useState<LossRecord[]>(() =>
+    loadStoredArray<LossRecord>(TELECOM_LOSSES_KEY, () => [])
+  );
 
   useEffect(() => {
     if (localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true') {
@@ -175,6 +183,11 @@ export default function TelecomApp() {
     localStorage.setItem(TELECOM_SAVINGS_FUNDS_KEY, JSON.stringify(savingsFunds));
     saveToCpanelDb(TELECOM_SAVINGS_FUNDS_KEY, savingsFunds);
   }, [savingsFunds]);
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_LOSSES_KEY, JSON.stringify(losses));
+    saveToCpanelDb(TELECOM_LOSSES_KEY, losses);
+  }, [losses]);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToast({ text, type });
@@ -295,6 +308,15 @@ export default function TelecomApp() {
     note: '',
   });
 
+  const [lossModalOpen, setLossModalOpen] = useState(false);
+  const [editingLossId, setEditingLossId] = useState<string | null>(null);
+  const [lossForm, setLossForm] = useState({
+    whatLost: '',
+    reason: '',
+    amount: '',
+    date: todayStr,
+  });
+
   const summary = useMemo(
     () =>
       calculateTelecomSummary({
@@ -303,8 +325,9 @@ export default function TelecomApp() {
         bakiRecords,
         loans,
         savings,
+        losses,
       }),
-    [inventory, transactions, bakiRecords, loans, savings]
+    [inventory, transactions, bakiRecords, loans, savings, losses]
   );
 
   const todaySummary = useMemo(
@@ -315,9 +338,10 @@ export default function TelecomApp() {
         bakiRecords,
         loans,
         savings,
+        losses,
         dateFilter: todayStr,
       }),
-    [inventory, transactions, bakiRecords, loans, savings, todayStr]
+    [inventory, transactions, bakiRecords, loans, savings, losses, todayStr]
   );
 
   const soldProductIds = useMemo(() => {
@@ -889,6 +913,71 @@ export default function TelecomApp() {
     );
   };
 
+  const openLossModal = (existing?: LossRecord) => {
+    if (existing) {
+      setEditingLossId(existing.id);
+      setLossForm({
+        whatLost: existing.whatLost,
+        reason: existing.reason,
+        amount: String(existing.amount),
+        date: existing.date,
+      });
+    } else {
+      setEditingLossId(null);
+      setLossForm({
+        whatLost: '',
+        reason: '',
+        amount: '',
+        date: todayStr,
+      });
+    }
+    setLossModalOpen(true);
+  };
+
+  const handleSaveLoss = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parseAmountValue(lossForm.amount);
+    const check = validateLossInput({
+      whatLost: lossForm.whatLost,
+      reason: lossForm.reason,
+      amount,
+      date: lossForm.date,
+    });
+    if (!check.ok) {
+      showToast(check.error || 'সঠিক তথ্য দিন।', 'error');
+      return;
+    }
+
+    if (editingLossId) {
+      setLosses((prev) =>
+        prev.map((item) =>
+          item.id === editingLossId
+            ? {
+                ...item,
+                whatLost: lossForm.whatLost.trim(),
+                reason: lossForm.reason.trim(),
+                amount,
+                date: lossForm.date,
+              }
+            : item
+        )
+      );
+      showToast('আর্থিক ক্ষতির তথ্য আপডেট হয়েছে।');
+    } else {
+      const rec: LossRecord = {
+        id: `loss-${Date.now()}`,
+        whatLost: lossForm.whatLost.trim(),
+        reason: lossForm.reason.trim(),
+        amount,
+        date: lossForm.date,
+        createdAt: Date.now(),
+      };
+      setLosses((prev) => [rec, ...prev]);
+      showToast('নতুন আর্থিক ক্ষতি সংরক্ষিত হয়েছে।');
+    }
+    setLossModalOpen(false);
+  };
+
   const handleQuickAction = (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => {
     if (action === 'savings_deposit') {
       openSavingsModal('deposit');
@@ -956,12 +1045,18 @@ export default function TelecomApp() {
     );
   }
 
-  const navItems: Array<{ id: TelecomTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const navItems: Array<{
+    id: TelecomTab;
+    label: string;
+    mobileLabel?: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
     { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
     { id: 'ledger', label: 'আয়-খরচ', icon: Receipt },
     { id: 'inventory', label: 'ইনভেন্টরি', icon: Package },
     { id: 'baki_loan', label: 'বাকি ও লোন', icon: BookOpen },
     { id: 'savings', label: 'সঞ্চয়', icon: PiggyBank },
+    { id: 'loss', label: 'আর্থিক ক্ষতি', mobileLabel: 'ক্ষতি', icon: AlertTriangle },
     { id: 'reports', label: 'রিপোর্ট', icon: BarChart3 },
   ];
 
@@ -1116,6 +1211,19 @@ export default function TelecomApp() {
           />
         )}
 
+        {activeTab === 'loss' && (
+          <TelecomLossTab
+            todayStr={todayStr}
+            losses={losses}
+            onAddLoss={() => openLossModal()}
+            onEditLoss={(item) => openLossModal(item)}
+            onDeleteLoss={(id) => {
+              setLosses((prev) => prev.filter((l) => l.id !== id));
+              showToast('আর্থিক ক্ষতির এন্ট্রি মুছে ফেলা হয়েছে।');
+            }}
+          />
+        )}
+
         {activeTab === 'reports' && (
           <TelecomReportsTab
             todayStr={todayStr}
@@ -1123,6 +1231,7 @@ export default function TelecomApp() {
             bakiRecords={bakiRecords}
             loans={loans}
             savings={savings}
+            losses={losses}
           />
         )}
       </main>
@@ -1130,7 +1239,7 @@ export default function TelecomApp() {
       {/* Mobile Fixed Bottom Navigation (Thumb Zone <= 64px height) */}
       <nav
         aria-label="মোবাইল ন্যাভিগেশন"
-        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
+        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-7 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
       >
         {navItems.map((tab) => {
           const Icon = tab.icon;
@@ -1145,7 +1254,7 @@ export default function TelecomApp() {
               }`}
             >
               <Icon className="h-5 w-5" />
-              <span className="truncate max-w-full px-0.5">{tab.label}</span>
+              <span className="truncate max-w-full px-0.5">{tab.mobileLabel || tab.label}</span>
             </button>
           );
         })}
@@ -2208,6 +2317,104 @@ export default function TelecomApp() {
                   className="min-h-[44px] flex-1 rounded-xl bg-sky-700 text-sm font-semibold text-white hover:bg-sky-600"
                 >
                   সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 7) Financial Loss Modal */}
+      {lossModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingLossId ? 'আর্থিক ক্ষতি এডিট করুন' : 'নতুন আর্থিক ক্ষতি যোগ করুন'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLossModalOpen(false)}
+                aria-label="আর্থিক ক্ষতি মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLoss} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="loss-what" className="block text-xs font-semibold text-slate-700">
+                  কি ক্ষতি হয়েছে
+                </label>
+                <input
+                  id="loss-what"
+                  type="text"
+                  required
+                  value={lossForm.whatLost}
+                  onChange={(e) => setLossForm((prev) => ({ ...prev, whatLost: e.target.value }))}
+                  placeholder="যেমন: ডিসপ্লে নষ্ট, ভুল নম্বরে রিচার্জ, চার্জার ক্ষতি"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="loss-reason" className="block text-xs font-semibold text-slate-700">
+                  কেন ক্ষতি হলো তার কারণ
+                </label>
+                <textarea
+                  id="loss-reason"
+                  rows={3}
+                  required
+                  value={lossForm.reason}
+                  onChange={(e) => setLossForm((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="বিস্তারিত কারণ লিখুন (যেমন: ফিটিং করার সময় ভেঙে গেছে বা ভুল নাম্বারে টাকা গেছে)"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 outline-none focus:border-rose-500 focus:bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loss-amount" className="block text-xs font-semibold text-slate-700">
+                    ক্ষতির পরিমাণ (৳)
+                  </label>
+                  <AmountCalcInput
+                    id="loss-amount"
+                    required
+                    min={1}
+                    value={lossForm.amount}
+                    onValueChange={(val) => setLossForm((prev) => ({ ...prev, amount: val }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-rose-700 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loss-date" className="block text-xs font-semibold text-slate-700">
+                    তারিখ
+                  </label>
+                  <input
+                    id="loss-date"
+                    type="date"
+                    required
+                    value={lossForm.date}
+                    onChange={(e) => setLossForm((prev) => ({ ...prev, date: e.target.value }))}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLossModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-rose-600 text-sm font-semibold text-white hover:bg-rose-500"
+                >
+                  {editingLossId ? 'আপডেট করুন' : 'সংরক্ষণ করুন'}
                 </button>
               </div>
             </form>

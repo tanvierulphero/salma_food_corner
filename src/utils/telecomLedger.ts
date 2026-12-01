@@ -121,6 +121,15 @@ export interface SavingsRecord {
   createdAt: number;
 }
 
+export interface LossRecord {
+  id: string;
+  whatLost: string;
+  reason: string;
+  amount: number;
+  date: string;
+  createdAt: number;
+}
+
 export interface TelecomSummary {
   dailyIncome: number;
   toolsIncome: number;
@@ -155,6 +164,8 @@ export interface TelecomSummary {
   totalSavingsDeposited: number;
   totalSavingsWithdrawn: number;
   netSavingsBalance: number;
+  totalLoss: number;
+  lossCount: number;
   cashInHand: number;
   operatingProfit: number;
 }
@@ -472,9 +483,10 @@ export function calculateTelecomSummary(params: {
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
+  losses?: LossRecord[];
   dateFilter?: string;
 }): TelecomSummary {
-  const { inventory, transactions, bakiRecords, loans, savings, dateFilter } = params;
+  const { inventory, transactions, bakiRecords, loans, savings, losses = [], dateFilter } = params;
 
   const scopedTxs = dateFilter
     ? transactions.filter((t) => t.date === dateFilter)
@@ -618,6 +630,14 @@ export function calculateTelecomSummary(params: {
   const toolsNetProfit = toolsIncome - toolsExpense;
   const operatingProfit = totalSalesAndToolsIncome - totalBusinessExpense;
 
+  const scopedLosses = dateFilter
+    ? losses.filter((l) => l.date === dateFilter)
+    : losses;
+  let totalLoss = 0;
+  for (const l of scopedLosses) {
+    totalLoss += Math.max(0, Number(l.amount) || 0);
+  }
+
   return {
     dailyIncome,
     toolsIncome,
@@ -652,9 +672,65 @@ export function calculateTelecomSummary(params: {
     totalSavingsDeposited,
     totalSavingsWithdrawn,
     netSavingsBalance,
+    totalLoss,
+    lossCount: scopedLosses.length,
     cashInHand,
     operatingProfit,
   };
+}
+
+export function calculateLossSummary(
+  losses: LossRecord[],
+  todayStr?: string
+): {
+  totalLoss: number;
+  todayLoss: number;
+  thisMonthLoss: number;
+  lossCount: number;
+} {
+  const monthPrefix = todayStr && todayStr.length >= 7 ? todayStr.slice(0, 7) : '';
+  let totalLoss = 0;
+  let todayLoss = 0;
+  let thisMonthLoss = 0;
+
+  for (const item of losses) {
+    const amt = Math.max(0, Number(item.amount) || 0);
+    totalLoss += amt;
+    if (todayStr && item.date === todayStr) {
+      todayLoss += amt;
+    }
+    if (monthPrefix && (item.date || '').startsWith(monthPrefix)) {
+      thisMonthLoss += amt;
+    }
+  }
+
+  return {
+    totalLoss,
+    todayLoss,
+    thisMonthLoss,
+    lossCount: losses.length,
+  };
+}
+
+export function validateLossInput(input: {
+  whatLost: string;
+  reason: string;
+  amount: number;
+  date: string;
+}): { ok: boolean; error?: string } {
+  if (!input.whatLost.trim()) {
+    return { ok: false, error: 'কি ক্ষতি হয়েছে তা লিখুন।' };
+  }
+  if (!input.reason.trim()) {
+    return { ok: false, error: 'কেন ক্ষতি হলো তার কারণ লিখুন।' };
+  }
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    return { ok: false, error: 'টাকার অংকে সঠিক ক্ষতির পরিমাণ দিন।' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || '')) {
+    return { ok: false, error: 'সঠিক তারিখ নির্বাচন করুন।' };
+  }
+  return { ok: true };
 }
 
 export function calculateSavingsByFund(
@@ -886,6 +962,8 @@ export interface TelecomPeriodReport {
   savingsDepositedInPeriod: number;
   savingsWithdrawnInPeriod: number;
   netSavingsInPeriod: number;
+  totalLossInPeriod: number;
+  lossCountInPeriod: number;
   transactionCount: number;
   periodTransactions: TelecomTx[];
   timelineRows: TelecomPeriodBreakdownRow[];
@@ -950,8 +1028,9 @@ export function buildTelecomPeriodReport(params: {
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
+  losses?: LossRecord[];
 }): TelecomPeriodReport {
-  const { period, anchorDate, transactions, bakiRecords, loans, savings } = params;
+  const { period, anchorDate, transactions, bakiRecords, loans, savings, losses = [] } = params;
   const cleanAnchorDate = /^\d{4}-\d{2}-\d{2}$/.test(anchorDate)
     ? anchorDate
     : new Date().toISOString().split('T')[0];
@@ -1075,6 +1154,12 @@ export function buildTelecomPeriodReport(params: {
     const amt = Math.max(0, Number(s.amount) || 0);
     if (s.action === 'deposit') savingsDepositedInPeriod += amt;
     else savingsWithdrawnInPeriod += amt;
+  }
+
+  const periodLosses = losses.filter((l) => inRange(l.date));
+  let totalLossInPeriod = 0;
+  for (const l of periodLosses) {
+    totalLossInPeriod += Math.max(0, Number(l.amount) || 0);
   }
 
   const isPositiveKind = (k: TelecomTxKind) =>
@@ -1210,6 +1295,8 @@ export function buildTelecomPeriodReport(params: {
     savingsDepositedInPeriod,
     savingsWithdrawnInPeriod,
     netSavingsInPeriod: savingsDepositedInPeriod - savingsWithdrawnInPeriod,
+    totalLossInPeriod,
+    lossCountInPeriod: periodLosses.length,
     transactionCount: periodTransactions.length,
     periodTransactions,
     timelineRows,
@@ -1235,6 +1322,7 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
     ['লোন পরিশোধ', report.loanRepaidInPeriod].map(esc).join(','),
     ['সঞ্চয় জমা', report.savingsDepositedInPeriod].map(esc).join(','),
     ['সঞ্চয় উত্তোলন', report.savingsWithdrawnInPeriod].map(esc).join(','),
+    ['আর্থিক ক্ষতি', report.totalLossInPeriod].map(esc).join(','),
     '',
     ['সময়কাল বিভাজন', 'আয়', 'খরচ', 'নিট লাভ', 'সঞ্চয় জমা'].map(esc).join(','),
     ...report.timelineRows.map((row) =>

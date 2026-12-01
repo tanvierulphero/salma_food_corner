@@ -5,6 +5,7 @@ import {
   applyLoanRepayment,
   buildTelecomPeriodReport,
   buildTelecomReportCsv,
+  calculateLossSummary,
   calculateSavingsByFund,
   calculateTelecomSummary,
   canDeleteInventoryItem,
@@ -18,12 +19,14 @@ import {
   shiftYearMonth,
   shiftYmd,
   stripTelecomDemoData,
+  validateLossInput,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
   type BakiRecord,
   type InventoryItem,
   type LoanRecord,
+  type LossRecord,
   type SavingsFundItem,
   type SavingsRecord,
   type TelecomTx,
@@ -430,3 +433,89 @@ test('sold inventory items are permanently protected from deletion across cash a
   ];
   assert.equal(canDeleteInventoryItem(unsold, [], bakiSale).ok, false);
 });
+
+test('financial loss validation, summary metrics, and period report aggregation work accurately', () => {
+  assert.equal(
+    validateLossInput({ whatLost: '', reason: 'পড়ে গেছে', amount: 500, date: '2026-12-01' }).ok,
+    false
+  );
+  assert.equal(
+    validateLossInput({ whatLost: 'ডিসপ্লে', reason: '   ', amount: 500, date: '2026-12-01' }).ok,
+    false
+  );
+  assert.equal(
+    validateLossInput({ whatLost: 'ডিসপ্লে', reason: 'পড়ে গেছে', amount: 0, date: '2026-12-01' }).ok,
+    false
+  );
+  assert.equal(
+    validateLossInput({ whatLost: 'ডিসপ্লে', reason: 'পড়ে গেছে', amount: 500, date: 'invalid' }).ok,
+    false
+  );
+  assert.equal(
+    validateLossInput({ whatLost: 'ডিসপ্লে', reason: 'পড়ে গেছে', amount: 500, date: '2026-12-01' }).ok,
+    true
+  );
+
+  const losses: LossRecord[] = [
+    {
+      id: 'loss-1',
+      whatLost: 'স্যামসাং ডিসপ্লে নষ্ট',
+      reason: 'ফিটিং করার সময় হাত থেকে পড়ে ভেঙে গেছে',
+      amount: 1200,
+      date: '2026-12-01',
+      createdAt: 3,
+    },
+    {
+      id: 'loss-2',
+      whatLost: 'ভুল নম্বরে রিচার্জ',
+      reason: 'কাস্টমার ভুল নম্বর দেওয়ায় টাকা ফেরত আসেনি',
+      amount: 300,
+      date: '2026-12-02',
+      createdAt: 2,
+    },
+    {
+      id: 'loss-3',
+      whatLost: 'পুরনো হেডফোন নষ্ট',
+      reason: 'পানির কারণে নষ্ট হয়েছে',
+      amount: 500,
+      date: '2026-11-15',
+      createdAt: 1,
+    },
+  ];
+
+  const lossSummary = calculateLossSummary(losses, '2026-12-01');
+  assert.equal(lossSummary.totalLoss, 2000);
+  assert.equal(lossSummary.todayLoss, 1200);
+  assert.equal(lossSummary.thisMonthLoss, 1500);
+  assert.equal(lossSummary.lossCount, 3);
+
+  const fullSummary = calculateTelecomSummary({
+    inventory: [],
+    transactions: [],
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+    losses,
+  });
+  assert.equal(fullSummary.totalLoss, 2000);
+  assert.equal(fullSummary.lossCount, 3);
+  assert.equal(fullSummary.cashInHand, 0);
+
+  const decReport = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-01',
+    anchorMonth: '2026-12',
+    transactions: [],
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+    losses,
+  });
+  assert.equal(decReport.totalLossInPeriod, 1500);
+  assert.equal(decReport.lossCountInPeriod, 2);
+
+  const csv = buildTelecomReportCsv(decReport);
+  assert.equal(csv.includes('আর্থিক ক্ষতি'), true);
+  assert.equal(csv.includes('1500'), true);
+});
+
