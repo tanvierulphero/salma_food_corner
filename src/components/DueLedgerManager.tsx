@@ -9,6 +9,8 @@ import { DueEntry, LedgerEntry, Order, CustomerProfile } from '../types';
 import { playAddToCartSound, playOrderSuccessSound } from '../utils/audioFeedback';
 import { saveToCpanelDb, normalizeBdPhone, getCustomerDueOrAdvanceBalance } from '../utils/sqlSync';
 import { formatDateDMY } from '../utils/dateFormatter';
+import { AmountCalcInput } from './AmountCalcInput';
+import { parseAmountValue } from '../utils/mathInput';
 
 interface DueLedgerManagerProps {
   ledger: LedgerEntry[];
@@ -291,7 +293,7 @@ export default function DueLedgerManager({
       alert('প্রথমে কাস্টমারের নাম সিলেক্ট করুন!');
       return;
     }
-    const payAmount = parseFloat(paymentData.amount);
+    const payAmount = parseAmountValue(paymentData.amount);
     if (!payAmount || payAmount <= 0) {
       alert('সঠিক জমার পরিমাণ (৳) লিখুন!');
       return;
@@ -641,8 +643,8 @@ export default function DueLedgerManager({
   // Handler: Add or Update Due (Allows any initialPaid amount; excess becomes Advance Deposit!)
   const handleAddNewDue = (e: React.FormEvent) => {
     e.preventDefault();
-    const total = parseFloat(formData.totalAmount) || 0;
-    const initialPaid = parseFloat(formData.initialPaid) || 0;
+    const total = parseAmountValue(formData.totalAmount);
+    const initialPaid = parseAmountValue(formData.initialPaid);
     if (total <= 0 && initialPaid <= 0) {
       alert('অনুগ্রহ করে বাকির পরিমাণ অথবা জমার পরিমাণ লিখুন');
       return;
@@ -763,7 +765,7 @@ export default function DueLedgerManager({
     e.preventDefault();
     if (!selectedDue) return;
 
-    const payAmount = parseFloat(paymentData.amount);
+    const payAmount = parseAmountValue(paymentData.amount);
     if (!payAmount || payAmount <= 0) {
       alert('সঠিক জমার পরিমাণ দিন');
       return;
@@ -910,7 +912,7 @@ export default function DueLedgerManager({
     e.preventDefault();
     if (!customerDepositModalGroup) return;
 
-    const depositAmount = parseFloat(paymentData.amount) || 0;
+    const depositAmount = parseAmountValue(paymentData.amount);
     if (depositAmount <= 0) {
       alert('অনুগ্রহ করে সঠিক জমার পরিমাণ লিখুন');
       return;
@@ -1398,17 +1400,16 @@ export default function DueLedgerManager({
                     <label className="block text-xs font-bold text-gray-700 mb-1">
                       বাকির পরিমাণ / বিল (৳) <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      type="number"
-                      min="0"
+                    <AmountCalcInput
+                      min={0}
                       required
-                      placeholder="যেমন: 500"
+                      placeholder="যেমন: 500 বা 250+250"
                       value={formData.totalAmount}
-                      onChange={(e) => setFormData({
+                      onValueChange={(val) => setFormData({
                         ...formData,
                         customerName: selectedCustomerObj.name,
                         customerPhone: selectedCustomerObj.phone,
-                        totalAmount: e.target.value
+                        totalAmount: val
                       })}
                       className="w-full bg-white border-2 border-red-300 rounded-xl px-3.5 py-2.5 text-sm font-black text-red-600 focus:outline-none focus:border-red-600"
                     />
@@ -1417,16 +1418,15 @@ export default function DueLedgerManager({
                     <label className="block text-xs font-bold text-gray-700 mb-1">
                       নগদ / অগ্রীম জমা <span className="text-gray-400 text-[11px] font-normal">(ঐচ্ছিক)</span>
                     </label>
-                    <input
-                      type="number"
-                      min="0"
+                    <AmountCalcInput
+                      min={0}
                       placeholder="৳ 0 (যদি কোনো টাকা দেয়)"
                       value={formData.initialPaid}
-                      onChange={(e) => setFormData({
+                      onValueChange={(val) => setFormData({
                         ...formData,
                         customerName: selectedCustomerObj.name,
                         customerPhone: selectedCustomerObj.phone,
-                        initialPaid: e.target.value
+                        initialPaid: val
                       })}
                       className="w-full bg-white border-2 border-emerald-300 rounded-xl px-3.5 py-2.5 text-sm font-black text-emerald-700 focus:outline-none focus:border-emerald-600"
                     />
@@ -1518,13 +1518,12 @@ export default function DueLedgerManager({
                     <label className="block text-xs font-bold text-gray-700 mb-1">
                       জমার পরিমাণ (৳) <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      type="number"
-                      min="1"
+                    <AmountCalcInput
+                      min={1}
                       required
-                      placeholder="যেমন: 200 বা 1000"
+                      placeholder="যেমন: 200 বা 500+300"
                       value={paymentData.amount}
-                      onChange={(e) => setPaymentData({ ...paymentData, amount: e.target.value })}
+                      onValueChange={(val) => setPaymentData({ ...paymentData, amount: val })}
                       className="w-full bg-white border-2 border-emerald-400 rounded-xl px-3.5 py-2.5 text-base font-black text-emerald-700 focus:outline-none focus:border-emerald-600"
                     />
                   </div>
@@ -1554,16 +1553,16 @@ export default function DueLedgerManager({
                 </div>
 
                 {/* Live Preview of Resulting Balance after Deposit */}
-                {Number(paymentData.amount) > 0 && (
+                {parseAmountValue(paymentData.amount) > 0 && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs flex items-center justify-between">
                     <span className="font-bold text-emerald-900">এই জমার পর নতুন ব্যালেন্স হবে:</span>
-                    {selectedCustomerBalance.totalBill - (selectedCustomerBalance.totalPaid + Number(paymentData.amount)) > 0 ? (
+                    {selectedCustomerBalance.totalBill - (selectedCustomerBalance.totalPaid + parseAmountValue(paymentData.amount)) > 0 ? (
                       <span className="font-black text-red-600">
-                        অবশিষ্ট বাকি: ৳ {selectedCustomerBalance.totalBill - (selectedCustomerBalance.totalPaid + Number(paymentData.amount))}
+                        অবশিষ্ট বাকি: ৳ {selectedCustomerBalance.totalBill - (selectedCustomerBalance.totalPaid + parseAmountValue(paymentData.amount))}
                       </span>
-                    ) : selectedCustomerBalance.totalPaid + Number(paymentData.amount) - selectedCustomerBalance.totalBill > 0 ? (
+                    ) : selectedCustomerBalance.totalPaid + parseAmountValue(paymentData.amount) - selectedCustomerBalance.totalBill > 0 ? (
                       <span className="font-black text-emerald-700">
-                        অগ্রীম জমা থাকবে: ৳ {selectedCustomerBalance.totalPaid + Number(paymentData.amount) - selectedCustomerBalance.totalBill}
+                        অগ্রীম জমা থাকবে: ৳ {selectedCustomerBalance.totalPaid + parseAmountValue(paymentData.amount) - selectedCustomerBalance.totalBill}
                       </span>
                     ) : (
                       <span className="font-black text-emerald-700">সম্পূর্ণ পরিশোধিত (৳০)</span>
@@ -2270,24 +2269,22 @@ export default function DueLedgerManager({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">মোট বাকির পরিমাণ (৳) *</label>
-                  <input
-                    type="number"
+                  <AmountCalcInput
                     required
-                    min="0"
+                    min={0}
                     placeholder="৳ 0"
                     value={formData.totalAmount}
-                    onChange={(e) => setFormData({ ...formData, totalAmount: e.target.value })}
+                    onValueChange={(val) => setFormData({ ...formData, totalAmount: val })}
                     className="w-full border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-red-500 font-black text-red-600"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">জমা (যেকোনো পরিমাণ)</label>
-                  <input
-                    type="number"
-                    min="0"
+                  <AmountCalcInput
+                    min={0}
                     placeholder="৳ 0"
                     value={formData.initialPaid}
-                    onChange={(e) => setFormData({ ...formData, initialPaid: e.target.value })}
+                    onValueChange={(val) => setFormData({ ...formData, initialPaid: val })}
                     className="w-full border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 font-bold text-emerald-700"
                   />
                 </div>
@@ -2318,7 +2315,7 @@ export default function DueLedgerManager({
               </div>
 
               {/* Payment Method for Initial Deposit */}
-              {parseFloat(formData.initialPaid) > 0 && (
+              {parseAmountValue(formData.initialPaid) > 0 && (
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">প্রাথমিক জমা মাধ্যম</label>
                   <select
@@ -2428,13 +2425,12 @@ export default function DueLedgerManager({
                     </button>
                   )}
                 </div>
-                <input
-                  type="number"
+                <AmountCalcInput
                   required
-                  min="1"
+                  min={1}
                   placeholder="যেকোনো পরিমাণ টাকা লিখুন"
                   value={paymentData.amount}
-                  onChange={(e) => setPaymentData({ ...paymentData, amount: e.target.value })}
+                  onValueChange={(val) => setPaymentData({ ...paymentData, amount: val })}
                   className="w-full border border-emerald-300 rounded-xl px-3 py-2 text-sm font-black text-emerald-700 focus:outline-none focus:border-emerald-600"
                 />
               </div>
@@ -2806,28 +2802,27 @@ export default function DueLedgerManager({
                     </button>
                   )}
                 </div>
-                <input
-                  type="number"
+                <AmountCalcInput
                   required
-                  min="1"
+                  min={1}
                   placeholder="যেকোনো পরিমাণ টাকা লিখুন"
                   value={paymentData.amount}
-                  onChange={(e) => setPaymentData({ ...paymentData, amount: e.target.value })}
+                  onValueChange={(val) => setPaymentData({ ...paymentData, amount: val })}
                   className="w-full border-2 border-emerald-500 rounded-2xl px-3.5 py-2.5 text-base font-bold text-gray-900 focus:outline-none"
                 />
               </div>
 
               {/* Live Preview */}
-              {Number(paymentData.amount) > 0 && (
+              {parseAmountValue(paymentData.amount) > 0 && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-xs flex items-center justify-between">
                   <span className="font-bold text-emerald-900">এই জমার পর নতুন ব্যালেন্স:</span>
-                  {customerDepositModalGroup.totalBill - (customerDepositModalGroup.totalPaid + Number(paymentData.amount)) > 0 ? (
+                  {customerDepositModalGroup.totalBill - (customerDepositModalGroup.totalPaid + parseAmountValue(paymentData.amount)) > 0 ? (
                     <span className="font-black text-red-600">
-                      অবশিষ্ট বাকি: ৳ {customerDepositModalGroup.totalBill - (customerDepositModalGroup.totalPaid + Number(paymentData.amount))}
+                      অবশিষ্ট বাকি: ৳ {customerDepositModalGroup.totalBill - (customerDepositModalGroup.totalPaid + parseAmountValue(paymentData.amount))}
                     </span>
-                  ) : (customerDepositModalGroup.totalPaid + Number(paymentData.amount)) - customerDepositModalGroup.totalBill > 0 ? (
+                  ) : (customerDepositModalGroup.totalPaid + parseAmountValue(paymentData.amount)) - customerDepositModalGroup.totalBill > 0 ? (
                     <span className="font-black text-emerald-700">
-                      অগ্রীম জমা থাকবে: ৳ {(customerDepositModalGroup.totalPaid + Number(paymentData.amount)) - customerDepositModalGroup.totalBill}
+                      অগ্রীম জমা থাকবে: ৳ {(customerDepositModalGroup.totalPaid + parseAmountValue(paymentData.amount)) - customerDepositModalGroup.totalBill}
                     </span>
                   ) : (
                     <span className="font-black text-emerald-700">সম্পূর্ণ পরিশোধিত (৳০)</span>

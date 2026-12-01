@@ -36,6 +36,8 @@ import {
   removeOrderById,
   setOrderStatusById
 } from './utils/syncReconcile';
+import { AmountCalcInput } from './components/AmountCalcInput';
+import { parseAmountValue } from './utils/mathInput';
 
 const ADMIN_PIN_DEFAULT = '1234';
 
@@ -371,17 +373,20 @@ export default function AdminApp() {
 
   const handleSaveFood = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!foodForm.nameBn.trim() || !foodForm.price || Number(foodForm.price) <= 0) {
+    const parsedPrice = parseAmountValue(foodForm.price);
+    const parsedOriginalPrice = foodForm.originalPrice.trim() ? parseAmountValue(foodForm.originalPrice) : 0;
+    const parsedBundleSavings = foodForm.bundleSavings.trim() ? parseAmountValue(foodForm.bundleSavings) : 0;
+    if (!foodForm.nameBn.trim() || !foodForm.price || parsedPrice <= 0) {
       alert('খাবারের নাম এবং সঠিক মূল্য প্রদান করুন।');
       return;
     }
 
     const bList = [foodForm.bundleItem1.trim(), foodForm.bundleItem2.trim(), foodForm.bundleItem3.trim()].filter(Boolean);
     const isBundleFinal = foodForm.isBundle || foodForm.category === 'combo' || bList.length > 0;
-    const computedSavings = foodForm.bundleSavings 
-      ? Number(foodForm.bundleSavings) 
-      : (foodForm.originalPrice && Number(foodForm.originalPrice) > Number(foodForm.price)
-          ? Number(foodForm.originalPrice) - Number(foodForm.price)
+    const computedSavings = foodForm.bundleSavings.trim()
+      ? parsedBundleSavings
+      : (parsedOriginalPrice > parsedPrice
+          ? parsedOriginalPrice - parsedPrice
           : undefined);
 
     if (editingFoodId) {
@@ -393,8 +398,8 @@ export default function AdminApp() {
             nameBn: foodForm.nameBn.trim(),
             nameEn: foodForm.nameEn.trim() || foodForm.nameBn.trim(),
             category: isBundleFinal && foodForm.category !== 'combo' ? 'combo' : foodForm.category,
-            price: Number(foodForm.price),
-            originalPrice: foodForm.originalPrice ? Number(foodForm.originalPrice) : undefined,
+            price: parsedPrice,
+            originalPrice: parsedOriginalPrice > 0 ? parsedOriginalPrice : undefined,
             image: foodForm.image.trim(),
             descriptionBn: foodForm.descriptionBn.trim(),
             descriptionEn: foodForm.descriptionEn.trim(),
@@ -418,8 +423,8 @@ export default function AdminApp() {
         nameBn: foodForm.nameBn.trim(),
         nameEn: foodForm.nameEn.trim() || foodForm.nameBn.trim(),
         category: isBundleFinal ? 'combo' : foodForm.category,
-        price: Number(foodForm.price),
-        originalPrice: foodForm.originalPrice ? Number(foodForm.originalPrice) : undefined,
+        price: parsedPrice,
+        originalPrice: parsedOriginalPrice > 0 ? parsedOriginalPrice : undefined,
         image: foodForm.image.trim() || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=600&q=80',
         rating: 5.0,
         reviewsCount: 1,
@@ -521,7 +526,7 @@ export default function AdminApp() {
         loyaltyPoints: Math.max(0, Number(newCustPoints) || 0),
         registeredAt: oldRecord?.registeredAt || todayStr,
         totalOrders: Math.max(0, Number(newCustOrders) || 0),
-        totalSpent: Math.max(0, Number(newCustSpent) || 0)
+        totalSpent: Math.max(0, parseAmountValue(newCustSpent))
       };
       saveToCpanelDb('salma_customers', nextMap);
       setCustomers(nextMap);
@@ -539,7 +544,7 @@ export default function AdminApp() {
       loyaltyPoints: Math.max(0, Number(newCustPoints) || 0),
       registeredAt: todayStr,
       totalOrders: Math.max(0, Number(newCustOrders) || 0),
-      totalSpent: Math.max(0, Number(newCustSpent) || 0)
+      totalSpent: Math.max(0, parseAmountValue(newCustSpent))
     };
     const updatedCustomers = { ...customers, [cleanPhone]: newProfile };
     saveToCpanelDb('salma_customers', updatedCustomers);
@@ -606,7 +611,7 @@ export default function AdminApp() {
   const handleSaveEditLedger = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLedgerId) return;
-    const amt = Number(ledgerEditForm.amount);
+    const amt = parseAmountValue(ledgerEditForm.amount);
     if (!amt || amt <= 0) {
       showLedgerNotice('err', 'সঠিক টাকার পরিমাণ দিন।');
       return;
@@ -636,13 +641,14 @@ export default function AdminApp() {
 
   const handleAddIncome = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickIncome.amount || Number(quickIncome.amount) <= 0) return;
+    const incomeAmt = parseAmountValue(quickIncome.amount);
+    if (incomeAmt <= 0) return;
     const entry: LedgerEntry = {
       id: 'inc-' + Date.now(),
       voucherNo: 'VCH-Q' + Math.floor(100 + Math.random() * 900),
       type: 'income',
       category: quickIncome.category,
-      amount: Number(quickIncome.amount),
+      amount: incomeAmt,
       date: todayStr,
       paymentMethod: quickIncome.paymentMethod,
       note: quickIncome.note || 'দৈনিক নগদ আয়'
@@ -657,13 +663,14 @@ export default function AdminApp() {
 
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickExpense.amount || Number(quickExpense.amount) <= 0) return;
+    const expenseAmt = parseAmountValue(quickExpense.amount);
+    if (expenseAmt <= 0) return;
     const entry: LedgerEntry = {
       id: 'exp-' + Date.now(),
       voucherNo: 'VCH-E' + Math.floor(100 + Math.random() * 900),
       type: 'expense',
       category: quickExpense.category,
-      amount: Number(quickExpense.amount),
+      amount: expenseAmt,
       date: todayStr,
       paymentMethod: quickExpense.paymentMethod,
       note: quickExpense.note || 'দৈনিক খরচ'
@@ -735,9 +742,9 @@ export default function AdminApp() {
   const handleSaveEditOrder = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOrderId) return;
-    const total = Math.max(0, Number(orderEditForm.totalAmount) || 0);
-    const adv = Math.max(0, Number(orderEditForm.advancePaid) || 0);
-    const due = Math.max(0, Number(orderEditForm.dueAmount));
+    const total = Math.max(0, parseAmountValue(orderEditForm.totalAmount));
+    const adv = Math.max(0, parseAmountValue(orderEditForm.advancePaid));
+    const due = Math.max(0, parseAmountValue(orderEditForm.dueAmount));
     const updatedList = orders.map(o => {
       if (o.id === editingOrderId) {
         return {
@@ -1192,12 +1199,12 @@ export default function AdminApp() {
                       <option value="অন্যান্য আয় (Other)">অন্যান্য আয়</option>
                     </select>
 
-                    <input 
-                      type="number"
+                    <AmountCalcInput
+                      min={1}
                       placeholder="টাকার পরিমাণ (৳)"
                       value={quickIncome.amount}
-                      onChange={(e) => setQuickIncome({ ...quickIncome, amount: e.target.value })}
-                      className="border border-emerald-300 rounded-xl p-2 text-xs bg-white font-bold"
+                      onValueChange={(val) => setQuickIncome({ ...quickIncome, amount: val })}
+                      className="w-full border border-emerald-300 rounded-xl p-2 text-xs bg-white font-bold"
                       required
                     />
                   </div>
@@ -1268,12 +1275,12 @@ export default function AdminApp() {
                       <option value="অন্যান্য ব্যয় (Other)">অন্যান্য ব্যয়</option>
                     </select>
 
-                    <input 
-                      type="number"
+                    <AmountCalcInput
+                      min={1}
                       placeholder="টাকার পরিমাণ (৳)"
                       value={quickExpense.amount}
-                      onChange={(e) => setQuickExpense({ ...quickExpense, amount: e.target.value })}
-                      className="border border-red-300 rounded-xl p-2 text-xs bg-white font-bold"
+                      onValueChange={(val) => setQuickExpense({ ...quickExpense, amount: val })}
+                      className="w-full border border-red-300 rounded-xl p-2 text-xs bg-white font-bold"
                       required
                     />
                   </div>
@@ -2261,11 +2268,11 @@ export default function AdminApp() {
 
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">বিক্রয় মূল্য (৳) *</label>
-                  <input 
-                    type="number"
+                  <AmountCalcInput
+                    min={1}
                     placeholder="৳ 250"
                     value={foodForm.price}
-                    onChange={(e) => setFoodForm({ ...foodForm, price: e.target.value })}
+                    onValueChange={(val) => setFoodForm({ ...foodForm, price: val })}
                     className="w-full border border-gray-300 rounded-xl p-2.5 text-xs font-black text-red-600"
                     required
                   />
@@ -2274,11 +2281,11 @@ export default function AdminApp() {
 
               <div>
                 <label className="block font-bold text-gray-700 mb-1">আসল রেগুলার মূল্য (৳, ঐচ্ছিক)</label>
-                <input 
-                  type="number"
+                <AmountCalcInput
+                  min={0}
                   placeholder="যেমন: 300"
                   value={foodForm.originalPrice}
-                  onChange={(e) => setFoodForm({ ...foodForm, originalPrice: e.target.value })}
+                  onValueChange={(val) => setFoodForm({ ...foodForm, originalPrice: val })}
                   className="w-full border border-gray-300 rounded-xl p-2.5 text-xs text-gray-600"
                 />
               </div>
@@ -2425,13 +2432,15 @@ export default function AdminApp() {
 
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] font-bold text-gray-700">ছাড়/সাশ্রয় (৳):</span>
-                        <input 
-                          type="number"
-                          placeholder="যেমন: 50"
-                          value={foodForm.bundleSavings}
-                          onChange={(e) => setFoodForm({ ...foodForm, bundleSavings: e.target.value })}
-                          className="w-20 border border-amber-300 bg-white rounded-xl p-1.5 text-xs font-black text-emerald-700 text-center"
-                        />
+                        <div className="w-24">
+                          <AmountCalcInput
+                            min={0}
+                            placeholder="যেমন: 50"
+                            value={foodForm.bundleSavings}
+                            onValueChange={(val) => setFoodForm({ ...foodForm, bundleSavings: val })}
+                            className="w-full border border-amber-300 bg-white rounded-xl p-1.5 text-xs font-black text-emerald-700 text-center"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2634,11 +2643,10 @@ export default function AdminApp() {
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 text-[10px] mb-1">মোট খরচ (৳)</label>
-                  <input 
-                    type="number"
-                    min="0"
+                  <AmountCalcInput
+                    min={0}
                     value={newCustSpent}
-                    onChange={(e) => setNewCustSpent(e.target.value)}
+                    onValueChange={setNewCustSpent}
                     className="w-full border border-gray-300 rounded-xl p-2 text-xs font-bold text-emerald-700"
                   />
                 </div>
@@ -2719,17 +2727,16 @@ export default function AdminApp() {
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">মোট বিল (৳)</label>
-                  <input
-                    type="number"
-                    min="0"
+                  <AmountCalcInput
+                    min={0}
                     required
                     value={orderEditForm.totalAmount}
-                    onChange={(e) => {
-                      const tot = Number(e.target.value) || 0;
-                      const adv = Number(orderEditForm.advancePaid) || 0;
+                    onValueChange={(val) => {
+                      const tot = parseAmountValue(val);
+                      const adv = parseAmountValue(orderEditForm.advancePaid);
                       setOrderEditForm({
                         ...orderEditForm,
-                        totalAmount: e.target.value,
+                        totalAmount: val,
                         dueAmount: String(Math.max(0, tot - adv))
                       });
                     }}
@@ -2738,17 +2745,16 @@ export default function AdminApp() {
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">অগ্রীম জমা (৳)</label>
-                  <input
-                    type="number"
-                    min="0"
+                  <AmountCalcInput
+                    min={0}
                     required
                     value={orderEditForm.advancePaid}
-                    onChange={(e) => {
-                      const tot = Number(orderEditForm.totalAmount) || 0;
-                      const adv = Number(e.target.value) || 0;
+                    onValueChange={(val) => {
+                      const tot = parseAmountValue(orderEditForm.totalAmount);
+                      const adv = parseAmountValue(val);
                       setOrderEditForm({
                         ...orderEditForm,
-                        advancePaid: e.target.value,
+                        advancePaid: val,
                         dueAmount: String(Math.max(0, tot - adv))
                       });
                     }}
@@ -2757,12 +2763,11 @@ export default function AdminApp() {
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">বাকি বকেয়া (৳)</label>
-                  <input
-                    type="number"
-                    min="0"
+                  <AmountCalcInput
+                    min={0}
                     required
                     value={orderEditForm.dueAmount}
-                    onChange={(e) => setOrderEditForm({ ...orderEditForm, dueAmount: e.target.value })}
+                    onValueChange={(val) => setOrderEditForm({ ...orderEditForm, dueAmount: val })}
                     className="w-full border border-gray-300 rounded-xl p-2 text-xs font-black text-red-600"
                   />
                 </div>
@@ -2881,12 +2886,11 @@ export default function AdminApp() {
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">টাকার পরিমাণ (৳) *</label>
-                  <input
-                    type="number"
-                    min="1"
+                  <AmountCalcInput
+                    min={1}
                     required
                     value={ledgerEditForm.amount}
-                    onChange={(e) => setLedgerEditForm({ ...ledgerEditForm, amount: e.target.value })}
+                    onValueChange={(val) => setLedgerEditForm({ ...ledgerEditForm, amount: val })}
                     className="w-full border border-gray-300 rounded-xl p-2 text-xs font-black text-emerald-700"
                   />
                 </div>

@@ -15,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
+import { AmountCalcInput } from './components/AmountCalcInput';
+import { parseAmountValue } from './utils/mathInput';
 import {
   DEFAULT_SAVINGS_FUNDS,
   DEFAULT_TOOL_NAMES,
@@ -375,7 +377,7 @@ export default function TelecomApp() {
 
   const handleSaveTx = (e: React.FormEvent) => {
     e.preventDefault();
-    const amount = Number(txForm.amount);
+    const amount = parseAmountValue(txForm.amount);
     if (!txForm.title.trim()) {
       showToast('বিবরণ লিখুন।', 'error');
       return;
@@ -495,8 +497,10 @@ export default function TelecomApp() {
 
   const handleSaveProduct = (e: React.FormEvent) => {
     e.preventDefault();
-    const purchasePrice = Number(productForm.purchasePrice);
-    const sellingPrice = Number(productForm.sellingPrice);
+    const purchasePrice = productForm.purchasePrice.trim()
+      ? parseAmountValue(productForm.purchasePrice)
+      : 0;
+    const sellingPrice = parseAmountValue(productForm.sellingPrice);
     const stock = Math.max(0, Math.floor(Number(productForm.stock) || 0));
     const lowStockAlert = Math.max(0, Math.floor(Number(productForm.lowStockAlert) || 0));
 
@@ -591,7 +595,7 @@ export default function TelecomApp() {
     if (!sellItem) return;
 
     const qty = Math.floor(Number(sellForm.quantity) || 0);
-    const unitPrice = Number(sellForm.unitPrice) || 0;
+    const unitPrice = parseAmountValue(sellForm.unitPrice);
     if (qty <= 0 || unitPrice <= 0) {
       showToast('সঠিক পরিমাণ ও বিক্রয়মূল্য দিন।', 'error');
       return;
@@ -627,7 +631,7 @@ export default function TelecomApp() {
         showToast('বাকি বিক্রির জন্য কাস্টমারের নাম লিখুন।', 'error');
         return;
       }
-      const paidNow = Math.max(0, Math.min(totalAmount, Number(sellForm.paidNow) || 0));
+      const paidNow = Math.max(0, Math.min(totalAmount, parseAmountValue(sellForm.paidNow)));
       setInventory(stockRes.updatedInventory);
 
       const newBaki: BakiRecord = {
@@ -660,8 +664,8 @@ export default function TelecomApp() {
 
   const handleSaveBaki = (e: React.FormEvent) => {
     e.preventDefault();
-    const totalAmount = Number(bakiForm.totalAmount) || 0;
-    const paidAmount = Math.max(0, Math.min(totalAmount, Number(bakiForm.paidAmount) || 0));
+    const totalAmount = parseAmountValue(bakiForm.totalAmount);
+    const paidAmount = Math.max(0, Math.min(totalAmount, parseAmountValue(bakiForm.paidAmount)));
 
     if (!bakiForm.customerName.trim() || totalAmount <= 0) {
       showToast('কাস্টমারের নাম ও সঠিক টাকার পরিমাণ দিন।', 'error');
@@ -701,8 +705,8 @@ export default function TelecomApp() {
 
   const handleSaveLoan = (e: React.FormEvent) => {
     e.preventDefault();
-    const principalAmount = Number(loanForm.principalAmount) || 0;
-    const totalPayable = Number(loanForm.totalPayable) || principalAmount;
+    const principalAmount = parseAmountValue(loanForm.principalAmount);
+    const totalPayable = parseAmountValue(loanForm.totalPayable) || principalAmount;
 
     if (!loanForm.lenderName.trim() || principalAmount <= 0 || totalPayable < principalAmount) {
       showToast('দাতার নাম ও সঠিক লোনের পরিমাণ দিন।', 'error');
@@ -797,7 +801,7 @@ export default function TelecomApp() {
 
   const handleSaveSavings = (e: React.FormEvent) => {
     e.preventDefault();
-    const amount = Number(savingsForm.amount) || 0;
+    const amount = parseAmountValue(savingsForm.amount);
     const targetFundName = savingsForm.isCreatingNewFund
       ? savingsForm.customFundName.trim()
       : savingsForm.fundName.trim();
@@ -1366,14 +1370,13 @@ export default function TelecomApp() {
                   <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-700">
                     টাকার পরিমাণ (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="tx-amount"
-                    type="number"
                     required
                     min={1}
                     value={txForm.amount}
-                    onChange={(e) => setTxForm((prev) => ({ ...prev, amount: e.target.value }))}
-                    placeholder="0"
+                    onValueChange={(val) => setTxForm((prev) => ({ ...prev, amount: val }))}
+                    placeholder="0 বা 250+150"
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums text-slate-900"
                   />
                 </div>
@@ -1488,14 +1491,13 @@ export default function TelecomApp() {
                   <label htmlFor="prod-buy" className="block text-xs font-semibold text-slate-700">
                     ক্রয়মূল্য (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="prod-buy"
-                    type="number"
                     min={0}
                     required
                     value={productForm.purchasePrice}
-                    onChange={(e) =>
-                      setProductForm((prev) => ({ ...prev, purchasePrice: e.target.value }))
+                    onValueChange={(val) =>
+                      setProductForm((prev) => ({ ...prev, purchasePrice: val }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
@@ -1504,14 +1506,13 @@ export default function TelecomApp() {
                   <label htmlFor="prod-sell" className="block text-xs font-semibold text-slate-700">
                     বিক্রয়মূল্য (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="prod-sell"
-                    type="number"
                     min={1}
                     required
                     value={productForm.sellingPrice}
-                    onChange={(e) =>
-                      setProductForm((prev) => ({ ...prev, sellingPrice: e.target.value }))
+                    onValueChange={(val) =>
+                      setProductForm((prev) => ({ ...prev, sellingPrice: val }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
@@ -1612,13 +1613,12 @@ export default function TelecomApp() {
                   <label htmlFor="sell-price" className="block text-xs font-semibold text-slate-700">
                     প্রতি পিস দাম (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="sell-price"
-                    type="number"
                     min={1}
                     required
                     value={sellForm.unitPrice}
-                    onChange={(e) => setSellForm((prev) => ({ ...prev, unitPrice: e.target.value }))}
+                    onValueChange={(val) => setSellForm((prev) => ({ ...prev, unitPrice: val }))}
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
                 </div>
@@ -1629,7 +1629,7 @@ export default function TelecomApp() {
                 <p className="text-xl font-bold text-emerald-800 tabular-nums">
                   ৳{' '}
                   {(
-                    (Number(sellForm.quantity) || 0) * (Number(sellForm.unitPrice) || 0)
+                    (Number(sellForm.quantity) || 0) * parseAmountValue(sellForm.unitPrice)
                   ).toLocaleString('en-US')}
                 </p>
               </div>
@@ -1696,13 +1696,12 @@ export default function TelecomApp() {
                       <label htmlFor="sell-paid" className="block text-xs font-semibold text-slate-700">
                         অগ্রিম জমা (৳)
                       </label>
-                      <input
+                      <AmountCalcInput
                         id="sell-paid"
-                        type="number"
                         min={0}
                         value={sellForm.paidNow}
-                        onChange={(e) =>
-                          setSellForm((prev) => ({ ...prev, paidNow: e.target.value }))
+                        onValueChange={(val) =>
+                          setSellForm((prev) => ({ ...prev, paidNow: val }))
                         }
                         className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                       />
@@ -1822,14 +1821,13 @@ export default function TelecomApp() {
                   <label htmlFor="baki-total" className="block text-xs font-semibold text-slate-700">
                     মোট বিল (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="baki-total"
-                    type="number"
                     required
                     min={1}
                     value={bakiForm.totalAmount}
-                    onChange={(e) =>
-                      setBakiForm((prev) => ({ ...prev, totalAmount: e.target.value }))
+                    onValueChange={(val) =>
+                      setBakiForm((prev) => ({ ...prev, totalAmount: val }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
@@ -1838,13 +1836,12 @@ export default function TelecomApp() {
                   <label htmlFor="baki-paid" className="block text-xs font-semibold text-slate-700">
                     নগদ জমা (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="baki-paid"
-                    type="number"
                     min={0}
                     value={bakiForm.paidAmount}
-                    onChange={(e) =>
-                      setBakiForm((prev) => ({ ...prev, paidAmount: e.target.value }))
+                    onValueChange={(val) =>
+                      setBakiForm((prev) => ({ ...prev, paidAmount: val }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
@@ -1953,17 +1950,16 @@ export default function TelecomApp() {
                   <label htmlFor="loan-prin" className="block text-xs font-semibold text-slate-700">
                     মূল লোন নেওয়া (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="loan-prin"
-                    type="number"
                     required
                     min={1}
                     value={loanForm.principalAmount}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       setLoanForm((prev) => ({
                         ...prev,
-                        principalAmount: e.target.value,
-                        totalPayable: prev.totalPayable || e.target.value,
+                        principalAmount: val,
+                        totalPayable: prev.totalPayable || val,
                       }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
@@ -1973,14 +1969,13 @@ export default function TelecomApp() {
                   <label htmlFor="loan-pay" className="block text-xs font-semibold text-slate-700">
                     মোট পরিশোধযোগ্য (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="loan-pay"
-                    type="number"
                     required
                     min={1}
                     value={loanForm.totalPayable}
-                    onChange={(e) =>
-                      setLoanForm((prev) => ({ ...prev, totalPayable: e.target.value }))
+                    onValueChange={(val) =>
+                      setLoanForm((prev) => ({ ...prev, totalPayable: val }))
                     }
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
@@ -2139,13 +2134,12 @@ export default function TelecomApp() {
                   <label htmlFor="sav-amt" className="block text-xs font-semibold text-slate-700">
                     টাকার পরিমাণ (৳)
                   </label>
-                  <input
+                  <AmountCalcInput
                     id="sav-amt"
-                    type="number"
                     required
                     min={1}
                     value={savingsForm.amount}
-                    onChange={(e) => setSavingsForm((prev) => ({ ...prev, amount: e.target.value }))}
+                    onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, amount: val }))}
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
                   />
                 </div>

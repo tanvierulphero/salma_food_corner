@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
+import { AmountCalcInput } from './components/AmountCalcInput';
+import { parseAmountValue } from './utils/mathInput';
 import { formatDateDMY } from './utils/dateFormatter';
 import {
   DEFAULT_PERSONAL_SOURCES,
@@ -255,7 +257,7 @@ export default function PersonalApp() {
 
   const handleSaveEntry = (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(form.amount);
+    const amt = parseAmountValue(form.amount);
     if (!Number.isFinite(amt) || amt <= 0) {
       showNotice('err', 'সঠিক টাকার পরিমাণ দিন।');
       return;
@@ -1144,13 +1146,12 @@ export default function PersonalApp() {
                     <label htmlFor="entry-amount-input" className="block font-bold text-slate-700 mb-1">
                       টাকার পরিমাণ (৳)
                     </label>
-                    <input
+                    <AmountCalcInput
                       id="entry-amount-input"
-                      type="number"
-                      step="any"
+                      min={0}
                       value={form.amount}
-                      onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                      placeholder="0.00"
+                      onValueChange={(val) => setForm({ ...form, amount: val })}
+                      placeholder="0.00 বা 500+250"
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
                       required
                     />

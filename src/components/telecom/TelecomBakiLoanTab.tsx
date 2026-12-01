@@ -9,6 +9,8 @@ import {
   Users,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
+import { AmountCalcInput } from '../AmountCalcInput';
+import { parseAmountValue } from '../../utils/mathInput';
 import type { BakiRecord, LoanRecord } from '../../utils/telecomLedger';
 
 interface Props {
@@ -274,13 +276,13 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                       ) : payingBakiId === rec.id ? (
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <div className="grid grid-cols-2 gap-2">
-                            <input
-                              type="number"
+                            <AmountCalcInput
+                              min={1}
                               value={payBakiAmount}
-                              onChange={(e) => setPayBakiAmount(e.target.value)}
-                              placeholder="জমার টাকা"
+                              onValueChange={setPayBakiAmount}
+                              placeholder="জমার টাকা (যেমন: 500+200)"
                               aria-label="জমার টাকার পরিমাণ"
-                              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
+                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
                             />
                             <input
                               type="text"
@@ -295,7 +297,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                const amt = Number(payBakiAmount) || 0;
+                                const amt = parseAmountValue(payBakiAmount);
                                 if (onPayBaki(rec.id, amt, payBakiNote)) {
                                   setPayingBakiId(null);
                                   setPayBakiAmount('');
@@ -481,13 +483,13 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                       ) : repayingLoanId === loan.id ? (
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <div className="grid grid-cols-2 gap-2">
-                            <input
-                              type="number"
+                            <AmountCalcInput
+                              min={1}
                               value={repayLoanAmount}
-                              onChange={(e) => setRepayLoanAmount(e.target.value)}
-                              placeholder="কিস্তির টাকা"
+                              onValueChange={setRepayLoanAmount}
+                              placeholder="কিস্তির টাকা (যেমন: 500+200)"
                               aria-label="কিস্তির টাকার পরিমাণ"
-                              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
+                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
                             />
                             <input
                               type="text"
@@ -502,7 +504,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                const amt = Number(repayLoanAmount) || 0;
+                                const amt = parseAmountValue(repayLoanAmount);
                                 if (onRepayLoan(loan.id, amt, repayLoanNote)) {
                                   setRepayingLoanId(null);
                                   setRepayLoanAmount('');
