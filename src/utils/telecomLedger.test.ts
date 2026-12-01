@@ -7,12 +7,14 @@ import {
   buildTelecomReportCsv,
   calculateSavingsByFund,
   calculateTelecomSummary,
+  canDeleteInventoryItem,
   createSeedBaki,
   createSeedInventory,
   createSeedLoans,
   createSeedSavings,
   createSeedTransactions,
   deductInventoryStock,
+  hasInventoryItemSales,
   shiftYearMonth,
   shiftYmd,
   stripTelecomDemoData,
@@ -357,4 +359,74 @@ test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and t
   const csv = buildTelecomReportCsv(weekly);
   assert.equal(csv.includes('মোট আয়'), true);
   assert.equal(csv.includes('500'), true);
+});
+
+test('sold inventory items are permanently protected from deletion across cash and baki sales', () => {
+  const unsold: InventoryItem = {
+    id: 'inv-unsold',
+    name: 'Test Case',
+    category: 'এক্সেসরিজ',
+    purchasePrice: 50,
+    sellingPrice: 120,
+    stock: 10,
+    lowStockAlert: 2,
+    updatedAt: 1,
+  };
+
+  // Restock-only expense does not count as a sale
+  const restockOnlyTx: TelecomTx[] = [
+    {
+      id: 'tx-exp',
+      kind: 'expense',
+      title: 'Test Case স্টক ক্রয়',
+      category: 'স্টক ক্রয়',
+      amount: 250,
+      inventoryId: 'inv-unsold',
+      date: '2026-12-01',
+      createdAt: 1,
+    },
+  ];
+  assert.equal(hasInventoryItemSales(unsold, restockOnlyTx, []), false);
+  assert.equal(canDeleteInventoryItem(unsold, restockOnlyTx, []).ok, true);
+
+  // Deducting stock on sale sets soldCount and blocks deletion even if tx/baki cleared later
+  const saleRes = deductInventoryStock([unsold], 'inv-unsold', 2);
+  assert.equal(saleRes.ok, true);
+  const soldItem = saleRes.updatedInventory[0];
+  assert.equal(soldItem.soldCount, 2);
+  assert.equal(hasInventoryItemSales(soldItem, [], []), true);
+  const delCheck = canDeleteInventoryItem(soldItem, [], []);
+  assert.equal(delCheck.ok, false);
+  assert.ok(delCheck.error);
+
+  // Legacy cash sale transaction or baki sale record without soldCount also blocks deletion
+  const legacyCashTx: TelecomTx[] = [
+    {
+      id: 'tx-sale',
+      kind: 'income',
+      title: 'Test Case বিক্রি',
+      category: 'পণ্য বিক্রি',
+      amount: 120,
+      inventoryId: 'inv-unsold',
+      date: '2026-12-01',
+      createdAt: 2,
+    },
+  ];
+  assert.equal(canDeleteInventoryItem(unsold, legacyCashTx, []).ok, false);
+
+  const bakiSale: BakiRecord[] = [
+    {
+      id: 'baki-sale',
+      customerName: 'Rahim',
+      phone: '017',
+      description: 'Test Case (1 পিস)',
+      totalAmount: 120,
+      paidAmount: 0,
+      inventoryId: 'inv-unsold',
+      date: '2026-12-01',
+      payments: [],
+      createdAt: 3,
+    },
+  ];
+  assert.equal(canDeleteInventoryItem(unsold, [], bakiSale).ok, false);
 });

@@ -13,6 +13,7 @@ export interface InventoryItem {
   sellingPrice: number;
   stock: number;
   lowStockAlert: number;
+  soldCount?: number;
   updatedAt: number;
 }
 
@@ -70,6 +71,7 @@ export interface BakiRecord {
   description: string;
   totalAmount: number;
   paidAmount: number;
+  inventoryId?: string;
   dueDate?: string;
   date: string;
   payments: BakiPayment[];
@@ -716,9 +718,48 @@ export function deductInventoryStock(
     };
   }
   const updatedInventory = inventory.map((i) =>
-    i.id === inventoryId ? { ...i, stock: i.stock - cleanQty, updatedAt: Date.now() } : i
+    i.id === inventoryId
+      ? {
+          ...i,
+          stock: i.stock - cleanQty,
+          soldCount: (i.soldCount || 0) + cleanQty,
+          updatedAt: Date.now(),
+        }
+      : i
   );
   return { ok: true, updatedInventory, item: target };
+}
+
+export function hasInventoryItemSales(
+  item: InventoryItem,
+  transactions: TelecomTx[],
+  bakiRecords: BakiRecord[]
+): boolean {
+  if ((item.soldCount || 0) > 0) return true;
+  if (transactions.some((tx) => tx.kind === 'income' && tx.inventoryId === item.id)) {
+    return true;
+  }
+  if (bakiRecords.some((b) => b.inventoryId === item.id)) {
+    return true;
+  }
+  return false;
+}
+
+export function canDeleteInventoryItem(
+  item: InventoryItem | undefined,
+  transactions: TelecomTx[],
+  bakiRecords: BakiRecord[]
+): { ok: boolean; error?: string } {
+  if (!item) {
+    return { ok: false, error: 'পণ্যটি খুঁজে পাওয়া যায়নি।' };
+  }
+  if (hasInventoryItemSales(item, transactions, bakiRecords)) {
+    return {
+      ok: false,
+      error: 'এই পণ্যটি ইতিমধ্যে বিক্রি হয়েছে, তাই কোনোভাবেই ডিলিট করা যাবে না।',
+    };
+  }
+  return { ok: true };
 }
 
 export function applyBakiPayment(

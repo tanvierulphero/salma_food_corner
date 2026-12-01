@@ -28,8 +28,10 @@ import {
   applyLoanRepayment,
   calculateSavingsByFund,
   calculateTelecomSummary,
+  canDeleteInventoryItem,
   createSeedSavingsFunds,
   deductInventoryStock,
+  hasInventoryItemSales,
   stripTelecomDemoData,
   type BakiRecord,
   type InventoryCategory,
@@ -317,6 +319,16 @@ export default function TelecomApp() {
       }),
     [inventory, transactions, bakiRecords, loans, savings, todayStr]
   );
+
+  const soldProductIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of inventory) {
+      if (hasInventoryItemSales(item, transactions, bakiRecords)) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [inventory, transactions, bakiRecords]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -641,6 +653,7 @@ export default function TelecomApp() {
         description: `${sellItem.name} (${qty} পিস)`,
         totalAmount,
         paidAmount: paidNow,
+        inventoryId: sellItem.id,
         date: todayStr,
         payments:
           paidNow > 0
@@ -1049,9 +1062,19 @@ export default function TelecomApp() {
         {activeTab === 'inventory' && (
           <TelecomInventoryTab
             inventory={inventory}
+            soldProductIds={soldProductIds}
             onAddProduct={() => openProductModal()}
             onEditProduct={(item) => openProductModal(item)}
             onDeleteProduct={(id) => {
+              const target = inventory.find((i) => i.id === id);
+              const check = canDeleteInventoryItem(target, transactions, bakiRecords);
+              if (!check.ok) {
+                showToast(
+                  check.error || 'বিক্রয় হওয়া পণ্য ডিলিট করা যাবে না।',
+                  'error'
+                );
+                return;
+              }
               setInventory((prev) => prev.filter((i) => i.id !== id));
               showToast('পণ্য মুছে ফেলা হয়েছে।');
             }}

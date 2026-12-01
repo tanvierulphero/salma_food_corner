@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Edit3,
+  Lock,
   Package,
   Plus,
   Search,
@@ -16,6 +17,7 @@ import {
 
 interface Props {
   inventory: InventoryItem[];
+  soldProductIds: Set<string>;
   onAddProduct: () => void;
   onEditProduct: (item: InventoryItem) => void;
   onDeleteProduct: (id: string) => void;
@@ -25,6 +27,7 @@ interface Props {
 
 export const TelecomInventoryTab: React.FC<Props> = ({
   inventory,
+  soldProductIds,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
@@ -134,6 +137,7 @@ export const TelecomInventoryTab: React.FC<Props> = ({
           {filtered.map((item) => {
             const isLow = item.stock <= item.lowStockAlert;
             const profitPerUnit = item.sellingPrice - item.purchasePrice;
+            const isSold = soldProductIds.has(item.id);
             return (
               <div
                 key={item.id}
@@ -157,7 +161,16 @@ export const TelecomInventoryTab: React.FC<Props> = ({
                       >
                         <Edit3 className="h-4 w-4" />
                       </button>
-                      {confirmDeleteId === item.id ? (
+                      {isSold ? (
+                        <span
+                          title="এই পণ্যটি বিক্রি হয়েছে, তাই ডিলিট করা যাবে না"
+                          aria-label={`বিক্রয় হওয়ায় ডিলিট লক ${item.name}`}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] font-semibold text-slate-600"
+                        >
+                          <Lock className="h-3 w-3 text-slate-500" />
+                          <span>বিক্রয় হয়েছে</span>
+                        </span>
+                      ) : confirmDeleteId === item.id ? (
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
