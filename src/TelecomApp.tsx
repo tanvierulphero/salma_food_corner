@@ -193,7 +193,7 @@ export default function TelecomApp() {
     quantity: string;
     note: string;
   }>({
-    kind: 'income',
+    kind: 'service_income',
     title: '',
     amount: '',
     date: todayStr,
@@ -1130,7 +1130,7 @@ export default function TelecomApp() {
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-lg font-bold text-slate-900">
-                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন আয় / সার্ভিস / রিচার্জ / খরচ'}
+                {editingTxId ? 'লেনদেন এডিট করুন' : 'নতুন সার্ভিস / রিচার্জ / টুলস / খরচ'}
               </h3>
               <button
                 type="button"
@@ -1174,7 +1174,9 @@ export default function TelecomApp() {
                   }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
                 >
-                  <option value="income">দৈনিক আয় (+)</option>
+                  {editingTxId && txForm.kind === 'income' && (
+                    <option value="income">পণ্য বিক্রি (+)</option>
+                  )}
                   <option value="service_income">দোকানের সার্ভিস হতে আয় (+)</option>
                   <option value="recharge_income">রিচার্জ ও কমিশন আয় (+)</option>
                   <option value="expense">দৈনিক খরচ (-)</option>
