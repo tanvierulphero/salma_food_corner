@@ -19,6 +19,7 @@ import {
   createSeedTransactions,
   deductInventoryStock,
   deleteCustomerBakiEntry,
+  filterBakiCustomers,
   hasInventoryItemSales,
   normalizeCustomerBakiRecords,
   recordBakiSaleForCustomer,
@@ -697,5 +698,48 @@ test('customer-centric baki khata organizes due/gave and partial/full payments u
   assert.equal(migrated[0].paidAmount, 100);
   assert.equal(migrated[0].entries?.length, 3);
 });
+
+test('filterBakiCustomers searches by name, phone (with/without dashes), address, entry description, and status', () => {
+  const c1: BakiRecord = {
+    id: 'c1',
+    customerName: 'করিম টেলিকম',
+    phone: '01755-001122',
+    address: 'চৌরাস্তা বাজার',
+    description: 'নিয়মিত ক্রেতা',
+    totalAmount: 1000,
+    paidAmount: 400,
+    date: '2026-12-01',
+    payments: [{ id: 'p1', amount: 400, date: '2026-12-01' }],
+    entries: [
+      { id: 'e1', type: 'due', amount: 1000, date: '2026-12-01', description: 'স্যামসাং ডিসপ্লে', createdAt: 1 },
+      { id: 'e2', type: 'payment', amount: 400, date: '2026-12-01', description: 'জমা', createdAt: 2 },
+    ],
+    createdAt: 1,
+  };
+  const c2: BakiRecord = {
+    id: 'c2',
+    customerName: 'হাসান স্টোর',
+    phone: '01811998877',
+    address: 'স্টেশন রোড',
+    description: '',
+    totalAmount: 500,
+    paidAmount: 500,
+    date: '2026-12-01',
+    payments: [{ id: 'p2', amount: 500, date: '2026-12-01' }],
+    entries: [
+      { id: 'e3', type: 'due', amount: 500, date: '2026-12-01', description: 'চার্জার', createdAt: 3 },
+      { id: 'e4', type: 'payment', amount: 500, date: '2026-12-01', description: 'পরিশোধ', createdAt: 4 },
+    ],
+    createdAt: 2,
+  };
+
+  assert.equal(filterBakiCustomers([c1, c2], 'হাসান').map((c) => c.id).join(','), 'c2');
+  assert.equal(filterBakiCustomers([c1, c2], '01755001122').map((c) => c.id).join(','), 'c1');
+  assert.equal(filterBakiCustomers([c1, c2], 'চৌরাস্তা').map((c) => c.id).join(','), 'c1');
+  assert.equal(filterBakiCustomers([c1, c2], 'ডিসপ্লে').map((c) => c.id).join(','), 'c1');
+  assert.equal(filterBakiCustomers([c1, c2], '', 'due').map((c) => c.id).join(','), 'c1');
+  assert.equal(filterBakiCustomers([c1, c2], '', 'settled').map((c) => c.id).join(','), 'c2');
+});
+
 
 

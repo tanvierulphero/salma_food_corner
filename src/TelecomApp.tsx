@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
 import { AmountCalcInput } from './components/AmountCalcInput';
+import { DateInputDMY } from './components/DateInputDMY';
 import { parseAmountValue } from './utils/mathInput';
 import {
   DEFAULT_SAVINGS_FUNDS,
@@ -1590,13 +1591,13 @@ export default function TelecomApp() {
                   <label htmlFor="tx-date" className="block text-xs font-semibold text-slate-700">
                     তারিখ
                   </label>
-                  <input
+                  <DateInputDMY
                     id="tx-date"
-                    type="date"
                     required
                     value={txForm.date}
-                    onChange={(e) => setTxForm((prev) => ({ ...prev, date: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                    onValueChange={(val) => setTxForm((prev) => ({ ...prev, date: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
                   />
                 </div>
               </div>
@@ -2035,13 +2036,13 @@ export default function TelecomApp() {
                   <label htmlFor="baki-date" className="block text-xs font-semibold text-slate-700">
                     তারিখ
                   </label>
-                  <input
+                  <DateInputDMY
                     id="baki-date"
-                    type="date"
                     required
                     value={bakiForm.date}
-                    onChange={(e) => setBakiForm((prev) => ({ ...prev, date: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                    onValueChange={(val) => setBakiForm((prev) => ({ ...prev, date: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
               </div>
@@ -2268,13 +2269,13 @@ export default function TelecomApp() {
                   <label htmlFor="loan-date" className="block text-xs font-semibold text-slate-700">
                     তারিখ
                   </label>
-                  <input
+                  <DateInputDMY
                     id="loan-date"
-                    type="date"
                     required
                     value={loanForm.startDate}
-                    onChange={(e) => setLoanForm((prev) => ({ ...prev, startDate: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                    onValueChange={(val) => setLoanForm((prev) => ({ ...prev, startDate: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
                 <div>
@@ -2428,13 +2429,13 @@ export default function TelecomApp() {
                   <label htmlFor="sav-date" className="block text-xs font-semibold text-slate-700">
                     তারিখ
                   </label>
-                  <input
+                  <DateInputDMY
                     id="sav-date"
-                    type="date"
                     required
                     value={savingsForm.date}
-                    onChange={(e) => setSavingsForm((prev) => ({ ...prev, date: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                    onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, date: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
               </div>
@@ -2540,13 +2541,13 @@ export default function TelecomApp() {
                   <label htmlFor="loss-date" className="block text-xs font-semibold text-slate-700">
                     তারিখ
                   </label>
-                  <input
+                  <DateInputDMY
                     id="loss-date"
-                    type="date"
                     required
                     value={lossForm.date}
-                    onChange={(e) => setLossForm((prev) => ({ ...prev, date: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                    onValueChange={(val) => setLossForm((prev) => ({ ...prev, date: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
                   />
                 </div>
               </div>

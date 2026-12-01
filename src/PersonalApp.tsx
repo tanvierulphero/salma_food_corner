@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
 import { AmountCalcInput } from './components/AmountCalcInput';
+import { DateInputDMY } from './components/DateInputDMY';
 import { parseAmountValue } from './utils/mathInput';
 import { formatDateDMY } from './utils/dateFormatter';
 import {
@@ -345,7 +346,7 @@ export default function PersonalApp() {
         const q = searchQuery.toLowerCase();
         const matchCat = item.category.toLowerCase().includes(q);
         const matchNote = item.note.toLowerCase().includes(q);
-        const matchDate = item.date.includes(q);
+        const matchDate = item.date.includes(q) || formatDateDMY(item.date).includes(q);
         const matchSource = getSourceName(sources, item.source).toLowerCase().includes(q);
         if (!matchCat && !matchNote && !matchDate && !matchSource) return false;
       }
@@ -1161,11 +1162,10 @@ export default function PersonalApp() {
                     <label htmlFor="entry-date-input" className="block font-bold text-slate-700 mb-1">
                       তারিখ
                     </label>
-                    <input
+                    <DateInputDMY
                       id="entry-date-input"
-                      type="date"
                       value={form.date}
-                      onChange={(e) => setForm({ ...form, date: e.target.value })}
+                      onValueChange={(val) => setForm({ ...form, date: val })}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-none"
                       required
                     />

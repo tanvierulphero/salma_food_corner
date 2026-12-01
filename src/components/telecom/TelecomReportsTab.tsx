@@ -9,6 +9,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
+import { DateInputDMY } from '../DateInputDMY';
 import {
   buildTelecomPeriodReport,
   buildTelecomReportCsv,
@@ -208,12 +209,12 @@ export const TelecomReportsTab: React.FC<Props> = ({
             </button>
 
             {period === 'weekly' && (
-              <input
-                type="date"
+              <DateInputDMY
                 aria-label="সপ্তাহের শেষ তারিখ"
                 value={anchorDate}
-                onChange={(e) => e.target.value && setAnchorDate(e.target.value)}
-                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900"
+                onValueChange={(val) => val && setAnchorDate(val)}
+                wrapperClassName="w-[155px] sm:w-[165px]"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900"
               />
             )}
 

@@ -17,9 +17,12 @@ import {
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
 import { AmountCalcInput } from '../AmountCalcInput';
+import { DateInputDMY } from '../DateInputDMY';
 import { parseAmountValue } from '../../utils/mathInput';
 import {
   computeCustomerLedgerRows,
+  filterBakiCustomers,
+  type BakiCustomerStatusFilter,
   type BakiRecord,
   type BakiTxType,
   type LoanRecord,
@@ -70,7 +73,8 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
 }) => {
   const [subTab, setSubTab] = useState<'baki' | 'loan'>('baki');
   const [searchQuery, setSearchQuery] = useState('');
-  const [customerStatusFilter, setCustomerStatusFilter] = useState<'all' | 'due' | 'settled'>('all');
+  const [customerStatusFilter, setCustomerStatusFilter] =
+    useState<BakiCustomerStatusFilter>('all');
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
   // Selected customer entry form (inline inside customer khata)
@@ -108,30 +112,19 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
   const [repayLoanNote, setRepayLoanNote] = useState('');
   const [confirmDeleteLoanId, setConfirmDeleteLoanId] = useState<string | null>(null);
 
-  const filteredCustomers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return bakiRecords.filter((r) => {
-      const remaining = r.totalAmount - r.paidAmount;
-      if (customerStatusFilter === 'due' && remaining <= 0) return false;
-      if (customerStatusFilter === 'settled' && remaining > 0) return false;
-      if (!q) return true;
-      return (
-        r.customerName.toLowerCase().includes(q) ||
-        r.phone.toLowerCase().includes(q) ||
-        (r.address || '').toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q)
-      );
-    });
-  }, [bakiRecords, searchQuery, customerStatusFilter]);
+  const filteredCustomers = useMemo(
+    () => filterBakiCustomers(bakiRecords, searchQuery, customerStatusFilter),
+    [bakiRecords, searchQuery, customerStatusFilter]
+  );
 
   const activeCustomer = useMemo(() => {
-    if (bakiRecords.length === 0) return null;
+    if (filteredCustomers.length === 0) return null;
     if (selectedCustomerId) {
-      const found = bakiRecords.find((r) => r.id === selectedCustomerId);
+      const found = filteredCustomers.find((r) => r.id === selectedCustomerId);
       if (found) return found;
     }
-    return filteredCustomers[0] || bakiRecords[0] || null;
-  }, [bakiRecords, filteredCustomers, selectedCustomerId]);
+    return filteredCustomers[0] || null;
+  }, [filteredCustomers, selectedCustomerId]);
 
   const ledgerRows = useMemo(() => {
     if (!activeCustomer) return [];
@@ -316,13 +309,95 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Always-visible Customer Search & Filter Toolbar */}
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setMobileShowDetail(false);
+                }}
+                placeholder="কাস্টমারের নাম, মোবাইল, ঠিকানা বা লেনদেন দিয়ে সার্চ করুন..."
+                aria-label="কাস্টমার সার্চ করুন"
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-sm text-slate-900 outline-none focus:border-amber-500 focus:bg-white"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="সার্চ মুছুন"
+                  className="absolute top-1/2 right-1.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 sm:justify-end">
+              {searchQuery.trim() && bakiRecords.length > 0 && (
+                <span className="text-xs font-semibold text-slate-600 tabular-nums whitespace-nowrap">
+                  মিল: {filteredCustomers.length}জন
+                </span>
+              )}
+              <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerStatusFilter('all');
+                    setMobileShowDetail(false);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors whitespace-nowrap ${
+                    customerStatusFilter === 'all'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  সব ({bakiRecords.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerStatusFilter('due');
+                    setMobileShowDetail(false);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors whitespace-nowrap ${
+                    customerStatusFilter === 'due'
+                      ? 'bg-white text-amber-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  বাকি আছে
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerStatusFilter('settled');
+                    setMobileShowDetail(false);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors whitespace-nowrap ${
+                    customerStatusFilter === 'settled'
+                      ? 'bg-white text-emerald-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  পরিশোধিত
+                </button>
+              </div>
+            </div>
+          </div>
+
           {bakiRecords.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
                 <Users className="h-6 w-6" />
               </div>
               <h3 className="mt-3 text-base font-bold text-slate-900">
-                এখনো কোনো কাস্টমার তৈরি করা হয়নি
+                {searchQuery.trim()
+                  ? `"${searchQuery.trim()}" নামে কোনো কাস্টমার পাওয়া যায়নি`
+                  : 'এখনো কোনো কাস্টমার তৈরি করা হয়নি'}
               </h3>
               <p className="mt-1 text-sm text-slate-500">
                 প্রথমে একজন কাস্টমার তৈরি করুন, তারপর তার আন্ডারে বাকি বা দিলাম এবং আংশিক বা পূর্ণ জমা-পেলাম হিসাব রাখুন।
@@ -347,61 +422,39 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                 <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-bold text-slate-900">
-                      সকল কাস্টমার ({bakiRecords.length})
+                      সকল কাস্টমার ({filteredCustomers.length}
+                      {filteredCustomers.length !== bakiRecords.length ? ` / ${bakiRecords.length}` : ''})
                     </h2>
-                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                    {(searchQuery.trim() || customerStatusFilter !== 'all') && (
                       <button
                         type="button"
-                        onClick={() => setCustomerStatusFilter('all')}
-                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                          customerStatusFilter === 'all'
-                            ? 'bg-white text-slate-900 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
+                        onClick={() => {
+                          setSearchQuery('');
+                          setCustomerStatusFilter('all');
+                        }}
+                        className="text-xs font-semibold text-amber-700 hover:underline"
                       >
-                        সব
+                        সব দেখুন
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setCustomerStatusFilter('due')}
-                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                          customerStatusFilter === 'due'
-                            ? 'bg-white text-amber-700 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        বাকি আছে
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCustomerStatusFilter('settled')}
-                        className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                          customerStatusFilter === 'settled'
-                            ? 'bg-white text-emerald-700 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        পরিশোধিত
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="কাস্টমারের নাম বা মোবাইল খুঁজুন..."
-                      aria-label="কাস্টমার খুঁজুন"
-                      className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-amber-500 focus:bg-white"
-                    />
+                    )}
                   </div>
 
                   {filteredCustomers.length === 0 ? (
-                    <p className="py-8 text-center text-sm text-slate-500">
-                      এই ফিল্টারে কোনো কাস্টমার পাওয়া যায়নি।
-                    </p>
+                    <div className="py-8 text-center space-y-2">
+                      <p className="text-sm text-slate-500">
+                        সার্চের সাথে মিলে এমন কোনো কাস্টমার পাওয়া যায়নি।
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setCustomerStatusFilter('all');
+                        }}
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        সার্চ রিসেট করুন
+                      </button>
+                    </div>
                   ) : (
                     <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-0.5">
                       {filteredCustomers.map((cust) => {
@@ -811,15 +864,15 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                               >
                                 তারিখ
                               </label>
-                              <input
+                              <DateInputDMY
                                 id="cust-tx-date"
-                                type="date"
                                 required
                                 value={entryForm.date}
-                                onChange={(e) =>
-                                  setEntryForm((p) => ({ ...p, date: e.target.value }))
+                                onValueChange={(val) =>
+                                  setEntryForm((p) => ({ ...p, date: val }))
                                 }
-                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                                wrapperClassName="mt-1"
+                                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
                               />
                             </div>
                           </div>

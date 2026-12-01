@@ -44,7 +44,8 @@ export const TelecomLossTab: React.FC<Props> = ({
         return (
           item.whatLost.toLowerCase().includes(q) ||
           item.reason.toLowerCase().includes(q) ||
-          item.date.includes(q)
+          item.date.includes(q) ||
+          formatDateDMY(item.date).includes(q)
         );
       })
       .sort((a, b) =>

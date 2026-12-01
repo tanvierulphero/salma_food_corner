@@ -971,6 +971,46 @@ export function normalizeCustomerBakiRecords(records: BakiRecord[]): BakiRecord[
   return orderedKeys.map((k) => byKey.get(k)!);
 }
 
+export type BakiCustomerStatusFilter = 'all' | 'due' | 'settled';
+
+export function filterBakiCustomers(
+  records: BakiRecord[],
+  query: string,
+  statusFilter: BakiCustomerStatusFilter = 'all'
+): BakiRecord[] {
+  const q = query.trim().toLowerCase();
+  const digitsQuery = q.replace(/\D/g, '');
+
+  return records.filter((r) => {
+    const remaining = r.totalAmount - r.paidAmount;
+    if (statusFilter === 'due' && remaining <= 0) return false;
+    if (statusFilter === 'settled' && remaining > 0) return false;
+    if (!q) return true;
+
+    const phone = (r.phone || '').toLowerCase();
+    const phoneDigits = phone.replace(/\D/g, '');
+    if (
+      r.customerName.toLowerCase().includes(q) ||
+      phone.includes(q) ||
+      (digitsQuery.length >= 2 && phoneDigits.includes(digitsQuery)) ||
+      (r.address || '').toLowerCase().includes(q) ||
+      (r.description || '').toLowerCase().includes(q)
+    ) {
+      return true;
+    }
+
+    if (Array.isArray(r.entries)) {
+      return r.entries.some(
+        (e) =>
+          (e.description || '').toLowerCase().includes(q) ||
+          (e.note || '').toLowerCase().includes(q)
+      );
+    }
+
+    return false;
+  });
+}
+
 export function createBakiCustomer(
   records: BakiRecord[],
   input: {

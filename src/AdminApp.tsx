@@ -24,7 +24,7 @@ import ShopLocationManager from './components/ShopLocationManager';
 import DueLedgerManager from './components/DueLedgerManager';
 import CategoryManagerModal from './components/CategoryManagerModal';
 import BazarPaySettingsManager from './components/BazarPaySettingsManager';
-import { formatDateDMY } from './utils/dateFormatter';
+import { formatDateDMY, formatMonthMY } from './utils/dateFormatter';
 import {
   saveToCpanelDb,
   uploadFoodImageToCpanel,
@@ -37,6 +37,7 @@ import {
   setOrderStatusById
 } from './utils/syncReconcile';
 import { AmountCalcInput } from './components/AmountCalcInput';
+import { DateInputDMY } from './components/DateInputDMY';
 import { parseAmountValue } from './utils/mathInput';
 
 const ADMIN_PIN_DEFAULT = '1234';
@@ -1766,7 +1767,7 @@ export default function AdminApp() {
               <div className="flex justify-between items-center border-b pb-3">
                 <div>
                   <h3 className="font-bold text-gray-900 text-sm">
-                    {reportPeriod === 'daily' ? `দৈনিক রিপোর্ট (${formatDateDMY(todayStr)})` : reportPeriod === 'monthly' ? `মাসিক রিপোর্ট (${currentMonth})` : `বাৎসরিক রিপোর্ট (${currentYear})`}
+                    {reportPeriod === 'daily' ? `দৈনিক রিপোর্ট (${formatDateDMY(todayStr)})` : reportPeriod === 'monthly' ? `মাসিক রিপোর্ট (${formatMonthMY(currentMonth)})` : `বাৎসরিক রিপোর্ট (${currentYear})`}
                   </h3>
                   <p className="text-xs text-gray-500">সালমা ফুড কর্ণার অডিট স্টেটমেন্ট</p>
                 </div>
@@ -2912,10 +2913,9 @@ export default function AdminApp() {
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">তারিখ</label>
-                  <input
-                    type="date"
+                  <DateInputDMY
                     value={ledgerEditForm.date}
-                    onChange={(e) => setLedgerEditForm({ ...ledgerEditForm, date: e.target.value })}
+                    onValueChange={(val) => setLedgerEditForm({ ...ledgerEditForm, date: val })}
                     className="w-full border border-gray-300 rounded-xl p-2 text-xs"
                   />
                 </div>

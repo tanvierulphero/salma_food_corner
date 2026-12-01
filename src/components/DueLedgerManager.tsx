@@ -10,6 +10,7 @@ import { playAddToCartSound, playOrderSuccessSound } from '../utils/audioFeedbac
 import { saveToCpanelDb, normalizeBdPhone, getCustomerDueOrAdvanceBalance } from '../utils/sqlSync';
 import { formatDateDMY } from '../utils/dateFormatter';
 import { AmountCalcInput } from './AmountCalcInput';
+import { DateInputDMY } from './DateInputDMY';
 import { parseAmountValue } from '../utils/mathInput';
 
 interface DueLedgerManagerProps {
@@ -1467,10 +1468,9 @@ export default function DueLedgerManager({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">পরিশোধের সম্ভাব্য তারিখ</label>
-                    <input
-                      type="date"
+                    <DateInputDMY
                       value={formData.dueDate}
-                      onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
+                      onValueChange={(val) => setFormData({ ...formData, dueDate: val })}
                       className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs"
                     />
                   </div>
@@ -2306,10 +2306,9 @@ export default function DueLedgerManager({
               {/* Due Date (Promise date) */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">পরিশোধের সম্ভাব্য তারিখ (Promise Date)</label>
-                <input
-                  type="date"
+                <DateInputDMY
                   value={formData.dueDate}
-                  onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
+                  onValueChange={(val) => setFormData({ ...formData, dueDate: val })}
                   className="w-full border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-red-500"
                 />
               </div>

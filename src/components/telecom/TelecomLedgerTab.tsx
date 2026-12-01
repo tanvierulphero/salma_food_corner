@@ -50,7 +50,8 @@ export const TelecomLedgerTab: React.FC<Props> = ({
         (tx.commissionType || '').toLowerCase().includes(q) ||
         (tx.operatorName || '').toLowerCase().includes(q) ||
         (tx.toolName || '').toLowerCase().includes(q) ||
-        (tx.note || '').toLowerCase().includes(q)
+        (tx.note || '').toLowerCase().includes(q) ||
+        formatDateDMY(tx.date).includes(q)
       );
     });
   }, [transactions, filterKind, searchQuery]);
