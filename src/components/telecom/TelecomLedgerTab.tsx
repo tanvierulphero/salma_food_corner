@@ -87,14 +87,6 @@ export const TelecomLedgerTab: React.FC<Props> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => onAddNew('income')}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
-          >
-            <Plus className="h-4 w-4" />
-            <span className="whitespace-nowrap">আয় যোগ</span>
-          </button>
-          <button
-            type="button"
             onClick={() => onAddNew('service_income')}
             className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
           >

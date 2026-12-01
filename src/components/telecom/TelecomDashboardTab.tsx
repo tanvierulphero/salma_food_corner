@@ -20,7 +20,7 @@ interface Props {
   todaySummary: TelecomSummary;
   recentTransactions: TelecomTx[];
   onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => void;
-  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings') => void;
+  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'reports') => void;
 }
 
 const KIND_LABELS: Record<TelecomTxKind, string> = {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   Home,
@@ -47,6 +48,7 @@ import { TelecomLedgerTab } from './components/telecom/TelecomLedgerTab';
 import { TelecomInventoryTab } from './components/telecom/TelecomInventoryTab';
 import { TelecomBakiLoanTab } from './components/telecom/TelecomBakiLoanTab';
 import { TelecomSavingsTab } from './components/telecom/TelecomSavingsTab';
+import { TelecomReportsTab } from './components/telecom/TelecomReportsTab';
 
 const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
 const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
@@ -57,7 +59,7 @@ const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
 const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
 const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
 
-type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings';
+type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'reports';
 
 function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
   const raw = localStorage.getItem(key);
@@ -331,7 +333,7 @@ export default function TelecomApp() {
     setPinInput('');
   };
 
-  const openTxModal = (defaultKind: TelecomTxKind = 'income', existing?: TelecomTx) => {
+  const openTxModal = (defaultKind: TelecomTxKind = 'service_income', existing?: TelecomTx) => {
     if (existing) {
       setEditingTxId(existing.id);
       setTxForm({
@@ -943,12 +945,13 @@ export default function TelecomApp() {
     { id: 'inventory', label: 'ইনভেন্টরি', icon: Package },
     { id: 'baki_loan', label: 'বাকি ও লোন', icon: BookOpen },
     { id: 'savings', label: 'সঞ্চয়', icon: PiggyBank },
+    { id: 'reports', label: 'রিপোর্ট', icon: BarChart3 },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-10">
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-10 print:bg-white print:pb-0">
       {/* Compact Sticky Top Bar (3-zone contract on desktop, clean mobile app bar on mobile) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md print:hidden">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
           <a
             href="/telecom"
@@ -1085,12 +1088,22 @@ export default function TelecomApp() {
             }}
           />
         )}
+
+        {activeTab === 'reports' && (
+          <TelecomReportsTab
+            todayStr={todayStr}
+            transactions={transactions}
+            bakiRecords={bakiRecords}
+            loans={loans}
+            savings={savings}
+          />
+        )}
       </main>
 
       {/* Mobile Fixed Bottom Navigation (Thumb Zone <= 64px height) */}
       <nav
         aria-label="মোবাইল ন্যাভিগেশন"
-        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
       >
         {navItems.map((tab) => {
           const Icon = tab.icon;
@@ -1100,12 +1113,12 @@ export default function TelecomApp() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors sm:text-[11px] ${
                 isActive ? 'text-emerald-700' : 'text-slate-500'
               }`}
             >
               <Icon className="h-5 w-5" />
-              <span className="truncate max-w-full px-1">{tab.label}</span>
+              <span className="truncate max-w-full px-0.5">{tab.label}</span>
             </button>
           );
         })}

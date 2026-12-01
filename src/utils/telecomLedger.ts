@@ -802,3 +802,403 @@ export function applyLoanRepayment(
   );
   return { ok: true, updatedLoans };
 }
+
+export type TelecomReportPeriod = 'weekly' | 'monthly' | 'yearly';
+
+export interface TelecomPeriodBreakdownRow {
+  label: string;
+  dateKey: string;
+  income: number;
+  expense: number;
+  netProfit: number;
+  savingsDeposit: number;
+}
+
+export interface TelecomPeriodReport {
+  period: TelecomReportPeriod;
+  rangeLabel: string;
+  startDate: string;
+  endDate: string;
+  dailyIncome: number;
+  serviceIncome: number;
+  servicePhotocopy: number;
+  servicePrint: number;
+  servicePhoto: number;
+  serviceOnlineApp: number;
+  serviceMobileService: number;
+  serviceOther: number;
+  rechargeIncome: number;
+  rechargeOfferCommission: number;
+  rechargeCompanyCommission: number;
+  rechargeSimCommission: number;
+  rechargeRegularCommission: number;
+  toolsIncome: number;
+  totalIncome: number;
+  dailyExpense: number;
+  toolsExpense: number;
+  totalExpense: number;
+  netOperatingProfit: number;
+  bakiBilledInPeriod: number;
+  bakiCollectedInPeriod: number;
+  loanTakenInPeriod: number;
+  loanRepaidInPeriod: number;
+  savingsDepositedInPeriod: number;
+  savingsWithdrawnInPeriod: number;
+  netSavingsInPeriod: number;
+  transactionCount: number;
+  periodTransactions: TelecomTx[];
+  timelineRows: TelecomPeriodBreakdownRow[];
+}
+
+const BN_MONTHS = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+];
+
+function parseYmdUtc(ymd: string): Date {
+  const parts = (ymd || '').split('-').map(Number);
+  const y = Number.isFinite(parts[0]) && parts[0] > 1900 ? parts[0] : 2026;
+  const m = Number.isFinite(parts[1]) && parts[1] >= 1 && parts[1] <= 12 ? parts[1] : 1;
+  const d = Number.isFinite(parts[2]) && parts[2] >= 1 && parts[2] <= 31 ? parts[2] : 1;
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+function formatYmdUtc(dt: Date): string {
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatDisplayYmd(ymd: string): string {
+  const [y, m, d] = ymd.split('-');
+  if (!y || !m || !d) return ymd;
+  return `${d}-${m}-${y}`;
+}
+
+export function shiftYmd(ymd: string, deltaDays: number): string {
+  const dt = parseYmdUtc(ymd);
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return formatYmdUtc(dt);
+}
+
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const [yRaw, mRaw] = ym.split('-').map(Number);
+  const y = Number.isFinite(yRaw) ? yRaw : 2026;
+  const m = Number.isFinite(mRaw) ? mRaw : 1;
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function buildTelecomPeriodReport(params: {
+  period: TelecomReportPeriod;
+  anchorDate: string; // YYYY-MM-DD (week end date for weekly, any date in month/year for monthly/yearly)
+  anchorMonth?: string; // YYYY-MM
+  anchorYear?: string; // YYYY
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+  loans: LoanRecord[];
+  savings: SavingsRecord[];
+}): TelecomPeriodReport {
+  const { period, anchorDate, transactions, bakiRecords, loans, savings } = params;
+  const cleanAnchorDate = /^\d{4}-\d{2}-\d{2}$/.test(anchorDate)
+    ? anchorDate
+    : new Date().toISOString().split('T')[0];
+
+  let startDate = cleanAnchorDate;
+  let endDate = cleanAnchorDate;
+  let rangeLabel = '';
+
+  if (period === 'weekly') {
+    endDate = cleanAnchorDate;
+    startDate = shiftYmd(endDate, -6);
+    rangeLabel = `${formatDisplayYmd(startDate)} হতে ${formatDisplayYmd(endDate)}`;
+  } else if (period === 'monthly') {
+    const ym =
+      params.anchorMonth && /^\d{4}-\d{2}$/.test(params.anchorMonth)
+        ? params.anchorMonth
+        : cleanAnchorDate.slice(0, 7);
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    startDate = `${ym}-01`;
+    endDate = `${ym}-${String(lastDay).padStart(2, '0')}`;
+    rangeLabel = `${BN_MONTHS[(m || 1) - 1] || ym} ${y}`;
+  } else {
+    const yr =
+      params.anchorYear && /^\d{4}$/.test(params.anchorYear)
+        ? params.anchorYear
+        : cleanAnchorDate.slice(0, 4);
+    startDate = `${yr}-01-01`;
+    endDate = `${yr}-12-31`;
+    rangeLabel = `${yr} সাল (বার্ষিক)`;
+  }
+
+  const inRange = (d?: string) => Boolean(d && d >= startDate && d <= endDate);
+
+  const periodTransactions = transactions
+    .filter((tx) => inRange(tx.date))
+    .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
+
+  let dailyIncome = 0;
+  let serviceIncome = 0;
+  let servicePhotocopy = 0;
+  let servicePrint = 0;
+  let servicePhoto = 0;
+  let serviceOnlineApp = 0;
+  let serviceMobileService = 0;
+  let serviceOther = 0;
+  let rechargeIncome = 0;
+  let rechargeOfferCommission = 0;
+  let rechargeCompanyCommission = 0;
+  let rechargeSimCommission = 0;
+  let rechargeRegularCommission = 0;
+  let toolsIncome = 0;
+  let dailyExpense = 0;
+  let toolsExpense = 0;
+
+  for (const tx of periodTransactions) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (tx.kind === 'income') {
+      dailyIncome += amt;
+    } else if (tx.kind === 'tools_income') {
+      toolsIncome += amt;
+    } else if (tx.kind === 'tools_expense') {
+      toolsExpense += amt;
+    } else if (tx.kind === 'expense') {
+      dailyExpense += amt;
+    } else if (tx.kind === 'recharge_income') {
+      rechargeIncome += amt;
+      if (tx.commissionType === 'অফার বিক্রয়ের কমিশন') rechargeOfferCommission += amt;
+      else if (tx.commissionType === 'কোম্পানি থেকে প্রাপ্ত কমিশন') rechargeCompanyCommission += amt;
+      else if (tx.commissionType === 'সিম বিক্রয়ের কমিশন') rechargeSimCommission += amt;
+      else rechargeRegularCommission += amt;
+    } else if (tx.kind === 'service_income') {
+      serviceIncome += amt;
+      if (tx.serviceType === 'ফটোকপি') servicePhotocopy += amt;
+      else if (tx.serviceType === 'ডকুমেন্ট প্রিন্ট') servicePrint += amt;
+      else if (tx.serviceType === 'ছবি') servicePhoto += amt;
+      else if (tx.serviceType === 'অনলাইন আবেদন') serviceOnlineApp += amt;
+      else if (tx.serviceType === 'মোবাইল সার্ভিস') serviceMobileService += amt;
+      else serviceOther += amt;
+    }
+  }
+
+  let bakiBilledInPeriod = 0;
+  let bakiCollectedInPeriod = 0;
+  for (const b of bakiRecords) {
+    if (inRange(b.date)) {
+      bakiBilledInPeriod += Math.max(0, Number(b.totalAmount) || 0);
+    }
+    if (Array.isArray(b.payments) && b.payments.length > 0) {
+      for (const p of b.payments) {
+        if (inRange(p.date)) {
+          bakiCollectedInPeriod += Math.max(0, Number(p.amount) || 0);
+        }
+      }
+    } else if (inRange(b.date) && (Number(b.paidAmount) || 0) > 0) {
+      bakiCollectedInPeriod += Math.max(0, Number(b.paidAmount) || 0);
+    }
+  }
+
+  let loanTakenInPeriod = 0;
+  let loanRepaidInPeriod = 0;
+  for (const l of loans) {
+    if (inRange(l.startDate)) {
+      loanTakenInPeriod += Math.max(0, Number(l.principalAmount) || 0);
+    }
+    if (Array.isArray(l.repayments) && l.repayments.length > 0) {
+      for (const r of l.repayments) {
+        if (inRange(r.date)) {
+          loanRepaidInPeriod += Math.max(0, Number(r.amount) || 0);
+        }
+      }
+    } else if (inRange(l.startDate) && (Number(l.paidAmount) || 0) > 0) {
+      loanRepaidInPeriod += Math.max(0, Number(l.paidAmount) || 0);
+    }
+  }
+
+  let savingsDepositedInPeriod = 0;
+  let savingsWithdrawnInPeriod = 0;
+  const periodSavings = savings.filter((s) => inRange(s.date));
+  for (const s of periodSavings) {
+    const amt = Math.max(0, Number(s.amount) || 0);
+    if (s.action === 'deposit') savingsDepositedInPeriod += amt;
+    else savingsWithdrawnInPeriod += amt;
+  }
+
+  const isPositiveKind = (k: TelecomTxKind) =>
+    k === 'income' || k === 'tools_income' || k === 'recharge_income' || k === 'service_income';
+
+  const timelineRows: TelecomPeriodBreakdownRow[] = [];
+
+  if (period === 'weekly') {
+    for (let i = 0; i < 7; i++) {
+      const day = shiftYmd(startDate, i);
+      let inc = 0;
+      let exp = 0;
+      let savDep = 0;
+      for (const tx of periodTransactions) {
+        if (tx.date !== day) continue;
+        const amt = Math.max(0, Number(tx.amount) || 0);
+        if (isPositiveKind(tx.kind)) inc += amt;
+        else exp += amt;
+      }
+      for (const s of periodSavings) {
+        if (s.date === day && s.action === 'deposit') {
+          savDep += Math.max(0, Number(s.amount) || 0);
+        }
+      }
+      timelineRows.push({
+        label: formatDisplayYmd(day),
+        dateKey: day,
+        income: inc,
+        expense: exp,
+        netProfit: inc - exp,
+        savingsDeposit: savDep,
+      });
+    }
+  } else if (period === 'monthly') {
+    const ym = startDate.slice(0, 7);
+    const lastDay = Number(endDate.slice(8, 10));
+    const weekRanges: Array<[number, number, string]> = [
+      [1, 7, '১ম সপ্তাহ (১–৭)'],
+      [8, 14, '২য় সপ্তাহ (৮–১৪)'],
+      [15, 21, '৩য় সপ্তাহ (১৫–২১)'],
+      [22, 28, '৪র্থ সপ্তাহ (২২–২৮)'],
+    ];
+    if (lastDay > 28) {
+      weekRanges.push([29, lastDay, `৫ম সপ্তাহ (২৯–${lastDay})`]);
+    }
+
+    for (const [dStart, dEnd, label] of weekRanges) {
+      const wStart = `${ym}-${String(dStart).padStart(2, '0')}`;
+      const wEnd = `${ym}-${String(dEnd).padStart(2, '0')}`;
+      let inc = 0;
+      let exp = 0;
+      let savDep = 0;
+      for (const tx of periodTransactions) {
+        if (tx.date < wStart || tx.date > wEnd) continue;
+        const amt = Math.max(0, Number(tx.amount) || 0);
+        if (isPositiveKind(tx.kind)) inc += amt;
+        else exp += amt;
+      }
+      for (const s of periodSavings) {
+        if (s.date >= wStart && s.date <= wEnd && s.action === 'deposit') {
+          savDep += Math.max(0, Number(s.amount) || 0);
+        }
+      }
+      timelineRows.push({
+        label,
+        dateKey: wStart,
+        income: inc,
+        expense: exp,
+        netProfit: inc - exp,
+        savingsDeposit: savDep,
+      });
+    }
+  } else {
+    const yr = startDate.slice(0, 4);
+    for (let m = 1; m <= 12; m++) {
+      const ym = `${yr}-${String(m).padStart(2, '0')}`;
+      let inc = 0;
+      let exp = 0;
+      let savDep = 0;
+      for (const tx of periodTransactions) {
+        if (!tx.date.startsWith(ym)) continue;
+        const amt = Math.max(0, Number(tx.amount) || 0);
+        if (isPositiveKind(tx.kind)) inc += amt;
+        else exp += amt;
+      }
+      for (const s of periodSavings) {
+        if (s.date.startsWith(ym) && s.action === 'deposit') {
+          savDep += Math.max(0, Number(s.amount) || 0);
+        }
+      }
+      timelineRows.push({
+        label: BN_MONTHS[m - 1],
+        dateKey: ym,
+        income: inc,
+        expense: exp,
+        netProfit: inc - exp,
+        savingsDeposit: savDep,
+      });
+    }
+  }
+
+  const totalIncome = dailyIncome + serviceIncome + rechargeIncome + toolsIncome;
+  const totalExpense = dailyExpense + toolsExpense;
+
+  return {
+    period,
+    rangeLabel,
+    startDate,
+    endDate,
+    dailyIncome,
+    serviceIncome,
+    servicePhotocopy,
+    servicePrint,
+    servicePhoto,
+    serviceOnlineApp,
+    serviceMobileService,
+    serviceOther,
+    rechargeIncome,
+    rechargeOfferCommission,
+    rechargeCompanyCommission,
+    rechargeSimCommission,
+    rechargeRegularCommission,
+    toolsIncome,
+    totalIncome,
+    dailyExpense,
+    toolsExpense,
+    totalExpense,
+    netOperatingProfit: totalIncome - totalExpense,
+    bakiBilledInPeriod,
+    bakiCollectedInPeriod,
+    loanTakenInPeriod,
+    loanRepaidInPeriod,
+    savingsDepositedInPeriod,
+    savingsWithdrawnInPeriod,
+    netSavingsInPeriod: savingsDepositedInPeriod - savingsWithdrawnInPeriod,
+    transactionCount: periodTransactions.length,
+    periodTransactions,
+    timelineRows,
+  };
+}
+
+export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines: string[] = [
+    ['তানভীর টেলিকম - আর্থিক রিপোর্ট', report.rangeLabel].map(esc).join(','),
+    '',
+    ['সারসংক্ষেপ', 'টাকা (BDT)'].map(esc).join(','),
+    ['মোট আয়', report.totalIncome].map(esc).join(','),
+    ['দৈনিক বিক্রি ও অন্যান্য আয়', report.dailyIncome].map(esc).join(','),
+    ['দোকানের সার্ভিস হতে আয়', report.serviceIncome].map(esc).join(','),
+    ['রিচার্জ ও কমিশন আয়', report.rechargeIncome].map(esc).join(','),
+    ['টুলস ও সফটওয়্যার আয়', report.toolsIncome].map(esc).join(','),
+    ['মোট খরচ', report.totalExpense].map(esc).join(','),
+    ['নিট পরিচালন লাভ', report.netOperatingProfit].map(esc).join(','),
+    ['নতুন বাকি', report.bakiBilledInPeriod].map(esc).join(','),
+    ['বাকি আদায়', report.bakiCollectedInPeriod].map(esc).join(','),
+    ['নতুন লোন', report.loanTakenInPeriod].map(esc).join(','),
+    ['লোন পরিশোধ', report.loanRepaidInPeriod].map(esc).join(','),
+    ['সঞ্চয় জমা', report.savingsDepositedInPeriod].map(esc).join(','),
+    ['সঞ্চয় উত্তোলন', report.savingsWithdrawnInPeriod].map(esc).join(','),
+    '',
+    ['সময়কাল বিভাজন', 'আয়', 'খরচ', 'নিট লাভ', 'সঞ্চয় জমা'].map(esc).join(','),
+    ...report.timelineRows.map((row) =>
+      [row.label, row.income, row.expense, row.netProfit, row.savingsDeposit].map(esc).join(',')
+    ),
+  ];
+  return '\uFEFF' + lines.join('\n');
+}

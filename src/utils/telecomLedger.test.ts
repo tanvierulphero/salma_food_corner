@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   applyBakiPayment,
   applyLoanRepayment,
+  buildTelecomPeriodReport,
+  buildTelecomReportCsv,
   calculateSavingsByFund,
   calculateTelecomSummary,
   createSeedBaki,
@@ -11,6 +13,8 @@ import {
   createSeedSavings,
   createSeedTransactions,
   deductInventoryStock,
+  shiftYearMonth,
+  shiftYmd,
   stripTelecomDemoData,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
@@ -241,4 +245,116 @@ test('stripTelecomDemoData clears all demo seed items while preserving real user
   assert.equal(zeroSummary.cashInHand, 0);
   assert.equal(zeroSummary.totalLoanRemaining, 0);
   assert.equal(zeroSummary.inventoryCostValue, 0);
+});
+
+test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and timeline rows accurately', () => {
+  const transactions: TelecomTx[] = [
+    { id: 't1', kind: 'service_income', title: 'ফটোকপি', category: 'ফটোকপি', serviceType: 'ফটোকপি', amount: 200, date: '2026-12-01', createdAt: 10 },
+    { id: 't2', kind: 'recharge_income', title: 'অফার', category: 'অফার বিক্রয়ের কমিশন', commissionType: 'অফার বিক্রয়ের কমিশন', amount: 300, date: '2026-11-27', createdAt: 9 },
+    { id: 't3', kind: 'tools_income', title: 'UnlockTool', category: 'টুলস সার্ভিস', amount: 500, date: '2026-11-10', createdAt: 8 },
+    { id: 't4', kind: 'expense', title: 'বিদ্যুৎ বিল', category: 'দৈনিক খরচ', amount: 150, date: '2026-11-29', createdAt: 7 },
+    { id: 't5', kind: 'income', title: 'চার্জার বিক্রি', category: 'পণ্য বিক্রি', amount: 1000, date: '2026-05-15', createdAt: 6 },
+    { id: 't6', kind: 'income', title: 'গত বছর', category: 'পণ্য বিক্রি', amount: 999, date: '2025-12-31', createdAt: 5 },
+  ];
+
+  const bakiRecords: BakiRecord[] = [
+    {
+      id: 'b1',
+      customerName: 'Karim',
+      phone: '017',
+      description: 'Cable',
+      totalAmount: 1000,
+      paidAmount: 400,
+      date: '2026-11-10',
+      payments: [{ id: 'bp1', amount: 400, date: '2026-11-28' }],
+      createdAt: 1,
+    },
+  ];
+
+  const loans: LoanRecord[] = [
+    {
+      id: 'l1',
+      lenderName: 'Bank',
+      lenderType: 'ব্যাংক',
+      principalAmount: 10000,
+      totalPayable: 11000,
+      paidAmount: 1000,
+      installmentType: 'মাসিক',
+      startDate: '2026-11-05',
+      repayments: [{ id: 'lr1', amount: 1000, date: '2026-11-30' }],
+      createdAt: 1,
+    },
+  ];
+
+  const savings: SavingsRecord[] = [
+    { id: 's1', fundName: 'দোকান সেভিংস ফান্ড', action: 'deposit', amount: 600, date: '2026-11-28', createdAt: 1 },
+    { id: 's2', fundName: 'দোকান সেভিংস ফান্ড', action: 'withdraw', amount: 100, date: '2026-11-29', createdAt: 2 },
+  ];
+
+  // Weekly ending 2026-12-01 (covers 2026-11-25 .. 2026-12-01)
+  const weekly = buildTelecomPeriodReport({
+    period: 'weekly',
+    anchorDate: '2026-12-01',
+    transactions,
+    bakiRecords,
+    loans,
+    savings,
+  });
+  assert.equal(weekly.startDate, '2026-11-25');
+  assert.equal(weekly.endDate, '2026-12-01');
+  assert.equal(weekly.totalIncome, 500);
+  assert.equal(weekly.totalExpense, 150);
+  assert.equal(weekly.netOperatingProfit, 350);
+  assert.equal(weekly.bakiCollectedInPeriod, 400);
+  assert.equal(weekly.loanRepaidInPeriod, 1000);
+  assert.equal(weekly.savingsDepositedInPeriod, 600);
+  assert.equal(weekly.savingsWithdrawnInPeriod, 100);
+  assert.equal(weekly.timelineRows.length, 7);
+  assert.equal(
+    weekly.timelineRows.reduce((s, r) => s + r.income, 0),
+    weekly.totalIncome
+  );
+
+  // Monthly for 2026-11
+  const monthly = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-01',
+    anchorMonth: '2026-11',
+    transactions,
+    bakiRecords,
+    loans,
+    savings,
+  });
+  assert.equal(monthly.totalIncome, 800); // 300 + 500
+  assert.equal(monthly.totalExpense, 150);
+  assert.equal(monthly.bakiBilledInPeriod, 1000);
+  assert.equal(monthly.loanTakenInPeriod, 10000);
+  assert.equal(
+    monthly.timelineRows.reduce((s, r) => s + r.income, 0),
+    monthly.totalIncome
+  );
+
+  // Yearly for 2026
+  const yearly = buildTelecomPeriodReport({
+    period: 'yearly',
+    anchorDate: '2026-12-01',
+    anchorYear: '2026',
+    transactions,
+    bakiRecords,
+    loans,
+    savings,
+  });
+  assert.equal(yearly.totalIncome, 2000); // 200 + 300 + 500 + 1000 (excludes 2025-12-31)
+  assert.equal(yearly.timelineRows.length, 12);
+  assert.equal(
+    yearly.timelineRows.reduce((s, r) => s + r.income, 0),
+    yearly.totalIncome
+  );
+
+  assert.equal(shiftYmd('2026-12-01', -6), '2026-11-25');
+  assert.equal(shiftYearMonth('2026-01', -1), '2025-12');
+
+  const csv = buildTelecomReportCsv(weekly);
+  assert.equal(csv.includes('মোট আয়'), true);
+  assert.equal(csv.includes('500'), true);
 });
