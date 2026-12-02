@@ -1961,3 +1961,137 @@ export function deleteTelecomTool(
   return { ok: true, updatedTools: tools.filter((t) => t.id !== id) };
 }
 
+export type ToolProfitStatus = 'profit' | 'breakeven' | 'recovering' | 'no_cost';
+
+export interface ToolPerformanceStats {
+  toolId: string;
+  purchaseCost: number;
+  extraExpense: number;
+  totalCost: number;
+  totalIncome: number;
+  incomeCount: number;
+  netProfit: number;
+  remainingToRecover: number;
+  recoveryPercent: number;
+  status: ToolProfitStatus;
+}
+
+export interface OverallToolsPerformance {
+  perTool: Record<string, ToolPerformanceStats>;
+  totalInvestment: number;
+  totalExtraExpense: number;
+  totalCost: number;
+  totalIncome: number;
+  netProfit: number;
+  remainingToRecover: number;
+  recoveryPercent: number;
+  profitableCount: number;
+  recoveredCount: number;
+}
+
+export function calculateToolPerformance(
+  tools: TelecomToolItem[],
+  transactions: TelecomTx[]
+): OverallToolsPerformance {
+  const perTool: Record<string, ToolPerformanceStats> = {};
+  let totalInvestment = 0;
+  let totalExtraExpense = 0;
+  let totalCostAll = 0;
+  let totalIncomeAll = 0;
+  let profitableCount = 0;
+  let recoveredCount = 0;
+
+  for (const tool of tools) {
+    const cleanToolName = tool.name.trim().toLowerCase();
+    const purchaseCost = Math.max(0, Number(tool.purchaseCost) || 0);
+    let totalIncome = 0;
+    let incomeCount = 0;
+    let extraExpense = 0;
+    let matchedInitialPurchaseTx = false;
+
+    for (const tx of transactions) {
+      const txTool = (tx.toolName || '').trim().toLowerCase();
+      if (!txTool || txTool !== cleanToolName) continue;
+      const amt = Math.max(0, Number(tx.amount) || 0);
+
+      if (tx.kind === 'tools_income') {
+        totalIncome += amt;
+        incomeCount += 1;
+      } else if (tx.kind === 'tools_expense') {
+        // Avoid double-counting initial purchaseCost if already auto-logged as "টুলস ক্রয়: <name>"
+        if (
+          !matchedInitialPurchaseTx &&
+          purchaseCost > 0 &&
+          tx.title.startsWith('টুলস ক্রয়:') &&
+          Math.abs(amt - purchaseCost) < 0.01
+        ) {
+          matchedInitialPurchaseTx = true;
+          continue;
+        }
+        extraExpense += amt;
+      }
+    }
+
+    const totalCost = purchaseCost + extraExpense;
+    const netProfit = totalIncome - totalCost;
+    const remainingToRecover = Math.max(0, totalCost - totalIncome);
+    const recoveryPercent =
+      totalCost > 0
+        ? Math.min(100, Math.round((totalIncome / totalCost) * 100))
+        : totalIncome > 0
+          ? 100
+          : 0;
+
+    let status: ToolProfitStatus = 'no_cost';
+    if (totalIncome > totalCost) {
+      status = 'profit';
+      profitableCount += 1;
+      recoveredCount += 1;
+    } else if (totalCost > 0 && totalIncome === totalCost) {
+      status = 'breakeven';
+      recoveredCount += 1;
+    } else if (totalCost > 0 && totalIncome < totalCost) {
+      status = 'recovering';
+    }
+
+    perTool[tool.id] = {
+      toolId: tool.id,
+      purchaseCost,
+      extraExpense,
+      totalCost,
+      totalIncome,
+      incomeCount,
+      netProfit,
+      remainingToRecover,
+      recoveryPercent,
+      status,
+    };
+
+    totalInvestment += purchaseCost;
+    totalExtraExpense += extraExpense;
+    totalCostAll += totalCost;
+    totalIncomeAll += totalIncome;
+  }
+
+  const overallNetProfit = totalIncomeAll - totalCostAll;
+  const overallRemaining = Math.max(0, totalCostAll - totalIncomeAll);
+  const overallRecoveryPercent =
+    totalCostAll > 0
+      ? Math.min(100, Math.round((totalIncomeAll / totalCostAll) * 100))
+      : totalIncomeAll > 0
+        ? 100
+        : 0;
+
+  return {
+    perTool,
+    totalInvestment,
+    totalExtraExpense,
+    totalCost: totalCostAll,
+    totalIncome: totalIncomeAll,
+    netProfit: overallNetProfit,
+    remainingToRecover: overallRemaining,
+    recoveryPercent: overallRecoveryPercent,
+    profitableCount,
+    recoveredCount,
+  };
+}

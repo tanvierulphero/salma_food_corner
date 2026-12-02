@@ -347,6 +347,15 @@ export default function TelecomApp() {
     date: todayStr,
   });
 
+  const [toolModalOpen, setToolModalOpen] = useState(false);
+  const [toolForm, setToolForm] = useState({
+    name: '',
+    purchaseDate: todayStr,
+    purchaseCost: '',
+    note: '',
+    recordExpense: true,
+  });
+
   const summary = useMemo(
     () =>
       calculateTelecomSummary({
@@ -401,7 +410,12 @@ export default function TelecomApp() {
     setPinInput('');
   };
 
-  const openTxModal = (defaultKind: TelecomTxKind = 'service_income', existing?: TelecomTx) => {
+  const openTxModal = (
+    defaultKind: TelecomTxKind = 'service_income',
+    existing?: TelecomTx,
+    defaultToolName?: string
+  ) => {
+    const fallbackTool = defaultToolName || tools[0]?.name || DEFAULT_TOOL_NAMES[0];
     if (existing) {
       setEditingTxId(existing.id);
       setTxForm({
@@ -409,7 +423,7 @@ export default function TelecomApp() {
         title: existing.title,
         amount: String(existing.amount),
         date: existing.date,
-        toolName: existing.toolName || DEFAULT_TOOL_NAMES[0],
+        toolName: existing.toolName || fallbackTool,
         commissionType: existing.commissionType || RECHARGE_COMMISSION_TYPES[0],
         operatorName: existing.operatorName || TELECOM_OPERATORS[0],
         serviceType: existing.serviceType || SHOP_SERVICE_TYPES[0],
@@ -426,10 +440,12 @@ export default function TelecomApp() {
             ? RECHARGE_COMMISSION_TYPES[0]
             : defaultKind === 'service_income'
               ? SHOP_SERVICE_TYPES[0]
-              : '',
+              : defaultKind === 'tools_income' && defaultToolName
+                ? `${defaultToolName} সার্ভিস`
+                : '',
         amount: '',
         date: todayStr,
-        toolName: DEFAULT_TOOL_NAMES[0],
+        toolName: fallbackTool,
         commissionType: RECHARGE_COMMISSION_TYPES[0],
         operatorName: TELECOM_OPERATORS[0],
         serviceType: SHOP_SERVICE_TYPES[0],
@@ -1134,15 +1150,6 @@ export default function TelecomApp() {
     );
   }
 
-  const [toolModalOpen, setToolModalOpen] = useState(false);
-  const [toolForm, setToolForm] = useState({
-    name: '',
-    purchaseDate: todayStr,
-    purchaseCost: '',
-    note: '',
-    recordExpense: true,
-  });
-
   const handleOpenAddTool = () => {
     setToolForm({
       name: '',
@@ -1396,7 +1403,9 @@ export default function TelecomApp() {
           <TelecomToolsTab
             todayStr={todayStr}
             tools={tools}
+            transactions={transactions}
             onOpenAddTool={handleOpenAddTool}
+            onQuickToolIncome={(toolName) => openTxModal('tools_income', undefined, toolName)}
             onDeleteTool={handleDeleteTool}
           />
         )}

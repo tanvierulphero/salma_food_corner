@@ -4,30 +4,40 @@ import {
   Plus,
   Search,
   Trash2,
-  Calendar,
-  DollarSign,
-  AlertTriangle,
-  X,
+  TrendingUp,
   CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateFormatter';
-import type { TelecomToolItem } from '../../utils/telecomLedger';
+import {
+  calculateToolPerformance,
+  type TelecomToolItem,
+  type TelecomTx,
+} from '../../utils/telecomLedger';
 
 interface Props {
   todayStr: string;
   tools: TelecomToolItem[];
+  transactions: TelecomTx[];
   onOpenAddTool: () => void;
+  onQuickToolIncome: (toolName: string) => void;
   onDeleteTool: (id: string) => void;
 }
 
 export const TelecomToolsTab: React.FC<Props> = ({
-  todayStr,
   tools,
+  transactions,
   onOpenAddTool,
+  onQuickToolIncome,
   onDeleteTool,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const performance = useMemo(
+    () => calculateToolPerformance(tools, transactions),
+    [tools, transactions]
+  );
 
   const filteredTools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -42,11 +52,6 @@ export const TelecomToolsTab: React.FC<Props> = ({
     });
   }, [tools, searchQuery]);
 
-  const totalInvestment = useMemo(
-    () => tools.reduce((sum, t) => sum + Math.max(0, Number(t.purchaseCost) || 0), 0),
-    [tools]
-  );
-
   return (
     <div className="space-y-5">
       {/* Header & CTA */}
@@ -54,7 +59,7 @@ export const TelecomToolsTab: React.FC<Props> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">টুলস ও সফটওয়্যার ম্যানেজমেন্ট</h2>
           <p className="text-xs text-slate-500 tabular-nums">
-            মোট টুলস: {tools.length}টি · সর্বমোট ক্রয় বিনিয়োগ: ৳ {totalInvestment.toLocaleString('en-US')}
+            মোট টুলস: {tools.length}টি · খরচ উঠেছে: {performance.recoveredCount}টি · লাভে আছে: {performance.profitableCount}টি
           </p>
         </div>
 
@@ -69,21 +74,88 @@ export const TelecomToolsTab: React.FC<Props> = ({
       </div>
 
       {/* Summary KPI Cards */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
-          <p className="text-xs font-medium text-emerald-800">মোট সক্রিয় টুলস ও সফটওয়্যার</p>
-          <p className="mt-1.5 text-2xl font-bold text-emerald-900 tabular-nums">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-xs font-medium text-slate-500">মোট সক্রিয় টুলস</p>
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
             {tools.length} টি
           </p>
-          <p className="mt-1 text-[11px] text-emerald-700">আনলকিং বক্স, ডঙ্গল ও সফটওয়্যার লাইসেন্স</p>
+          <p className="mt-1 text-[11px] text-emerald-700 font-medium">
+            লাভে আছে: {performance.profitableCount} টি
+          </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">ক্রয় বিনিয়োগের পরিমাণ</p>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
-            ৳ {totalInvestment.toLocaleString('en-US')}
+          <p className="text-xs font-medium text-slate-500">মোট টুলস খরচ</p>
+          <p className="mt-1.5 text-2xl font-bold text-rose-700 tabular-nums">
+            ৳ {performance.totalCost.toLocaleString('en-US')}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">টুলস ক্রয় বাবদ মোট খরচ</p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            ক্রয়: ৳{performance.totalInvestment.toLocaleString('en-US')}
+            {performance.totalExtraExpense > 0
+              ? ` + রিনিউ: ৳${performance.totalExtraExpense.toLocaleString('en-US')}`
+              : ''}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+          <p className="text-xs font-medium text-emerald-800">টুলস থেকে মোট আয়</p>
+          <p className="mt-1.5 text-2xl font-bold text-emerald-800 tabular-nums">
+            ৳ {performance.totalIncome.toLocaleString('en-US')}
+          </p>
+          <p className="mt-1 text-[11px] text-emerald-700">
+            খরচ উঠেছে: {performance.recoveryPercent}%
+          </p>
+        </div>
+
+        <div
+          className={`rounded-2xl border p-4 ${
+            performance.netProfit > 0
+              ? 'border-emerald-300 bg-emerald-50'
+              : performance.netProfit === 0 && performance.totalCost > 0
+                ? 'border-teal-200 bg-teal-50/60'
+                : 'border-amber-200 bg-amber-50/60'
+          }`}
+        >
+          <p
+            className={`text-xs font-medium ${
+              performance.netProfit > 0
+                ? 'text-emerald-800'
+                : performance.netProfit === 0 && performance.totalCost > 0
+                  ? 'text-teal-800'
+                  : 'text-amber-800'
+            }`}
+          >
+            {performance.netProfit >= 0 ? 'টুলস নিট লাভ' : 'খরচ উঠতে বাকি'}
+          </p>
+          <p
+            className={`mt-1.5 text-2xl font-bold tabular-nums ${
+              performance.netProfit > 0
+                ? 'text-emerald-900'
+                : performance.netProfit === 0 && performance.totalCost > 0
+                  ? 'text-teal-900'
+                  : 'text-amber-900'
+            }`}
+          >
+            {performance.netProfit >= 0
+              ? `+ ৳ ${performance.netProfit.toLocaleString('en-US')}`
+              : `৳ ${performance.remainingToRecover.toLocaleString('en-US')}`}
+          </p>
+          <p
+            className={`mt-1 text-[11px] font-medium ${
+              performance.netProfit > 0
+                ? 'text-emerald-700'
+                : performance.netProfit === 0 && performance.totalCost > 0
+                  ? 'text-teal-700'
+                  : 'text-amber-800'
+            }`}
+          >
+            {performance.netProfit > 0
+              ? 'খরচ উঠে লাভ হচ্ছে'
+              : performance.netProfit === 0 && performance.totalCost > 0
+                ? 'মূল খরচ সম্পূর্ণ উঠেছে'
+                : 'আরও আয় হলে লাভ শুরু হবে'}
+          </p>
         </div>
       </section>
 
@@ -124,6 +196,7 @@ export const TelecomToolsTab: React.FC<Props> = ({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredTools.map((tool) => {
             const isDeleting = confirmDeleteId === tool.id;
+            const stats = performance.perTool[tool.id];
 
             return (
               <div
@@ -132,24 +205,86 @@ export const TelecomToolsTab: React.FC<Props> = ({
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
                         <Wrench className="h-5 w-5" />
                       </div>
-                      <div>
-                        <h3 className="text-base font-bold text-slate-900">{tool.name}</h3>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-base font-bold text-slate-900">{tool.name}</h3>
                         <p className="text-xs text-slate-500 font-mono">
-                          ক্রয় তারিখ: {formatDateDMY(tool.purchaseDate)}
+                          ক্রয়: {formatDateDMY(tool.purchaseDate)}
                         </p>
                       </div>
                     </div>
+
+                    {stats.status === 'profit' && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        <TrendingUp className="h-3 w-3" />
+                        <span>লাভে আছে</span>
+                      </span>
+                    )}
+                    {stats.status === 'breakeven' && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-100 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>খরচ উঠেছে</span>
+                      </span>
+                    )}
+                    {stats.status === 'recovering' && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                        <Clock className="h-3 w-3" />
+                        <span>{stats.recoveryPercent}% উঠেছে</span>
+                      </span>
+                    )}
                   </div>
 
-                  <div className="mt-3.5 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
-                    <span className="text-xs font-medium text-slate-600">ক্রয় মূল্য / খরচ</span>
-                    <span className="text-sm font-bold text-slate-900 tabular-nums">
-                      ৳ {tool.purchaseCost.toLocaleString('en-US')}
-                    </span>
+                  {/* Cost vs Income Breakdown */}
+                  <div className="mt-3.5 grid grid-cols-2 gap-2">
+                    <div className="rounded-xl bg-slate-50 px-3 py-2">
+                      <span className="block text-[11px] font-medium text-slate-500">মোট খরচ</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums">
+                        ৳ {stats.totalCost.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/70 px-3 py-2">
+                      <span className="block text-[11px] font-medium text-emerald-700">
+                        মোট আয় ({stats.incomeCount}টি)
+                      </span>
+                      <span className="text-sm font-bold text-emerald-800 tabular-nums">
+                        ৳ {stats.totalIncome.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Cost Recovery Progress Bar & Profit Indicator */}
+                  <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      {stats.netProfit > 0 ? (
+                        <span className="text-emerald-700">
+                          খরচ উঠে লাভ হচ্ছে: +৳ {stats.netProfit.toLocaleString('en-US')}
+                        </span>
+                      ) : stats.status === 'breakeven' ? (
+                        <span className="text-teal-700">খরচ সম্পূর্ণ উঠেছে!</span>
+                      ) : stats.remainingToRecover > 0 ? (
+                        <span className="text-amber-800">
+                          খরচ উঠতে বাকি: ৳ {stats.remainingToRecover.toLocaleString('en-US')}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">কোনো আয়/খরচ এন্ট্রি নেই</span>
+                      )}
+                      <span className="text-slate-600 tabular-nums">{stats.recoveryPercent}%</span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          stats.netProfit > 0
+                            ? 'bg-emerald-600'
+                            : stats.status === 'breakeven'
+                              ? 'bg-teal-500'
+                              : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${stats.recoveryPercent}%` }}
+                      />
+                    </div>
                   </div>
 
                   {tool.note && (
@@ -159,7 +294,16 @@ export const TelecomToolsTab: React.FC<Props> = ({
                   )}
                 </div>
 
-                <div className="mt-4 border-t border-slate-100 pt-3">
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => onQuickToolIncome(tool.name)}
+                    className="inline-flex w-full min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>এই টুলস থেকে আয় যোগ করুন</span>
+                  </button>
+
                   {isDeleting ? (
                     <div className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 p-2 border border-rose-200">
                       <span className="text-xs font-semibold text-rose-700">মুছে ফেলবেন?</span>
@@ -184,7 +328,7 @@ export const TelecomToolsTab: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(tool.id)}
-                      className="inline-flex w-full min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/40 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors"
+                      className="inline-flex w-full min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/40 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>পুরাতন টুলস ডিলেট করুন</span>

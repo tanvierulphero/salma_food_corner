@@ -30,6 +30,7 @@ import {
   updateCustomerBakiEntry,
   validateLossInput,
   addTelecomTool,
+  calculateToolPerformance,
   deleteTelecomTool,
   normalizeTelecomTools,
   INVENTORY_CATEGORIES,
@@ -773,6 +774,99 @@ test('addTelecomTool and deleteTelecomTool manage software and hardware tools co
   assert.equal(del.updatedTools.length, 1);
   assert.ok(del.updatedTools[0].id.startsWith('tool-'));
 });
+
+test('calculateToolPerformance tracks cost recovery, avoids double-counting initial purchase tx, and detects profit', () => {
+  const tools: TelecomToolItem[] = [
+    { id: 't1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3000, createdAt: 1 },
+    { id: 't2', name: 'Chimera Tool', purchaseDate: '2026-02-01', purchaseCost: 4000, createdAt: 2 },
+    { id: 't3', name: 'EFT Pro', purchaseDate: '2026-03-01', purchaseCost: 1500, createdAt: 3 },
+  ];
+
+  const txs: TelecomTx[] = [
+    // Auto-logged purchase expense for UnlockTool (should not double count with purchaseCost 3000)
+    {
+      id: 'tx1',
+      kind: 'tools_expense',
+      title: 'টুলস ক্রয়: UnlockTool',
+      category: 'টুলস খরচ',
+      amount: 3000,
+      toolName: 'UnlockTool',
+      date: '2026-01-01',
+      createdAt: 1,
+    },
+    // Extra credit/renewal expense for UnlockTool
+    {
+      id: 'tx2',
+      kind: 'tools_expense',
+      title: 'UnlockTool ক্রেডিট',
+      category: 'টুলস খরচ',
+      amount: 500,
+      toolName: 'UnlockTool',
+      date: '2026-01-10',
+      createdAt: 2,
+    },
+    // Income for UnlockTool: 4500 total -> totalCost = 3500, profit = +1000
+    {
+      id: 'tx3',
+      kind: 'tools_income',
+      title: 'FRP Unlock',
+      category: 'টুলস সার্ভিস',
+      amount: 4500,
+      toolName: 'UnlockTool',
+      date: '2026-01-15',
+      createdAt: 3,
+    },
+    // Chimera Tool recovering: 2000 income vs 4000 cost -> 50% recovered, 2000 remaining
+    {
+      id: 'tx4',
+      kind: 'tools_income',
+      title: 'IMEI Repair',
+      category: 'টুলস সার্ভিস',
+      amount: 2000,
+      toolName: 'Chimera Tool',
+      date: '2026-02-10',
+      createdAt: 4,
+    },
+    // EFT Pro exact breakeven: 1500 income vs 1500 cost
+    {
+      id: 'tx5',
+      kind: 'tools_income',
+      title: 'Flash',
+      category: 'টুলস সার্ভিস',
+      amount: 1500,
+      toolName: 'EFT Pro',
+      date: '2026-03-05',
+      createdAt: 5,
+    },
+  ];
+
+  const perf = calculateToolPerformance(tools, txs);
+  assert.equal(perf.perTool['t1'].totalCost, 3500);
+  assert.equal(perf.perTool['t1'].totalIncome, 4500);
+  assert.equal(perf.perTool['t1'].netProfit, 1000);
+  assert.equal(perf.perTool['t1'].remainingToRecover, 0);
+  assert.equal(perf.perTool['t1'].recoveryPercent, 100);
+  assert.equal(perf.perTool['t1'].status, 'profit');
+
+  assert.equal(perf.perTool['t2'].totalCost, 4000);
+  assert.equal(perf.perTool['t2'].totalIncome, 2000);
+  assert.equal(perf.perTool['t2'].remainingToRecover, 2000);
+  assert.equal(perf.perTool['t2'].recoveryPercent, 50);
+  assert.equal(perf.perTool['t2'].status, 'recovering');
+
+  assert.equal(perf.perTool['t3'].status, 'breakeven');
+  assert.equal(perf.perTool['t3'].remainingToRecover, 0);
+
+  assert.equal(perf.totalInvestment, 8500);
+  assert.equal(perf.totalExtraExpense, 500);
+  assert.equal(perf.totalCost, 9000);
+  assert.equal(perf.totalIncome, 8000);
+  assert.equal(perf.netProfit, -1000);
+  assert.equal(perf.remainingToRecover, 1000);
+  assert.equal(perf.profitableCount, 1);
+  assert.equal(perf.recoveredCount, 2);
+});
+
 
 
 
