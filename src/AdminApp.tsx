@@ -701,6 +701,14 @@ export default function AdminApp() {
   const totalExpense = ledger.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
   const netBalance = totalIncome - totalExpense;
 
+  // 1 Month Data for Dashboard Marked Cards
+  const currentMonthStr = todayStr.substring(0, 7); // 'YYYY-MM'
+  const monthEntries = ledger.filter(l => l.date && l.date.startsWith(currentMonthStr));
+  const monthIncome = monthEntries.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
+  const monthExpense = monthEntries.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  const monthNetBalance = monthIncome - monthExpense;
+  const monthOrders = orders.filter(o => (o.date || '').startsWith(currentMonthStr));
+
   // -------------------------------------------------------------
   // ORDERS MANAGEMENT (স্ট্যাটাস, এডিট ও ডিলেট)
   // -------------------------------------------------------------
@@ -1086,45 +1094,45 @@ export default function AdminApp() {
         {activeTab === 'dashboard' && (
           <div className="space-y-4">
             
-            {/* Top 2x2 Mobile Stat Cards */}
+            {/* Top 2x2 Mobile Stat Cards (1 Month Data) */}
             <div className="grid grid-cols-2 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>মোট বিক্রয় ও আয়</span>
+                  <span>১ মাসের আয়</span>
                   <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" />
                 </div>
-                <p className="text-lg font-black text-gray-900">৳ {totalIncome}</p>
+                <p className="text-lg font-black text-gray-900">৳ {monthIncome}</p>
                 <p className="text-[10px] text-emerald-600 font-semibold mt-0.5">আজকের আয়: ৳{todayIncome}</p>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>মোট খরচ ও ব্যয়</span>
+                  <span>১ মাসের ব্যয়</span>
                   <ArrowDownRight className="w-3.5 h-3.5 text-red-600" />
                 </div>
-                <p className="text-lg font-black text-gray-900">৳ {totalExpense}</p>
+                <p className="text-lg font-black text-gray-900">৳ {monthExpense}</p>
                 <p className="text-[10px] text-red-600 font-semibold mt-0.5">আজকের ব্যয়: ৳{todayExpense}</p>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>নিট ক্যাশ ব্যালেন্স</span>
+                  <span>১ মাসের নিট ক্যাশ</span>
                   <DollarSign className="w-3.5 h-3.5 text-amber-600" />
                 </div>
-                <p className={`text-lg font-black ${netBalance >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                  ৳ {netBalance}
+                <p className={`text-lg font-black ${monthNetBalance >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                  ৳ {monthNetBalance}
                 </p>
-                <p className="text-[10px] text-gray-500 font-semibold mt-0.5">সর্বমোট নিট প্রফিট</p>
+                <p className="text-[10px] text-gray-500 font-semibold mt-0.5">চলতি মাসের নিট প্রফিট</p>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>মোট অর্ডার</span>
+                  <span>১ মাসের অর্ডার</span>
                   <Truck className="w-3.5 h-3.5 text-blue-600" />
                 </div>
-                <p className="text-lg font-black text-gray-900">{orders.length} টি</p>
+                <p className="text-lg font-black text-gray-900">{monthOrders.length} টি</p>
                 <p className="text-[10px] text-blue-600 font-semibold mt-0.5">
-                  সক্রিয়: {countActiveOrders(orders)} টি
+                  সক্রিয়: {countActiveOrders(monthOrders)} টি
                 </p>
               </div>
             </div>
