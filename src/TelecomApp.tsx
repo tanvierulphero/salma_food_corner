@@ -369,6 +369,27 @@ export default function TelecomApp() {
     [inventory, transactions, bakiRecords, loans, savings, losses]
   );
 
+  const currentMonthPrefix = todayStr.slice(0, 7);
+
+  const monthlySummary = useMemo(
+    () =>
+      calculateTelecomSummary({
+        inventory,
+        transactions,
+        bakiRecords,
+        loans,
+        savings,
+        losses,
+        monthFilter: currentMonthPrefix,
+      }),
+    [inventory, transactions, bakiRecords, loans, savings, losses, currentMonthPrefix]
+  );
+
+  const currentMonthTransactions = useMemo(
+    () => transactions.filter((tx) => (tx.date || '').startsWith(currentMonthPrefix)),
+    [transactions, currentMonthPrefix]
+  );
+
   const todaySummary = useMemo(
     () =>
       calculateTelecomSummary({
@@ -1296,8 +1317,10 @@ export default function TelecomApp() {
         {activeTab === 'dashboard' && (
           <TelecomDashboardTab
             summary={summary}
+            monthlySummary={monthlySummary}
             todaySummary={todaySummary}
-            recentTransactions={transactions}
+            currentMonthPrefix={currentMonthPrefix}
+            recentTransactions={currentMonthTransactions}
             onQuickAction={handleQuickAction}
             onNavigateTab={setActiveTab}
           />

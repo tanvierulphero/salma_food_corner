@@ -867,6 +867,100 @@ test('calculateToolPerformance tracks cost recovery, avoids double-counting init
   assert.equal(perf.recoveredCount, 2);
 });
 
+test('calculateTelecomSummary scopes income, expense, breakdowns, and losses to monthFilter while keeping live cashInHand', () => {
+  const txs: TelecomTx[] = [
+    {
+      id: 'm-prev-1',
+      kind: 'service_income',
+      title: 'আগের মাসের সার্ভিস',
+      category: 'সার্ভিস আয়',
+      serviceType: 'ফটোকপি',
+      amount: 1200,
+      date: '2026-11-25',
+      createdAt: 1,
+    },
+    {
+      id: 'm-prev-2',
+      kind: 'expense',
+      title: 'আগের মাসের খরচ',
+      category: 'দোকান খরচ',
+      amount: 300,
+      date: '2026-11-26',
+      createdAt: 2,
+    },
+    {
+      id: 'm-cur-1',
+      kind: 'service_income',
+      title: 'চলতি মাসের প্রিন্ট',
+      category: 'সার্ভিস আয়',
+      serviceType: 'ডকুমেন্ট প্রিন্ট',
+      amount: 500,
+      date: '2026-12-01',
+      createdAt: 3,
+    },
+    {
+      id: 'm-cur-2',
+      kind: 'recharge_income',
+      title: 'অফার কমিশন',
+      category: 'রিচার্জ কমিশন',
+      commissionType: 'অফার বিক্রয়ের কমিশন',
+      amount: 250,
+      date: '2026-12-02',
+      createdAt: 4,
+    },
+    {
+      id: 'm-cur-3',
+      kind: 'tools_income',
+      title: 'UnlockTool সার্ভিস',
+      category: 'টুলস আয়',
+      toolName: 'UnlockTool',
+      amount: 400,
+      date: '2026-12-02',
+      createdAt: 5,
+    },
+    {
+      id: 'm-cur-4',
+      kind: 'tools_expense',
+      title: 'ক্রেডিট',
+      category: 'টুলস খরচ',
+      toolName: 'UnlockTool',
+      amount: 150,
+      date: '2026-12-02',
+      createdAt: 6,
+    },
+  ];
+
+  const losses = [
+    { id: 'l-prev', whatLost: 'আগের ক্ষতি', reason: 'অন্য', amount: 600, date: '2026-11-10', createdAt: 1 },
+    { id: 'l-cur', whatLost: 'নতুন ক্ষতি', reason: 'নষ্ট', amount: 200, date: '2026-12-02', createdAt: 2 },
+  ];
+
+  const monthly = calculateTelecomSummary({
+    inventory: [],
+    transactions: txs,
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+    losses,
+    monthFilter: '2026-12',
+  });
+
+  assert.equal(monthly.serviceIncome, 500);
+  assert.equal(monthly.servicePrint, 500);
+  assert.equal(monthly.servicePhotocopy, 0);
+  assert.equal(monthly.rechargeIncome, 250);
+  assert.equal(monthly.toolsIncome, 400);
+  assert.equal(monthly.toolsExpense, 150);
+  assert.equal(monthly.toolsNetProfit, 250);
+  assert.equal(monthly.totalSalesAndToolsIncome, 1150);
+  assert.equal(monthly.totalBusinessExpense, 150);
+  assert.equal(monthly.operatingProfit, 1000);
+  assert.equal(monthly.totalLoss, 200);
+  assert.equal(monthly.lossCount, 1);
+  // cashInHand reflects all-time real wallet balance: (1200 - 300) + (1150 - 150) = 1900
+  assert.equal(monthly.cashInHand, 1900);
+});
+
 
 
 

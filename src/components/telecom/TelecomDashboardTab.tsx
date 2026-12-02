@@ -12,12 +12,14 @@ import {
   AlertTriangle,
   Printer,
 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, formatMonthMY } from '../../utils/dateFormatter';
 import type { TelecomSummary, TelecomTx, TelecomTxKind } from '../../utils/telecomLedger';
 
 interface Props {
   summary: TelecomSummary;
+  monthlySummary: TelecomSummary;
   todaySummary: TelecomSummary;
+  currentMonthPrefix: string;
   recentTransactions: TelecomTx[];
   onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => void;
   onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports') => void;
@@ -34,11 +36,14 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
 
 export const TelecomDashboardTab: React.FC<Props> = ({
   summary,
+  monthlySummary,
   todaySummary,
+  currentMonthPrefix,
   recentTransactions,
   onQuickAction,
   onNavigateTab,
 }) => {
+  const monthDisplay = formatMonthMY(currentMonthPrefix);
   return (
     <div className="space-y-6">
       {/* Primary Hero Anchor: Cash in Hand */}
@@ -51,7 +56,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             </p>
           </div>
           <p className="text-xs text-slate-300 tabular-nums sm:text-sm">
-            আজকের আয়{' '}
+            চলতি মাস: <span className="font-semibold text-white">{monthDisplay}</span> · আজকের আয়{' '}
             <span className="font-semibold text-emerald-400">
               ৳ {todaySummary.totalSalesAndToolsIncome.toLocaleString('en-US')}
             </span>{' '}
@@ -70,13 +75,13 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           onClick={() => onNavigateTab('ledger')}
           className="flex min-h-[44px] flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-emerald-300"
         >
-          <span className="text-xs font-medium text-slate-500">মোট আয় (সার্ভিস ও রিচার্জসহ)</span>
+          <span className="text-xs font-medium text-slate-500">চলতি মাসের আয়</span>
           <span className="mt-2 text-lg font-bold text-emerald-700 tabular-nums sm:text-xl">
-            ৳ {summary.totalSalesAndToolsIncome.toLocaleString('en-US')}
+            ৳ {monthlySummary.totalSalesAndToolsIncome.toLocaleString('en-US')}
           </span>
           <span className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            সার্ভিস: ৳ {summary.serviceIncome.toLocaleString('en-US')} · রিচার্জ: ৳{' '}
-            {summary.rechargeIncome.toLocaleString('en-US')}
+            সার্ভিস: ৳ {monthlySummary.serviceIncome.toLocaleString('en-US')} · রিচার্জ: ৳{' '}
+            {monthlySummary.rechargeIncome.toLocaleString('en-US')}
           </span>
         </button>
 
@@ -85,12 +90,12 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           onClick={() => onNavigateTab('ledger')}
           className="flex min-h-[44px] flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-rose-300"
         >
-          <span className="text-xs font-medium text-slate-500">মোট ব্যবসা খরচ</span>
+          <span className="text-xs font-medium text-slate-500">চলতি মাসের ব্যবসা খরচ</span>
           <span className="mt-2 text-lg font-bold text-rose-700 tabular-nums sm:text-xl">
-            ৳ {summary.totalBusinessExpense.toLocaleString('en-US')}
+            ৳ {monthlySummary.totalBusinessExpense.toLocaleString('en-US')}
           </span>
           <span className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            পরিচালন লাভ: ৳ {summary.operatingProfit.toLocaleString('en-US')}
+            চলতি মাসের লাভ: ৳ {monthlySummary.operatingProfit.toLocaleString('en-US')}
           </span>
         </button>
 
@@ -170,7 +175,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
         </button>
       </section>
 
-      {summary.totalLoss > 0 && (
+      {monthlySummary.totalLoss > 0 && (
         <button
           type="button"
           onClick={() => onNavigateTab('loss')}
@@ -178,10 +183,10 @@ export const TelecomDashboardTab: React.FC<Props> = ({
         >
           <span className="flex items-center gap-2 text-xs font-semibold text-rose-800 sm:text-sm">
             <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
-            <span>মোট নথিভুক্ত আর্থিক ক্ষতি ({summary.lossCount}টি এন্ট্রি)</span>
+            <span>চলতি মাসের নথিভুক্ত আর্থিক ক্ষতি ({monthlySummary.lossCount}টি এন্ট্রি)</span>
           </span>
           <span className="shrink-0 whitespace-nowrap text-sm font-bold text-rose-700 tabular-nums sm:text-base">
-            ৳ {summary.totalLoss.toLocaleString('en-US')} →
+            ৳ {monthlySummary.totalLoss.toLocaleString('en-US')} →
           </span>
         </button>
       )}
@@ -192,52 +197,55 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           {/* Shop Service Income Highlight */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">দোকানের সার্ভিস হতে আয়</h2>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">দোকানের সার্ভিস হতে আয়</h2>
+                <p className="text-[11px] font-medium text-slate-400">চলতি মাস ({monthDisplay})</p>
+              </div>
               <Printer className="h-4 w-4 text-indigo-600" />
             </div>
             <div className="mt-3 divide-y divide-slate-100 text-sm">
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">ফটোকপি</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.servicePhotocopy.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.servicePhotocopy.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">ডকুমেন্ট প্রিন্ট</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.servicePrint.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.servicePrint.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">ছবি</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.servicePhoto.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.servicePhoto.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">অনলাইন আবেদন</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.serviceOnlineApp.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.serviceOnlineApp.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">মোবাইল সার্ভিস</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.serviceMobileService.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.serviceMobileService.toLocaleString('en-US')}
                 </span>
               </div>
-              {summary.serviceOther > 0 && (
+              {monthlySummary.serviceOther > 0 && (
                 <div className="flex items-center justify-between gap-2 py-2">
                   <span className="text-slate-600">অন্যান্য সার্ভিস</span>
                   <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                    + ৳ {summary.serviceOther.toLocaleString('en-US')}
+                    + ৳ {monthlySummary.serviceOther.toLocaleString('en-US')}
                   </span>
                 </div>
               )}
               <div className="flex items-center justify-between gap-2 py-2.5">
-                <span className="font-semibold text-slate-900">মোট সার্ভিস আয়</span>
+                <span className="font-semibold text-slate-900">চলতি মাসের সার্ভিস আয়</span>
                 <span className="shrink-0 whitespace-nowrap text-base font-bold text-indigo-700 tabular-nums">
-                  ৳ {summary.serviceIncome.toLocaleString('en-US')}
+                  ৳ {monthlySummary.serviceIncome.toLocaleString('en-US')}
                 </span>
               </div>
             </div>
@@ -254,40 +262,43 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           {/* Recharge Commission Highlight */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">রিচার্জ ও কমিশন আয়</h2>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">রিচার্জ ও কমিশন আয়</h2>
+                <p className="text-[11px] font-medium text-slate-400">চলতি মাস ({monthDisplay})</p>
+              </div>
               <Smartphone className="h-4 w-4 text-teal-600" />
             </div>
             <div className="mt-3 divide-y divide-slate-100 text-sm">
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">অফার বিক্রয়ের কমিশন</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.rechargeOfferCommission.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.rechargeOfferCommission.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">কোম্পানি থেকে প্রাপ্ত কমিশন</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.rechargeCompanyCommission.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.rechargeCompanyCommission.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">সিম বিক্রয়ের কমিশন</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.rechargeSimCommission.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.rechargeSimCommission.toLocaleString('en-US')}
                 </span>
               </div>
-              {summary.rechargeRegularCommission > 0 && (
+              {monthlySummary.rechargeRegularCommission > 0 && (
                 <div className="flex items-center justify-between gap-2 py-2">
                   <span className="text-slate-600">সাধারণ রিচার্জ কমিশন</span>
                   <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                    + ৳ {summary.rechargeRegularCommission.toLocaleString('en-US')}
+                    + ৳ {monthlySummary.rechargeRegularCommission.toLocaleString('en-US')}
                   </span>
                 </div>
               )}
               <div className="flex items-center justify-between gap-2 py-2.5">
-                <span className="font-semibold text-slate-900">মোট রিচার্জ কমিশন</span>
+                <span className="font-semibold text-slate-900">চলতি মাসের রিচার্জ কমিশন</span>
                 <span className="shrink-0 whitespace-nowrap text-base font-bold text-teal-700 tabular-nums">
-                  ৳ {summary.rechargeIncome.toLocaleString('en-US')}
+                  ৳ {monthlySummary.rechargeIncome.toLocaleString('en-US')}
                 </span>
               </div>
             </div>
@@ -304,26 +315,29 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           {/* Tools Income Highlight */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">টুলস ও সফটওয়্যার আয়</h2>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">টুলস ও সফটওয়্যার আয়</h2>
+                <p className="text-[11px] font-medium text-slate-400">চলতি মাস ({monthDisplay})</p>
+              </div>
               <Wrench className="h-4 w-4 text-emerald-600" />
             </div>
             <div className="mt-3 divide-y divide-slate-100 text-sm">
               <div className="flex items-center justify-between gap-2 py-2">
-                <span className="text-slate-600">মোট টুলস আয়</span>
+                <span className="text-slate-600">টুলস আয়</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">
-                  + ৳ {summary.toolsIncome.toLocaleString('en-US')}
+                  + ৳ {monthlySummary.toolsIncome.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-600">টুলস ক্রেডিট / খরচ</span>
                 <span className="shrink-0 whitespace-nowrap font-semibold text-rose-700 tabular-nums">
-                  - ৳ {summary.toolsExpense.toLocaleString('en-US')}
+                  - ৳ {monthlySummary.toolsExpense.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 py-2.5">
-                <span className="font-semibold text-slate-900">টুলস নিট লাভ</span>
+                <span className="font-semibold text-slate-900">চলতি মাসের টুলস নিট লাভ</span>
                 <span className="shrink-0 whitespace-nowrap text-base font-bold text-slate-900 tabular-nums">
-                  ৳ {summary.toolsNetProfit.toLocaleString('en-US')}
+                  ৳ {monthlySummary.toolsNetProfit.toLocaleString('en-US')}
                 </span>
               </div>
             </div>
@@ -341,7 +355,10 @@ export const TelecomDashboardTab: React.FC<Props> = ({
         {/* Recent Activity */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-2">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">সাম্প্রতিক আয় ও খরচ</h2>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">চলতি মাসের আয় ও খরচ</h2>
+              <p className="text-[11px] font-medium text-slate-400">মাস: {monthDisplay}</p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigateTab('ledger')}
@@ -353,7 +370,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
 
           {recentTransactions.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">
-              এখনো কোনো লেনদেন এন্ট্রি করা হয়নি।
+              চলতি মাসে এখনো কোনো লেনদেন এন্ট্রি করা হয়নি।
             </div>
           ) : (
             <div className="mt-3 divide-y divide-slate-100">

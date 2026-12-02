@@ -500,12 +500,24 @@ export function calculateTelecomSummary(params: {
   savings: SavingsRecord[];
   losses?: LossRecord[];
   dateFilter?: string;
+  monthFilter?: string;
 }): TelecomSummary {
-  const { inventory, transactions, bakiRecords, loans, savings, losses = [], dateFilter } = params;
+  const {
+    inventory,
+    transactions,
+    bakiRecords,
+    loans,
+    savings,
+    losses = [],
+    dateFilter,
+    monthFilter,
+  } = params;
 
   const scopedTxs = dateFilter
     ? transactions.filter((t) => t.date === dateFilter)
-    : transactions;
+    : monthFilter
+      ? transactions.filter((t) => (t.date || '').startsWith(monthFilter))
+      : transactions;
 
   let dailyIncome = 0;
   let toolsIncome = 0;
@@ -648,7 +660,9 @@ export function calculateTelecomSummary(params: {
 
   const scopedLosses = dateFilter
     ? losses.filter((l) => l.date === dateFilter)
-    : losses;
+    : monthFilter
+      ? losses.filter((l) => (l.date || '').startsWith(monthFilter))
+      : losses;
   let totalLoss = 0;
   for (const l of scopedLosses) {
     totalLoss += Math.max(0, Number(l.amount) || 0);
