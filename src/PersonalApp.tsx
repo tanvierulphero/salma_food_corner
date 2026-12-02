@@ -301,17 +301,24 @@ export default function PersonalApp() {
     [entries, currentMonthPrefix]
   );
 
+  const monthlySourceSummaries = useMemo(
+    () => calculateSourceSummaries(sources, monthlyEntries),
+    [sources, monthlyEntries]
+  );
+
   const yearlyEntries = useMemo(
     () => entries.filter((i) => i.date.startsWith(currentYearPrefix)),
     [entries, currentYearPrefix]
   );
 
-  const todayExpense = useMemo(
-    () =>
-      entries
-        .filter((i) => i.date === todayStr)
-        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+  const todayEntries = useMemo(
+    () => entries.filter((i) => i.date === todayStr),
     [entries, todayStr]
+  );
+
+  const todayExpense = useMemo(
+    () => todayEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [todayEntries]
   );
 
   const monthExpense = useMemo(
@@ -329,21 +336,18 @@ export default function PersonalApp() {
     [entries]
   );
 
-  const salmaMonthExpense = useMemo(
-    () =>
-      monthlyEntries
-        .filter((i) => i.person === 'Salma')
-        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+  const salmaMonthSummary = useMemo(
+    () => calculatePersonSummary(monthlyEntries, 'Salma'),
     [monthlyEntries]
   );
 
-  const tanvirMonthExpense = useMemo(
-    () =>
-      monthlyEntries
-        .filter((i) => i.person === 'Tanvir')
-        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+  const tanvirMonthSummary = useMemo(
+    () => calculatePersonSummary(monthlyEntries, 'Tanvir'),
     [monthlyEntries]
   );
+
+  const salmaMonthExpense = salmaMonthSummary.expense;
+  const tanvirMonthExpense = tanvirMonthSummary.expense;
 
   // Filtered list for entries tab
   const filteredEntries = useMemo(() => {
@@ -492,7 +496,7 @@ export default function PersonalApp() {
           {/* TAB 1: DASHBOARD */}
           {activeTab === 'dashboard' && (
             <div className="space-y-4">
-              {/* Top Expense Overview Cards */}
+              {/* Top Expense Overview Cards (Current Month Data) */}
               <div className="grid grid-cols-2 gap-3" data-testid="summary-cards-grid">
                 <div
                   data-testid="month-expense-card"
@@ -506,27 +510,27 @@ export default function PersonalApp() {
                     ৳ {monthExpense.toLocaleString('en-IN')}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    আজকের খরচ: ৳{todayExpense.toLocaleString('en-IN')}
+                    চলতি মাসে এন্ট্রি: {monthlyEntries.length} টি
                   </p>
                 </div>
 
                 <div
-                  data-testid="total-expense-card"
+                  data-testid="today-expense-card"
                   className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
-                    <span className="leading-snug">সর্বমোট খরচ</span>
+                    <span className="leading-snug">আজকের খরচ</span>
                     <Wallet className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   </div>
                   <p className="text-xl font-black text-slate-900">
-                    ৳ {overallSummary.totalExpense.toLocaleString('en-IN')}
+                    ৳ {todayExpense.toLocaleString('en-IN')}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    মোট এন্ট্রি: {overallSummary.entryCount} টি
+                    আজকের এন্ট্রি: {todayEntries.length} টি
                   </p>
                 </div>
 
-                {sourceSummaries.map((src, idx) => {
+                {monthlySourceSummaries.map((src, idx) => {
                   const accent = SOURCE_CARD_ACCENTS[idx % SOURCE_CARD_ACCENTS.length];
                   return (
                     <div
@@ -542,51 +546,43 @@ export default function PersonalApp() {
                         ৳ {src.expense.toLocaleString('en-IN')}
                       </p>
                       <p className="text-[11px] text-slate-400">
-                        মোট খরচ • {src.count} টি
+                        চলতি মাসের খরচ • {src.count} টি
                       </p>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Person-wise Expense Breakdown */}
-              <div className="grid grid-cols-1 gap-3">
-                <div className="bg-gradient-to-br from-pink-50 to-rose-50 border border-pink-200 p-4 rounded-2xl shadow-xs space-y-2.5">
+              {/* Person-wise Current Month Expense Breakdown */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-gradient-to-br from-pink-50 to-rose-50 border border-pink-200 p-4 rounded-2xl shadow-xs space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-pink-700 uppercase tracking-wider">
-                      সালমা (Salma) খরচ হিসাব
+                    <span className="text-xs font-extrabold text-pink-700">
+                      সালমা (চলতি মাস)
                     </span>
                     <User className="w-4 h-4 text-pink-600" />
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-pink-100 text-xs">
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">চলতি মাসের খরচ</p>
-                      <p className="font-black text-rose-600">৳ {salmaMonthExpense.toLocaleString('en-IN')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">সর্বমোট খরচ</p>
-                      <p className="font-black text-pink-900">৳ {salmaSummary.expense.toLocaleString('en-IN')}</p>
-                    </div>
-                  </div>
+                  <p className="text-xl font-black text-rose-600">
+                    ৳ {salmaMonthSummary.expense.toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-pink-700/80 font-medium">
+                    চলতি মাসে {salmaMonthSummary.count} টি খরচ
+                  </p>
                 </div>
 
-                <div className="bg-gradient-to-br from-blue-50 to-sky-50 border border-blue-200 p-4 rounded-2xl shadow-xs space-y-2.5">
+                <div className="bg-gradient-to-br from-blue-50 to-sky-50 border border-blue-200 p-4 rounded-2xl shadow-xs space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-blue-700 uppercase tracking-wider">
-                      তানভীর (Tanvir) খরচ হিসাব
+                    <span className="text-xs font-extrabold text-blue-700">
+                      তানভীর (চলতি মাস)
                     </span>
                     <User className="w-4 h-4 text-blue-600" />
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-blue-100 text-xs">
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">চলতি মাসের খরচ</p>
-                      <p className="font-black text-rose-600">৳ {tanvirMonthExpense.toLocaleString('en-IN')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">সর্বমোট খরচ</p>
-                      <p className="font-black text-blue-900">৳ {tanvirSummary.expense.toLocaleString('en-IN')}</p>
-                    </div>
-                  </div>
+                  <p className="text-xl font-black text-rose-600">
+                    ৳ {tanvirMonthSummary.expense.toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-blue-700/80 font-medium">
+                    চলতি মাসে {tanvirMonthSummary.count} টি খরচ
+                  </p>
                 </div>
               </div>
 
@@ -773,9 +769,30 @@ export default function PersonalApp() {
             </div>
           )}
 
-          {/* TAB 3: REPORTS (Expense-only: Weekly, Monthly, Yearly, Source-wise, Person-wise) */}
+          {/* TAB 3: REPORTS (Complete All-time, Weekly, Monthly, Yearly, Source-wise, Person-wise) */}
           {activeTab === 'reports' && (
             <div className="space-y-3">
+              {/* All-Time Total Expense Report */}
+              <div
+                data-testid="report-total-expense-card"
+                className="bg-gradient-to-r from-rose-600 to-red-700 text-white p-4 rounded-2xl shadow-sm space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-rose-100">
+                    সর্বমোট খরচ (সম্পূর্ণ হিসাব)
+                  </h3>
+                  <Wallet className="w-4 h-4 text-rose-200" />
+                </div>
+                <div className="flex items-baseline justify-between">
+                  <p className="text-2xl font-black">
+                    ৳ {overallSummary.totalExpense.toLocaleString('en-IN')}
+                  </p>
+                  <span className="text-[11px] font-bold bg-white/15 px-2.5 py-0.5 rounded-full">
+                    মোট এন্ট্রি: {overallSummary.entryCount} টি
+                  </span>
+                </div>
+              </div>
+
               {/* Weekly Report Summary */}
               <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
