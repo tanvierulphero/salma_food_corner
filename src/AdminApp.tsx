@@ -1094,11 +1094,11 @@ export default function AdminApp() {
         {activeTab === 'dashboard' && (
           <div className="space-y-4">
             
-            {/* Top 2x2 Mobile Stat Cards (1 Month Data) */}
+            {/* Top 2x2 Mobile Stat Cards (Current Month Data) */}
             <div className="grid grid-cols-2 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>১ মাসের আয়</span>
+                  <span>চলতি মাসের আয়</span>
                   <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" />
                 </div>
                 <p className="text-lg font-black text-gray-900">৳ {monthIncome}</p>
@@ -1107,7 +1107,7 @@ export default function AdminApp() {
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>১ মাসের ব্যয়</span>
+                  <span>চলতি মাসের ব্যয়</span>
                   <ArrowDownRight className="w-3.5 h-3.5 text-red-600" />
                 </div>
                 <p className="text-lg font-black text-gray-900">৳ {monthExpense}</p>
@@ -1116,7 +1116,7 @@ export default function AdminApp() {
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>১ মাসের নিট ক্যাশ</span>
+                  <span>চলতি মাসের নিট ক্যাশ</span>
                   <DollarSign className="w-3.5 h-3.5 text-amber-600" />
                 </div>
                 <p className={`text-lg font-black ${monthNetBalance >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
@@ -1127,7 +1127,7 @@ export default function AdminApp() {
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
                 <div className="flex items-center justify-between text-gray-500 text-[11px] mb-1">
-                  <span>১ মাসের অর্ডার</span>
+                  <span>চলতি মাসের অর্ডার</span>
                   <Truck className="w-3.5 h-3.5 text-blue-600" />
                 </div>
                 <p className="text-lg font-black text-gray-900">{monthOrders.length} টি</p>
