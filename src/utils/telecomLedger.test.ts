@@ -128,9 +128,14 @@ test('baki payment and loan repayment enforce remaining cap and update balances'
   const overLoan = applyLoanRepayment(loans, 'l1', 9500, '2026-11-30');
   assert.equal(overLoan.ok, false);
 
-  const paidLoan = applyLoanRepayment(loans, 'l1', 3000, '2026-11-30');
+  const invalidDateLoan = applyLoanRepayment(loans, 'l1', 1000, 'invalid-date');
+  assert.equal(invalidDateLoan.ok, false);
+
+  const paidLoan = applyLoanRepayment(loans, 'l1', 3000, '2026-12-05', 'ডিসেম্বর কিস্তি');
   assert.equal(paidLoan.ok, true);
   assert.equal(paidLoan.updatedLoans[0].paidAmount, 5000);
+  assert.equal(paidLoan.updatedLoans[0].repayments[0].date, '2026-12-05');
+  assert.equal(paidLoan.updatedLoans[0].repayments[0].note, 'ডিসেম্বর কিস্তি');
 });
 
 test('summary calculates shop services, recharge commissions, tools profit, baki, loan, multiple savings funds, and cash in hand', () => {

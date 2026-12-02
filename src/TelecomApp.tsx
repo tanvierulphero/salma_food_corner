@@ -308,6 +308,7 @@ export default function TelecomApp() {
     totalPayable: string;
     installmentType: LoanInstallmentType;
     startDate: string;
+    installmentDueDate: string;
     note: string;
   }>({
     lenderName: '',
@@ -316,6 +317,7 @@ export default function TelecomApp() {
     totalPayable: '',
     installmentType: 'মাসিক',
     startDate: todayStr,
+    installmentDueDate: '',
     note: '',
   });
 
@@ -885,6 +887,9 @@ export default function TelecomApp() {
       paidAmount: 0,
       installmentType: loanForm.installmentType,
       startDate: loanForm.startDate,
+      ...(loanForm.installmentDueDate
+        ? { installmentDueDate: loanForm.installmentDueDate }
+        : {}),
       note: loanForm.note.trim(),
       repayments: [],
       createdAt: Date.now(),
@@ -898,13 +903,19 @@ export default function TelecomApp() {
       totalPayable: '',
       installmentType: 'মাসিক',
       startDate: todayStr,
+      installmentDueDate: '',
       note: '',
     });
     showToast('নতুন ব্যবসা লোন যুক্ত হয়েছে ও ক্যাশে যোগ হয়েছে।');
   };
 
-  const handleRepayLoan = (loanId: string, amount: number, note: string): boolean => {
-    const res = applyLoanRepayment(loans, loanId, amount, todayStr, note);
+  const handleRepayLoan = (
+    loanId: string,
+    amount: number,
+    date: string,
+    note: string
+  ): boolean => {
+    const res = applyLoanRepayment(loans, loanId, amount, date, note);
     if (!res.ok) {
       showToast(res.error || 'লোন পরিশোধ ব্যর্থ হয়েছে।', 'error');
       return false;
@@ -912,6 +923,24 @@ export default function TelecomApp() {
     setLoans(res.updatedLoans);
     showToast(`৳ ${amount.toLocaleString('en-US')} লোন কিস্তি পরিশোধ হয়েছে।`);
     return true;
+  };
+
+  const handleUpdateLoanDueDate = (loanId: string, installmentDueDate: string) => {
+    setLoans((prev) =>
+      prev.map((l) =>
+        l.id === loanId
+          ? {
+              ...l,
+              installmentDueDate: installmentDueDate || undefined,
+            }
+          : l
+      )
+    );
+    showToast(
+      installmentDueDate
+        ? 'কিস্তি পরিশোধের তারিখ আপডেট হয়েছে।'
+        : 'কিস্তি পরিশোধের তারিখ মুছে ফেলা হয়েছে।'
+    );
   };
 
   const handleCreateSavingsFund = (rawName: string): boolean => {
@@ -1377,6 +1406,7 @@ export default function TelecomApp() {
             onDeleteCustomerEntry={handleDeleteCustomerEntry}
             onAddLoan={() => setLoanModalOpen(true)}
             onRepayLoan={handleRepayLoan}
+            onUpdateLoanDueDate={handleUpdateLoanDueDate}
             onDeleteLoan={(id) => {
               setLoans((prev) => prev.filter((l) => l.id !== id));
               showToast('লোন রেকর্ড মুছে ফেলা হয়েছে।');
@@ -2390,7 +2420,7 @@ export default function TelecomApp() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="loan-date" className="block text-xs font-semibold text-slate-700">
-                    তারিখ
+                    লোন নেওয়ার তারিখ
                   </label>
                   <DateInputDMY
                     id="loan-date"
@@ -2402,17 +2432,37 @@ export default function TelecomApp() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="loan-note" className="block text-xs font-semibold text-slate-700">
-                    নোট (ঐচ্ছিক)
+                  <label
+                    htmlFor="loan-due-date"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    কিস্তি পরিশোধের তারিখ
                   </label>
-                  <input
-                    id="loan-note"
-                    type="text"
-                    value={loanForm.note}
-                    onChange={(e) => setLoanForm((prev) => ({ ...prev, note: e.target.value }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  <DateInputDMY
+                    id="loan-due-date"
+                    value={loanForm.installmentDueDate}
+                    onValueChange={(val) =>
+                      setLoanForm((prev) => ({ ...prev, installmentDueDate: val }))
+                    }
+                    placeholder="দিন-মাস-বছর (ঐচ্ছিক)"
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="loan-note" className="block text-xs font-semibold text-slate-700">
+                  নোট (ঐচ্ছিক)
+                </label>
+                <input
+                  id="loan-note"
+                  type="text"
+                  value={loanForm.note}
+                  onChange={(e) => setLoanForm((prev) => ({ ...prev, note: e.target.value }))}
+                  placeholder="যেমন: প্রতি মাসের ৫ তারিখ কিস্তি..."
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                />
               </div>
 
               <div className="flex gap-2.5 pt-2">

@@ -51,7 +51,8 @@ interface Props {
   ) => boolean;
   onDeleteCustomerEntry: (customerId: string, entryId: string) => void;
   onAddLoan: () => void;
-  onRepayLoan: (loanId: string, amount: number, note: string) => boolean;
+  onRepayLoan: (loanId: string, amount: number, date: string, note: string) => boolean;
+  onUpdateLoanDueDate: (loanId: string, installmentDueDate: string) => void;
   onDeleteLoan: (loanId: string) => void;
 }
 
@@ -69,6 +70,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
   onDeleteCustomerEntry,
   onAddLoan,
   onRepayLoan,
+  onUpdateLoanDueDate,
   onDeleteLoan,
 }) => {
   const [subTab, setSubTab] = useState<'baki' | 'loan'>('baki');
@@ -109,7 +111,11 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
   // Loan state
   const [repayingLoanId, setRepayingLoanId] = useState<string | null>(null);
   const [repayLoanAmount, setRepayLoanAmount] = useState('');
+  const [repayLoanDate, setRepayLoanDate] = useState(todayStr);
   const [repayLoanNote, setRepayLoanNote] = useState('');
+  const [editingDueDateLoanId, setEditingDueDateLoanId] = useState<string | null>(null);
+  const [editingDueDateValue, setEditingDueDateValue] = useState('');
+  const [expandedLoanHistoryIds, setExpandedLoanHistoryIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteLoanId, setConfirmDeleteLoanId] = useState<string | null>(null);
 
   const filteredCustomers = useMemo(
@@ -1149,10 +1155,65 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                         <div className="min-w-0">
                           <h3 className="text-base font-bold text-slate-900">{loan.lenderName}</h3>
                           <p className="mt-0.5 text-xs text-slate-500">
-                            {loan.lenderType} · কিস্তি: {loan.installmentType} ·{' '}
+                            {loan.lenderType} · কিস্তি: {loan.installmentType} · নেওয়া:{' '}
                             {formatDateDMY(loan.startDate)}
                           </p>
-                          {loan.note && <p className="mt-1 text-xs text-slate-600">{loan.note}</p>}
+                          {editingDueDateLoanId === loan.id ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <DateInputDMY
+                                value={editingDueDateValue}
+                                onValueChange={setEditingDueDateValue}
+                                placeholder="কিস্তির তারিখ"
+                                aria-label="কিস্তি পরিশোধের তারিখ"
+                                className="min-h-[34px] w-40 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUpdateLoanDueDate(loan.id, editingDueDateValue);
+                                  setEditingDueDateLoanId(null);
+                                }}
+                                className="min-h-[34px] rounded-lg bg-slate-900 px-2.5 text-xs font-semibold text-white"
+                              >
+                                সংরক্ষণ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingDueDateLoanId(null)}
+                                className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600"
+                              >
+                                বাতিল
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                              {loan.installmentDueDate ? (
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 tabular-nums">
+                                  কিস্তি পরিশোধের তারিখ: {formatDateDMY(loan.installmentDueDate)}
+                                </span>
+                              ) : !isCleared ? (
+                                <span className="text-xs text-slate-400">
+                                  কিস্তি পরিশোধের তারিখ উল্লেখ নেই
+                                </span>
+                              ) : null}
+                              {!isCleared && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDueDateLoanId(loan.id);
+                                    setEditingDueDateValue(loan.installmentDueDate || '');
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:underline"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>
+                                    {loan.installmentDueDate ? 'তারিখ পরিবর্তন' : 'তারিখ যোগ করুন'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {loan.note && <p className="mt-1.5 text-xs text-slate-600">{loan.note}</p>}
                         </div>
 
                         {confirmDeleteLoanId === loan.id ? (
@@ -1226,16 +1287,49 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      {loan.repayments && loan.repayments.length > 0 && (
-                        <div className="mt-2.5 space-y-1 text-xs text-slate-500">
-                          {loan.repayments.slice(0, 2).map((rp) => (
-                            <p key={rp.id} className="tabular-nums">
-                              কিস্তি: ৳ {rp.amount.toLocaleString('en-US')} · {formatDateDMY(rp.date)}
-                              {rp.note ? ` (${rp.note})` : ''}
-                            </p>
-                          ))}
-                        </div>
-                      )}
+                      {loan.repayments && loan.repayments.length > 0 && (() => {
+                        const isExpanded = Boolean(expandedLoanHistoryIds[loan.id]);
+                        const visibleRepayments = isExpanded
+                          ? loan.repayments
+                          : loan.repayments.slice(0, 3);
+                        return (
+                          <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 space-y-1 text-xs text-slate-600">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-slate-700">
+                                পরিশোধিত কিস্তির তারিখ ও হিসাব ({loan.repayments.length}টি)
+                              </span>
+                              {loan.repayments.length > 3 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedLoanHistoryIds((prev) => ({
+                                      ...prev,
+                                      [loan.id]: !isExpanded,
+                                    }))
+                                  }
+                                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                                >
+                                  {isExpanded ? 'সংক্ষেপ করুন' : 'সব দেখুন'}
+                                </button>
+                              )}
+                            </div>
+                            {visibleRepayments.map((rp) => (
+                              <p
+                                key={rp.id}
+                                className="flex items-center justify-between gap-2 tabular-nums"
+                              >
+                                <span className="truncate">
+                                  তারিখ: <b>{formatDateDMY(rp.date)}</b>
+                                  {rp.note ? ` · ${rp.note}` : ''}
+                                </span>
+                                <span className="shrink-0 font-semibold text-emerald-700">
+                                  ৳ {rp.amount.toLocaleString('en-US')}
+                                </span>
+                              </p>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="mt-3">
@@ -1245,23 +1339,58 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                           <span>লোন সম্পূর্ণ পরিশোধিত</span>
                         </div>
                       ) : repayingLoanId === loan.id ? (
-                        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                          <div className="grid grid-cols-2 gap-2">
-                            <AmountCalcInput
-                              min={1}
-                              value={repayLoanAmount}
-                              onValueChange={setRepayLoanAmount}
-                              placeholder="কিস্তির টাকা (যেমন: 500+200)"
-                              aria-label="কিস্তির টাকার পরিমাণ"
-                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
-                            />
+                        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label
+                                htmlFor={`repay-amt-${loan.id}`}
+                                className="block text-[11px] font-semibold text-slate-700"
+                              >
+                                কিস্তির টাকার পরিমাণ (৳)
+                              </label>
+                              <AmountCalcInput
+                                id={`repay-amt-${loan.id}`}
+                                min={1}
+                                value={repayLoanAmount}
+                                onValueChange={setRepayLoanAmount}
+                                placeholder="কিস্তির টাকা (যেমন: 500+200)"
+                                aria-label="কিস্তির টাকার পরিমাণ"
+                                className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor={`repay-date-${loan.id}`}
+                                className="block text-[11px] font-semibold text-slate-700"
+                              >
+                                কিস্তি পরিশোধের তারিখ
+                              </label>
+                              <DateInputDMY
+                                id={`repay-date-${loan.id}`}
+                                required
+                                value={repayLoanDate}
+                                onValueChange={setRepayLoanDate}
+                                aria-label="কিস্তি পরিশোধের তারিখ"
+                                wrapperClassName="mt-1"
+                                className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`repay-note-${loan.id}`}
+                              className="block text-[11px] font-semibold text-slate-700"
+                            >
+                              নোট (ঐচ্ছিক)
+                            </label>
                             <input
+                              id={`repay-note-${loan.id}`}
                               type="text"
                               value={repayLoanNote}
                               onChange={(e) => setRepayLoanNote(e.target.value)}
                               placeholder="নোট (ঐচ্ছিক)"
                               aria-label="লোন কিস্তির নোট"
-                              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm"
+                              className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm"
                             />
                           </div>
                           <div className="flex gap-2">
@@ -1269,9 +1398,10 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                               type="button"
                               onClick={() => {
                                 const amt = parseAmountValue(repayLoanAmount);
-                                if (onRepayLoan(loan.id, amt, repayLoanNote)) {
+                                if (onRepayLoan(loan.id, amt, repayLoanDate, repayLoanNote)) {
                                   setRepayingLoanId(null);
                                   setRepayLoanAmount('');
+                                  setRepayLoanDate(todayStr);
                                   setRepayLoanNote('');
                                 }
                               }}
@@ -1294,6 +1424,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                           onClick={() => {
                             setRepayingLoanId(loan.id);
                             setRepayLoanAmount(String(remaining));
+                            setRepayLoanDate(todayStr);
                             setRepayLoanNote('');
                           }}
                           className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"

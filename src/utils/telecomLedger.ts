@@ -112,6 +112,7 @@ export interface LoanRecord {
   paidAmount: number;
   installmentType: LoanInstallmentType;
   startDate: string;
+  installmentDueDate?: string;
   note?: string;
   repayments: LoanRepayment[];
   createdAt: number;
@@ -1457,6 +1458,9 @@ export function applyLoanRepayment(
   const amt = Number(repayAmount) || 0;
   if (amt <= 0) {
     return { ok: false, updatedLoans: loans, error: 'সঠিক কিস্তির পরিমাণ লিখুন।' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    return { ok: false, updatedLoans: loans, error: 'কিস্তি পরিশোধের সঠিক তারিখ দিন।' };
   }
   const remaining = Math.max(0, target.totalPayable - target.paidAmount);
   if (amt > remaining) {
