@@ -22,6 +22,8 @@ import { parseAmountValue } from '../../utils/mathInput';
 import {
   computeCustomerLedgerRows,
   filterBakiCustomers,
+  getLoanRepaymentsWithSerial,
+  getNextLoanInstallmentNumber,
   type BakiCustomerStatusFilter,
   type BakiRecord,
   type BakiTxType,
@@ -1144,6 +1146,8 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                     ? Math.min(100, Math.round((loan.paidAmount / loan.totalPayable) * 100))
                     : 100;
                 const isCleared = remaining === 0;
+                const repaymentsWithSerial = getLoanRepaymentsWithSerial(loan.repayments);
+                const nextSerial = getNextLoanInstallmentNumber(loan.repayments);
 
                 return (
                   <div
@@ -1287,18 +1291,18 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      {loan.repayments && loan.repayments.length > 0 && (() => {
+                      {repaymentsWithSerial.length > 0 && (() => {
                         const isExpanded = Boolean(expandedLoanHistoryIds[loan.id]);
                         const visibleRepayments = isExpanded
-                          ? loan.repayments
-                          : loan.repayments.slice(0, 3);
+                          ? repaymentsWithSerial
+                          : repaymentsWithSerial.slice(0, 3);
                         return (
-                          <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 space-y-1 text-xs text-slate-600">
+                          <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 space-y-1.5 text-xs text-slate-600">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-slate-700">
-                                পরিশোধিত কিস্তির তারিখ ও হিসাব ({loan.repayments.length}টি)
+                                পরিশোধিত কিস্তির তারিখ ও হিসাব ({repaymentsWithSerial.length}টি)
                               </span>
-                              {loan.repayments.length > 3 && (
+                              {repaymentsWithSerial.length > 3 && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1314,18 +1318,23 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                               )}
                             </div>
                             {visibleRepayments.map((rp) => (
-                              <p
+                              <div
                                 key={rp.id}
                                 className="flex items-center justify-between gap-2 tabular-nums"
                               >
-                                <span className="truncate">
-                                  তারিখ: <b>{formatDateDMY(rp.date)}</b>
-                                  {rp.note ? ` · ${rp.note}` : ''}
-                                </span>
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="shrink-0 rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-800">
+                                    কিস্তি #{rp.serialNumber}
+                                  </span>
+                                  <span className="truncate">
+                                    তারিখ: <b>{formatDateDMY(rp.date)}</b>
+                                    {rp.note ? ` · ${rp.note}` : ''}
+                                  </span>
+                                </div>
                                 <span className="shrink-0 font-semibold text-emerald-700">
                                   ৳ {rp.amount.toLocaleString('en-US')}
                                 </span>
-                              </p>
+                              </div>
                             ))}
                           </div>
                         );
@@ -1340,6 +1349,14 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                         </div>
                       ) : repayingLoanId === loan.id ? (
                         <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
+                            <span className="text-xs font-bold text-slate-800">
+                              নতুন কিস্তি পরিশোধ
+                            </span>
+                            <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                              কিস্তি #{nextSerial}
+                            </span>
+                          </div>
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <div>
                               <label
@@ -1411,7 +1428,12 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRepayingLoanId(null)}
+                              onClick={() => {
+                                setRepayingLoanId(null);
+                                setRepayLoanAmount('');
+                                setRepayLoanDate(todayStr);
+                                setRepayLoanNote('');
+                              }}
                               className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
                             >
                               বাতিল
@@ -1423,13 +1445,13 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                           type="button"
                           onClick={() => {
                             setRepayingLoanId(loan.id);
-                            setRepayLoanAmount(String(remaining));
+                            setRepayLoanAmount('');
                             setRepayLoanDate(todayStr);
                             setRepayLoanNote('');
                           }}
                           className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
                         >
-                          কিস্তি / লোন পরিশোধ করুন
+                          কিস্তি / লোন পরিশোধ করুন (কিস্তি #{nextSerial})
                         </button>
                       )}
                     </div>

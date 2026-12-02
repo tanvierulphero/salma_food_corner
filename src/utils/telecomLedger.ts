@@ -98,6 +98,7 @@ export type LoanInstallmentType = 'দৈনিক' | 'সাপ্তাহি�
 
 export interface LoanRepayment {
   id: string;
+  installmentNumber?: number;
   amount: number;
   date: string;
   note?: string;
@@ -1444,6 +1445,30 @@ export function applyBakiPayment(
   return { ok: true, updatedRecords };
 }
 
+export function getNextLoanInstallmentNumber(repayments?: LoanRepayment[]): number {
+  const list = repayments || [];
+  let maxExplicit = 0;
+  for (const rp of list) {
+    if (typeof rp.installmentNumber === 'number' && rp.installmentNumber > maxExplicit) {
+      maxExplicit = rp.installmentNumber;
+    }
+  }
+  return Math.max(list.length, maxExplicit) + 1;
+}
+
+export function getLoanRepaymentsWithSerial(
+  repayments?: LoanRepayment[]
+): Array<LoanRepayment & { serialNumber: number }> {
+  const list = repayments || [];
+  return list.map((rp, idx) => ({
+    ...rp,
+    serialNumber:
+      typeof rp.installmentNumber === 'number' && rp.installmentNumber > 0
+        ? rp.installmentNumber
+        : list.length - idx,
+  }));
+}
+
 export function applyLoanRepayment(
   loans: LoanRecord[],
   loanId: string,
@@ -1470,11 +1495,13 @@ export function applyLoanRepayment(
       error: `অবশিষ্ট লোনের (৳${remaining}) চেয়ে বেশি পরিশোধ করা যাবে না।`,
     };
   }
+  const nextInstallmentNumber = getNextLoanInstallmentNumber(target.repayments);
   const repayment: LoanRepayment = {
     id: `lr-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    installmentNumber: nextInstallmentNumber,
     amount: amt,
     date,
-    note: note?.trim() || 'লোন কিস্তি পরিশোধ',
+    note: note?.trim() || `${nextInstallmentNumber}নং কিস্তি পরিশোধ`,
   };
   const updatedLoans = loans.map((l) =>
     l.id === loanId

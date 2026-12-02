@@ -20,6 +20,8 @@ import {
   deductInventoryStock,
   deleteCustomerBakiEntry,
   filterBakiCustomers,
+  getLoanRepaymentsWithSerial,
+  getNextLoanInstallmentNumber,
   hasInventoryItemSales,
   normalizeCustomerBakiRecords,
   recordBakiSaleForCustomer,
@@ -966,7 +968,49 @@ test('calculateTelecomSummary scopes income, expense, breakdowns, and losses to 
   assert.equal(monthly.cashInHand, 1900);
 });
 
+test('applyLoanRepayment assigns sequential installmentNumber and resolves legacy repayment serials', () => {
+  const initialLoan: LoanRecord = {
+    id: 'loan-serial-1',
+    lenderName: 'আশা এনজিও',
+    lenderType: 'এনজিও / কিস্তি',
+    principalAmount: 10000,
+    totalPayable: 12000,
+    paidAmount: 0,
+    installmentType: 'মাসিক',
+    startDate: '2026-11-01',
+    installmentDueDate: '2026-12-05',
+    repayments: [],
+    createdAt: 1,
+  };
 
+  assert.equal(getNextLoanInstallmentNumber(initialLoan.repayments), 1);
 
+  const first = applyLoanRepayment([initialLoan], 'loan-serial-1', 2000, '2026-12-01');
+  assert.equal(first.ok, true);
+  assert.equal(first.updatedLoans[0].repayments[0].installmentNumber, 1);
+  assert.equal(first.updatedLoans[0].repayments[0].note, '1নং কিস্তি পরিশোধ');
+  assert.equal(getNextLoanInstallmentNumber(first.updatedLoans[0].repayments), 2);
 
+  const second = applyLoanRepayment(first.updatedLoans, 'loan-serial-1', 2500, '2026-12-10', 'সময়মতো জমা');
+  assert.equal(second.ok, true);
+  assert.equal(second.updatedLoans[0].repayments[0].installmentNumber, 2);
+  assert.equal(second.updatedLoans[0].repayments[0].note, 'সময়মতো জমা');
+  assert.equal(getNextLoanInstallmentNumber(second.updatedLoans[0].repayments), 3);
 
+  const serialList = getLoanRepaymentsWithSerial(second.updatedLoans[0].repayments);
+  assert.deepEqual(
+    serialList.map((rp) => rp.serialNumber),
+    [2, 1]
+  );
+
+  // Legacy repayments stored newest-first without installmentNumber derive chronological serials
+  const legacyRepayments = [
+    { id: 'old-2', amount: 1500, date: '2026-11-20' },
+    { id: 'old-1', amount: 1500, date: '2026-11-10' },
+  ];
+  assert.deepEqual(
+    getLoanRepaymentsWithSerial(legacyRepayments).map((rp) => rp.serialNumber),
+    [2, 1]
+  );
+  assert.equal(getNextLoanInstallmentNumber(legacyRepayments), 3);
+});
