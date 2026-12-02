@@ -6,48 +6,47 @@ import {
   calculateSourceSummaries,
   filterEntriesByLastDays,
   getSourceName,
+  normalizeExpenseEntries,
+  normalizeExpenseSources,
   resolveDefaultSourceId,
   type PersonalEntry,
   type SourceItem,
 } from './personalLedger';
 
-test('calculateSourceSummaries maps custom added business names to their exact entry totals', () => {
+test('calculateSourceSummaries, calculatePersonSummary, and calculateOverallSummary compute expense-only totals accurately', () => {
   const sources: SourceItem[] = [
-    { id: 'src_food', name: 'সালমা ফুড কর্ণার', type: 'business' },
-    { id: 'src_shop', name: 'তানভীর শপ', type: 'business' },
-    { id: 'src_home', name: 'সংসার খরচ', type: 'household' },
+    { id: 'household', name: 'সংসার খরচ' },
+    { id: 'personal', name: 'ব্যক্তিগত খরচ' },
+    { id: 'medical', name: 'চিকিৎসা খরচ' },
   ];
 
   const entries: PersonalEntry[] = [
     {
       id: '1',
-      type: 'income',
-      source: 'src_food',
+      source: 'household',
       person: 'Salma',
-      amount: 1000,
-      category: 'বিক্রি',
+      amount: 1200,
+      category: 'বাজার খরচ',
       date: '2026-11-30',
-      note: '',
+      note: 'মাছ ও সবজি',
       createdAt: 1,
     },
     {
       id: '2',
-      type: 'expense',
-      source: 'src_home',
-      person: 'Salma',
-      amount: 600,
-      category: 'বাজার',
+      source: 'personal',
+      person: 'Tanvir',
+      amount: 500,
+      category: 'যাতায়াত',
       date: '2026-11-30',
       note: '',
       createdAt: 2,
     },
     {
       id: '3',
-      type: 'income',
-      source: 'src_shop',
-      person: 'Tanvir',
-      amount: 500,
-      category: 'সার্ভিস',
+      source: 'household',
+      person: 'Salma',
+      amount: 300,
+      category: 'নাস্তা',
       date: '2026-11-30',
       note: '',
       createdAt: 3,
@@ -56,88 +55,64 @@ test('calculateSourceSummaries maps custom added business names to their exact e
 
   const sourceSummaries = calculateSourceSummaries(sources, entries);
   assert.equal(sourceSummaries.length, 3);
-  assert.equal(sourceSummaries[0].name, 'সালমা ফুড কর্ণার');
-  assert.equal(sourceSummaries[0].income, 1000);
-  assert.equal(sourceSummaries[1].name, 'তানভীর শপ');
-  assert.equal(sourceSummaries[1].income, 500);
-  assert.equal(sourceSummaries[2].name, 'সংসার খরচ');
-  assert.equal(sourceSummaries[2].expense, 600);
+  assert.equal(sourceSummaries[0].name, 'সংসার খরচ');
+  assert.equal(sourceSummaries[0].expense, 1500);
+  assert.equal(sourceSummaries[0].count, 2);
+  assert.equal(sourceSummaries[1].expense, 500);
+  assert.equal(sourceSummaries[2].expense, 0);
 
-  const overall = calculateOverallSummary(entries, sources);
-  assert.equal(overall.totalIncome, 1500);
-  assert.equal(overall.totalExpense, 600);
-  assert.equal(overall.householdExpense, 600);
-  assert.equal(overall.netBalance, 900);
+  const overall = calculateOverallSummary(entries);
+  assert.equal(overall.totalExpense, 2000);
+  assert.equal(overall.entryCount, 3);
 
   const salma = calculatePersonSummary(entries, 'Salma');
-  assert.equal(salma.income, 1000);
-  assert.equal(salma.expense, 600);
-  assert.equal(salma.balance, 400);
+  assert.equal(salma.expense, 1500);
+  assert.equal(salma.count, 2);
 
   const tanvir = calculatePersonSummary(entries, 'Tanvir');
-  assert.equal(tanvir.income, 500);
-  assert.equal(tanvir.expense, 0);
-  assert.equal(tanvir.balance, 500);
+  assert.equal(tanvir.expense, 500);
+  assert.equal(tanvir.count, 1);
 });
 
-test('overall summary still counts entries even if their source was deleted or renamed', () => {
-  const sources: SourceItem[] = [
-    { id: 'src_new', name: 'নতুন ব্যবসা', type: 'business' },
+test('normalizeExpenseEntries strips any legacy income records and keeps valid expense records', () => {
+  const raw = [
+    { id: 'old-inc', type: 'income', source: 'business_1', person: 'Salma', amount: 15000, date: '2026-11-30' },
+    { id: 'old-exp', type: 'expense', source: 'household', person: 'Tanvir', amount: 850, category: 'বাজার', date: '2026-11-30', note: 'চাল-ডাল' },
+    { id: 'new-exp', source: 'personal', person: 'Salma', amount: 400, date: '2026-12-01', note: 'ওষুধ' },
   ];
 
-  const entries: PersonalEntry[] = [
-    {
-      id: '1',
-      type: 'income',
-      source: 'src_deleted',
-      person: 'Salma',
-      amount: 1000,
-      category: 'আয়',
-      date: '2026-11-30',
-      note: '',
-      createdAt: 1,
-    },
-    {
-      id: '2',
-      type: 'expense',
-      source: 'src_new',
-      person: 'Salma',
-      amount: 600,
-      category: 'খরচ',
-      date: '2026-11-30',
-      note: '',
-      createdAt: 2,
-    },
-  ];
+  const normalized = normalizeExpenseEntries(raw);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].id, 'old-exp');
+  assert.equal(normalized[0].amount, 850);
+  assert.equal(normalized[1].id, 'new-exp');
+  assert.equal(normalized[1].amount, 400);
 
-  const overall = calculateOverallSummary(entries, sources);
-  assert.equal(overall.totalIncome, 1000);
-  assert.equal(overall.totalExpense, 600);
-  assert.equal(overall.netBalance, 400);
-  assert.equal(resolveDefaultSourceId(sources), 'src_new');
-  assert.equal(getSourceName(sources, 'src_new'), 'নতুন ব্যবসা');
+  const sources = normalizeExpenseSources([{ id: 'src_home', name: 'বাড়ি ভাড়া', type: 'household' }]);
+  assert.equal(sources.length, 1);
+  assert.deepEqual(sources[0], { id: 'src_home', name: 'বাড়ি ভাড়া' });
+  assert.equal(resolveDefaultSourceId(sources), 'src_home');
+  assert.equal(getSourceName(sources, 'src_home'), 'বাড়ি ভাড়া');
 });
 
-test('filterEntriesByLastDays returns entries within 7-day window', () => {
+test('filterEntriesByLastDays returns expense entries within 7-day window', () => {
   const entries: PersonalEntry[] = [
     {
       id: 'recent',
-      type: 'income',
-      source: 'src_new',
+      source: 'household',
       person: 'Tanvir',
       amount: 500,
-      category: 'আজকের আয়',
+      category: 'আজকের খরচ',
       date: '2026-11-28',
       note: '',
       createdAt: 1,
     },
     {
       id: 'old',
-      type: 'income',
-      source: 'src_new',
+      source: 'household',
       person: 'Tanvir',
       amount: 900,
-      category: 'পুরোনো আয়',
+      category: 'পুরোনো খরচ',
       date: '2026-11-10',
       note: '',
       createdAt: 2,

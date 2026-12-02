@@ -1,11 +1,10 @@
 /**
- * Salma & Tanvir - Personal & Family Finance Panel
- * Dedicated for personal.html
+ * Salma & Tanvir - Personal & Family Expense Panel
+ * Dedicated for personal.html (Expense-only tracking)
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  DollarSign,
   Users,
   Calendar,
   BarChart2,
@@ -21,14 +20,14 @@ import {
   LogOut,
   User,
   Home,
-  Briefcase,
+  Wallet,
   X,
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
 import { AmountCalcInput } from './components/AmountCalcInput';
 import { DateInputDMY } from './components/DateInputDMY';
 import { parseAmountValue } from './utils/mathInput';
-import { formatDateDMY } from './utils/dateFormatter';
+import { formatDateDMY, formatMonthMY } from './utils/dateFormatter';
 import {
   DEFAULT_PERSONAL_SOURCES,
   calculateOverallSummary,
@@ -36,6 +35,8 @@ import {
   calculateSourceSummaries,
   filterEntriesByLastDays,
   getSourceName,
+  normalizeExpenseEntries,
+  normalizeExpenseSources,
   resolveDefaultSourceId,
   type PersonalEntry,
   type SourceItem,
@@ -48,10 +49,10 @@ const PERSONAL_LEDGER_KEY = 'salma_personal_ledger';
 const PERSONAL_SOURCES_KEY = 'salma_personal_sources';
 
 const SOURCE_CARD_ACCENTS = [
-  { text: 'text-sky-700', icon: 'text-sky-600', border: 'border-sky-100', bg: 'bg-sky-50/40' },
-  { text: 'text-indigo-700', icon: 'text-indigo-600', border: 'border-indigo-100', bg: 'bg-indigo-50/40' },
-  { text: 'text-teal-700', icon: 'text-teal-600', border: 'border-teal-100', bg: 'bg-teal-50/40' },
-  { text: 'text-amber-700', icon: 'text-amber-600', border: 'border-amber-100', bg: 'bg-amber-50/40' },
+  { text: 'text-rose-600', icon: 'text-rose-500' },
+  { text: 'text-sky-700', icon: 'text-sky-600' },
+  { text: 'text-amber-700', icon: 'text-amber-600' },
+  { text: 'text-indigo-700', icon: 'text-indigo-600' },
 ];
 
 export default function PersonalApp() {
@@ -59,8 +60,7 @@ export default function PersonalApp() {
     const saved = localStorage.getItem(PERSONAL_SOURCES_KEY);
     if (saved) {
       try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        return normalizeExpenseSources(JSON.parse(saved));
       } catch {
         // Fallback to defaults
       }
@@ -87,39 +87,14 @@ export default function PersonalApp() {
     const saved = localStorage.getItem(PERSONAL_LEDGER_KEY);
     if (saved) {
       try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        return normalizeExpenseEntries(JSON.parse(saved));
       } catch (e) {
         console.error(e);
       }
     }
-    // Initial sample demo data if empty
     return [
       {
-        id: 'p-1',
-        type: 'income',
-        source: 'business_1',
-        person: 'Salma',
-        amount: 15000,
-        category: 'রেস্টুরেন্ট লাভ / ক্যাশ',
-        date: todayStr,
-        note: 'সালমা ফুড কর্ণার থেকে দৈনিক শেয়ার',
-        createdAt: Date.now() - 3600000,
-      },
-      {
-        id: 'p-2',
-        type: 'income',
-        source: 'business_2',
-        person: 'Tanvir',
-        amount: 22000,
-        category: 'অনলাইন সার্ভিস / শপ',
-        date: todayStr,
-        note: '২য় ব্যবসা থেকে মাসিক আয়',
-        createdAt: Date.now() - 7200000,
-      },
-      {
         id: 'p-3',
-        type: 'expense',
         source: 'household',
         person: 'Salma',
         amount: 3500,
@@ -136,11 +111,10 @@ export default function PersonalApp() {
     saveToCpanelDb(PERSONAL_LEDGER_KEY, entries);
   }, [entries]);
 
-  // Modal / Form state for adding/editing entry
+  // Modal / Form state for adding/editing expense entry
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
-    type: 'income' as 'income' | 'expense',
     source: resolveDefaultSourceId(sources),
     person: 'Salma' as 'Salma' | 'Tanvir',
     amount: '',
@@ -152,7 +126,6 @@ export default function PersonalApp() {
   // Inline source creation & deletion confirmation state (no browser prompt/confirm)
   const [showNewSourceForm, setShowNewSourceForm] = useState(false);
   const [newSourceName, setNewSourceName] = useState('');
-  const [newSourceType, setNewSourceType] = useState<'business' | 'household'>('business');
   const [confirmDeleteSourceId, setConfirmDeleteSourceId] = useState<string | null>(null);
   const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
 
@@ -185,27 +158,24 @@ export default function PersonalApp() {
   const handleCreateSource = () => {
     const trimmed = newSourceName.trim();
     if (!trimmed) {
-      showNotice('err', 'নতুন ব্যবসা বা খাতের নাম লিখুন।');
+      showNotice('err', 'নতুন খরচের খাতের নাম লিখুন।');
       return;
     }
     const id = 'src_' + Date.now();
     const newSource: SourceItem = {
       id,
       name: trimmed,
-      type: newSourceType,
     };
     const updated = [...sources, newSource];
     setSources(updated);
     setForm((prev) => ({
       ...prev,
       source: id,
-      type: newSourceType === 'household' ? 'expense' : prev.type,
     }));
     setNewSourceName('');
-    setNewSourceType('business');
     setShowNewSourceForm(false);
     setConfirmDeleteSourceId(null);
-    showNotice('ok', `"${trimmed}" সফলভাবে যোগ করা হয়েছে।`);
+    showNotice('ok', `"${trimmed}" খাত সফলভাবে যোগ করা হয়েছে।`);
   };
 
   const handleDeleteSource = (sourceId: string) => {
@@ -220,7 +190,7 @@ export default function PersonalApp() {
       setFilterSource('All');
     }
     setConfirmDeleteSourceId(null);
-    showNotice('ok', 'খাত বা উৎস মুছে ফেলা হয়েছে।');
+    showNotice('ok', 'খরচের খাত মুছে ফেলা হয়েছে।');
   };
 
   const openAddModal = () => {
@@ -228,7 +198,6 @@ export default function PersonalApp() {
     setShowNewSourceForm(false);
     setConfirmDeleteSourceId(null);
     setForm({
-      type: 'income',
       source: resolveDefaultSourceId(sources),
       person: 'Salma',
       amount: '',
@@ -245,7 +214,6 @@ export default function PersonalApp() {
     setConfirmDeleteSourceId(null);
     const sourceExists = sources.some((s) => s.id === entry.source);
     setForm({
-      type: entry.type,
       source: sourceExists ? entry.source : resolveDefaultSourceId(sources),
       person: entry.person,
       amount: String(entry.amount),
@@ -274,7 +242,6 @@ export default function PersonalApp() {
           item.id === editingId
             ? {
                 ...item,
-                type: form.type,
                 source: validSourceId,
                 person: form.person,
                 amount: amt,
@@ -285,11 +252,10 @@ export default function PersonalApp() {
             : item
         )
       );
-      showNotice('ok', 'হিসাব সফলভাবে আপডেট করা হয়েছে।');
+      showNotice('ok', 'খরচের হিসাব সফলভাবে আপডেট করা হয়েছে।');
     } else {
       const newEntry: PersonalEntry = {
         id: 'p-' + Date.now(),
-        type: form.type,
         source: validSourceId,
         person: form.person,
         amount: amt,
@@ -299,7 +265,7 @@ export default function PersonalApp() {
         createdAt: Date.now(),
       };
       setEntries((prev) => [newEntry, ...prev]);
-      showNotice('ok', 'নতুন হিসাব সফলভাবে যোগ করা হয়েছে।');
+      showNotice('ok', 'নতুন খরচ সফলভাবে যোগ করা হয়েছে।');
     }
 
     setIsModalOpen(false);
@@ -308,23 +274,49 @@ export default function PersonalApp() {
   const handleDeleteEntry = (id: string) => {
     setEntries((prev) => prev.filter((i) => i.id !== id));
     setConfirmDeleteEntryId(null);
-    showNotice('ok', 'হিসাব মুছে ফেলা হয়েছে।');
+    showNotice('ok', 'খরচের এন্ট্রি মুছে ফেলা হয়েছে।');
   };
 
-  // Calculations for Dashboard & Reports
+  // Calculations for Dashboard & Reports (Expense-only)
+  const currentMonthPrefix = todayStr.substring(0, 7); // YYYY-MM
+  const currentYearPrefix = todayStr.substring(0, 4); // YYYY
+
   const sourceSummaries = useMemo(
     () => calculateSourceSummaries(sources, entries),
     [sources, entries]
   );
 
-  const businessSourceCards = useMemo(
-    () => sourceSummaries.filter((s) => s.type !== 'household'),
-    [sourceSummaries]
+  const overallSummary = useMemo(
+    () => calculateOverallSummary(entries),
+    [entries]
   );
 
-  const overallSummary = useMemo(
-    () => calculateOverallSummary(entries, sources),
-    [entries, sources]
+  const weeklyEntries = useMemo(
+    () => filterEntriesByLastDays(entries, todayStr, 7),
+    [entries, todayStr]
+  );
+
+  const monthlyEntries = useMemo(
+    () => entries.filter((i) => i.date.startsWith(currentMonthPrefix)),
+    [entries, currentMonthPrefix]
+  );
+
+  const yearlyEntries = useMemo(
+    () => entries.filter((i) => i.date.startsWith(currentYearPrefix)),
+    [entries, currentYearPrefix]
+  );
+
+  const todayExpense = useMemo(
+    () =>
+      entries
+        .filter((i) => i.date === todayStr)
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [entries, todayStr]
+  );
+
+  const monthExpense = useMemo(
+    () => monthlyEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [monthlyEntries]
   );
 
   const salmaSummary = useMemo(
@@ -335,6 +327,22 @@ export default function PersonalApp() {
   const tanvirSummary = useMemo(
     () => calculatePersonSummary(entries, 'Tanvir'),
     [entries]
+  );
+
+  const salmaMonthExpense = useMemo(
+    () =>
+      monthlyEntries
+        .filter((i) => i.person === 'Salma')
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [monthlyEntries]
+  );
+
+  const tanvirMonthExpense = useMemo(
+    () =>
+      monthlyEntries
+        .filter((i) => i.person === 'Tanvir')
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [monthlyEntries]
   );
 
   // Filtered list for entries tab
@@ -354,25 +362,6 @@ export default function PersonalApp() {
     });
   }, [entries, filterPerson, filterSource, searchQuery, sources]);
 
-  // Report filters / computations
-  const currentMonthPrefix = todayStr.substring(0, 7); // YYYY-MM
-  const currentYearPrefix = todayStr.substring(0, 4); // YYYY
-
-  const weeklyEntries = useMemo(
-    () => filterEntriesByLastDays(entries, todayStr, 7),
-    [entries, todayStr]
-  );
-
-  const monthlyEntries = useMemo(
-    () => entries.filter((i) => i.date.startsWith(currentMonthPrefix)),
-    [entries, currentMonthPrefix]
-  );
-
-  const yearlyEntries = useMemo(
-    () => entries.filter((i) => i.date.startsWith(currentYearPrefix)),
-    [entries, currentYearPrefix]
-  );
-
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-sky-900 via-slate-900 to-indigo-950 flex items-center justify-center p-4">
@@ -381,8 +370,8 @@ export default function PersonalApp() {
             <Users className="w-8 h-8" />
           </div>
           <div>
-            <h1 className="text-2xl font-black text-slate-900">Personal Panel</h1>
-            <p className="text-sm text-slate-500 mt-1">সালমা ও তানভীর — পারিবারিক ও ব্যবসা হিসাব প্যানেল</p>
+            <h1 className="text-2xl font-black text-slate-900">Personal Expense Panel</h1>
+            <p className="text-sm text-slate-500 mt-1">সালমা ও তানভীর — পারিবারিক ও ব্যক্তিগত খরচের হিসাব প্যানেল</p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4 text-left">
@@ -440,7 +429,7 @@ export default function PersonalApp() {
               </div>
               <div>
                 <h1 className="text-base font-black leading-tight">Personal Panel</h1>
-                <p className="text-[10px] text-sky-200">সালমা ও তানভীর — হিসাব প্যানেল</p>
+                <p className="text-[10px] text-sky-200">সালমা ও তানভীর — খরচের হিসাব প্যানেল</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -487,115 +476,96 @@ export default function PersonalApp() {
           {/* Quick Add Button Bar */}
           <div className="flex items-center justify-between gap-3 bg-white p-4 rounded-2xl shadow-xs border border-slate-200">
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-slate-800">পারিবারিক ও ব্যবসা হিসাব</h2>
-              <p className="text-[11px] text-slate-500">ব্যবসা অনুযায়ী আয় ও সংসার খরচ রাখুন</p>
+              <h2 className="text-sm font-bold text-slate-800">পারিবারিক ও ব্যক্তিগত খরচ</h2>
+              <p className="text-[11px] text-slate-500">প্রতিদিনের সকল খরচের হিসাব সংরক্ষণ করুন</p>
             </div>
             <button
               type="button"
               onClick={openAddModal}
-              className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer shrink-0"
+              className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4" />
-              <span>নতুন হিসাব যোগ করুন</span>
+              <span>নতুন খরচ যোগ করুন</span>
             </button>
           </div>
 
           {/* TAB 1: DASHBOARD */}
           {activeTab === 'dashboard' && (
             <div className="space-y-4">
-              {/* Top Summary Cards (2-column mobile grid: Dynamic Added Business Names + Total Expense + Net Cash) */}
+              {/* Top Expense Overview Cards */}
               <div className="grid grid-cols-2 gap-3" data-testid="summary-cards-grid">
-                {businessSourceCards.map((src, idx) => {
-                  const accent = SOURCE_CARD_ACCENTS[idx % SOURCE_CARD_ACCENTS.length];
-                  const showExpenseOnly = src.income === 0 && src.expense > 0;
-                  return (
-                    <div
-                      key={src.id}
-                      data-testid={`source-card-${src.id}`}
-                      className={`bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5`}
-                    >
-                      <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
-                        <span className="leading-snug break-words">{src.name}</span>
-                        <Briefcase className={`w-4 h-4 shrink-0 mt-0.5 ${accent.icon}`} />
-                      </div>
-                      <p className={`text-xl font-black ${showExpenseOnly ? 'text-rose-600' : accent.text}`}>
-                        {showExpenseOnly ? '- ' : ''}৳ {(showExpenseOnly ? src.expense : src.income).toLocaleString('en-IN')}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        {src.income > 0 && src.expense > 0
-                          ? `আয়: ৳${src.income.toLocaleString('en-IN')} • খরচ: ৳${src.expense.toLocaleString('en-IN')}`
-                          : showExpenseOnly
-                            ? 'মোট খরচ'
-                            : 'মোট আয়'}
-                      </p>
-                    </div>
-                  );
-                })}
+                <div
+                  data-testid="month-expense-card"
+                  className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
+                    <span className="leading-snug">চলতি মাসের খরচ</span>
+                    <Calendar className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  </div>
+                  <p className="text-xl font-black text-rose-600">
+                    ৳ {monthExpense.toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    আজকের খরচ: ৳{todayExpense.toLocaleString('en-IN')}
+                  </p>
+                </div>
 
                 <div
                   data-testid="total-expense-card"
                   className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
-                    <span className="leading-snug">মোট সংসার ও অন্যান্য খরচ</span>
-                    <Home className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <span className="leading-snug">সর্বমোট খরচ</span>
+                    <Wallet className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   </div>
-                  <p className="text-xl font-black text-rose-600">
+                  <p className="text-xl font-black text-slate-900">
                     ৳ {overallSummary.totalExpense.toLocaleString('en-IN')}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    {overallSummary.householdExpense > 0 && overallSummary.householdExpense !== overallSummary.totalExpense
-                      ? `সংসার: ৳${overallSummary.householdExpense.toLocaleString('en-IN')}`
-                      : 'প্রতিদিনের মোট খরচ'}
+                    মোট এন্ট্রি: {overallSummary.entryCount} টি
                   </p>
                 </div>
 
-                <div
-                  data-testid="net-balance-card"
-                  className={`bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5 ${
-                    (businessSourceCards.length + 2) % 2 !== 0 ? 'col-span-2' : ''
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
-                    <span className="leading-snug">নিট উদ্বৃত্ত / ক্যাশ</span>
-                    <DollarSign className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-                  </div>
-                  <p
-                    className={`text-xl font-black ${
-                      overallSummary.netBalance >= 0 ? 'text-emerald-700' : 'text-red-600'
-                    }`}
-                  >
-                    ৳ {overallSummary.netBalance.toLocaleString('en-IN')}
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    আয় ৳{overallSummary.totalIncome.toLocaleString('en-IN')} - খরচ ৳{overallSummary.totalExpense.toLocaleString('en-IN')}
-                  </p>
-                </div>
+                {sourceSummaries.map((src, idx) => {
+                  const accent = SOURCE_CARD_ACCENTS[idx % SOURCE_CARD_ACCENTS.length];
+                  return (
+                    <div
+                      key={src.id}
+                      data-testid={`source-card-${src.id}`}
+                      className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-1.5 text-slate-600 text-xs font-bold">
+                        <span className="leading-snug break-words">{src.name}</span>
+                        <Home className={`w-4 h-4 shrink-0 mt-0.5 ${accent.icon}`} />
+                      </div>
+                      <p className={`text-xl font-black ${accent.text}`}>
+                        ৳ {src.expense.toLocaleString('en-IN')}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        মোট খরচ • {src.count} টি
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Person-wise breakdown */}
+              {/* Person-wise Expense Breakdown */}
               <div className="grid grid-cols-1 gap-3">
                 <div className="bg-gradient-to-br from-pink-50 to-rose-50 border border-pink-200 p-4 rounded-2xl shadow-xs space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-pink-700 uppercase tracking-wider">
-                      সালমা (Salma) হিসাব
+                      সালমা (Salma) খরচ হিসাব
                     </span>
                     <User className="w-4 h-4 text-pink-600" />
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-pink-100 text-xs">
+                  <div className="grid grid-cols-2 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-pink-100 text-xs">
                     <div>
-                      <p className="text-slate-400 font-medium text-[10px]">মোট আয়</p>
-                      <p className="font-black text-emerald-700">৳ {salmaSummary.income.toLocaleString('en-IN')}</p>
+                      <p className="text-slate-400 font-medium text-[10px]">চলতি মাসের খরচ</p>
+                      <p className="font-black text-rose-600">৳ {salmaMonthExpense.toLocaleString('en-IN')}</p>
                     </div>
                     <div>
-                      <p className="text-slate-400 font-medium text-[10px]">মোট খরচ</p>
-                      <p className="font-black text-rose-600">৳ {salmaSummary.expense.toLocaleString('en-IN')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">ব্যালেন্স</p>
-                      <p className={`font-black ${salmaSummary.balance >= 0 ? 'text-pink-900' : 'text-red-600'}`}>
-                        ৳ {salmaSummary.balance.toLocaleString('en-IN')}
-                      </p>
+                      <p className="text-slate-400 font-medium text-[10px]">সর্বমোট খরচ</p>
+                      <p className="font-black text-pink-900">৳ {salmaSummary.expense.toLocaleString('en-IN')}</p>
                     </div>
                   </div>
                 </div>
@@ -603,33 +573,27 @@ export default function PersonalApp() {
                 <div className="bg-gradient-to-br from-blue-50 to-sky-50 border border-blue-200 p-4 rounded-2xl shadow-xs space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-blue-700 uppercase tracking-wider">
-                      তানভীর (Tanvir) হিসাব
+                      তানভীর (Tanvir) খরচ হিসাব
                     </span>
                     <User className="w-4 h-4 text-blue-600" />
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-blue-100 text-xs">
+                  <div className="grid grid-cols-2 gap-2 text-center bg-white/75 p-2.5 rounded-xl border border-blue-100 text-xs">
                     <div>
-                      <p className="text-slate-400 font-medium text-[10px]">মোট আয়</p>
-                      <p className="font-black text-emerald-700">৳ {tanvirSummary.income.toLocaleString('en-IN')}</p>
+                      <p className="text-slate-400 font-medium text-[10px]">চলতি মাসের খরচ</p>
+                      <p className="font-black text-rose-600">৳ {tanvirMonthExpense.toLocaleString('en-IN')}</p>
                     </div>
                     <div>
-                      <p className="text-slate-400 font-medium text-[10px]">মোট খরচ</p>
-                      <p className="font-black text-rose-600">৳ {tanvirSummary.expense.toLocaleString('en-IN')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 font-medium text-[10px]">ব্যালেন্স</p>
-                      <p className={`font-black ${tanvirSummary.balance >= 0 ? 'text-blue-900' : 'text-red-600'}`}>
-                        ৳ {tanvirSummary.balance.toLocaleString('en-IN')}
-                      </p>
+                      <p className="text-slate-400 font-medium text-[10px]">সর্বমোট খরচ</p>
+                      <p className="font-black text-blue-900">৳ {tanvirSummary.expense.toLocaleString('en-IN')}</p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Recent Entries Preview */}
+              {/* Recent Expense Entries Preview */}
               <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
                 <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-800">সাম্প্রতিক লেনদেনসমূহ</h3>
+                  <h3 className="text-sm font-bold text-slate-800">সাম্প্রতিক খরচসমূহ</h3>
                   <button
                     type="button"
                     onClick={() => setActiveTab('entries')}
@@ -643,14 +607,8 @@ export default function PersonalApp() {
                     <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition">
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              item.type === 'income'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {item.type === 'income' ? 'আয় (+)' : 'খরচ (-)'}
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                            খরচ (-)
                           </span>
                           <span className="text-xs font-bold text-slate-700 truncate">
                             {getSourceName(sources, item.source)}
@@ -664,17 +622,13 @@ export default function PersonalApp() {
                           {item.note ? ` • ${item.note}` : item.category ? ` • ${item.category}` : ''}
                         </p>
                       </div>
-                      <div
-                        className={`text-sm font-black shrink-0 ${
-                          item.type === 'income' ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
-                      >
-                        {item.type === 'income' ? '+' : '-'} ৳ {item.amount.toLocaleString('en-IN')}
+                      <div className="text-sm font-black shrink-0 text-rose-600">
+                        - ৳ {item.amount.toLocaleString('en-IN')}
                       </div>
                     </div>
                   ))}
                   {entries.length === 0 && (
-                    <div className="p-8 text-center text-xs text-slate-400">কোনো হিসাব এন্ট্রি করা হয়নি।</div>
+                    <div className="p-8 text-center text-xs text-slate-400">কোনো খরচের হিসাব এন্ট্রি করা হয়নি।</div>
                   )}
                 </div>
               </div>
@@ -687,7 +641,7 @@ export default function PersonalApp() {
               <div className="space-y-2.5">
                 <div className="relative w-full">
                   <label htmlFor="entries-search-input" className="sr-only">
-                    হিসাব খুঁজুন
+                    খরচ খুঁজুন
                   </label>
                   <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                     <Search className="w-4 h-4" />
@@ -697,7 +651,7 @@ export default function PersonalApp() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ব্যবসা, খাত বা নোট দিয়ে খুঁজুন..."
+                    placeholder="খাত, বিবরণ বা তারিখ দিয়ে খুঁজুন..."
                     className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-sky-500"
                   />
                 </div>
@@ -746,14 +700,8 @@ export default function PersonalApp() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              item.type === 'income'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {item.type === 'income' ? 'আয়' : 'খরচ'}
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                            খরচ
                           </span>
                           <span className="text-[11px] font-bold text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md">
                             {getSourceName(sources, item.source)}
@@ -772,12 +720,8 @@ export default function PersonalApp() {
                       </div>
 
                       <div className="text-right shrink-0 space-y-1.5">
-                        <p
-                          className={`text-sm font-black ${
-                            item.type === 'income' ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                        >
-                          {item.type === 'income' ? '+' : '-'} ৳ {item.amount.toLocaleString('en-IN')}
+                        <p className="text-sm font-black text-rose-600">
+                          - ৳ {item.amount.toLocaleString('en-IN')}
                         </p>
                         <div className="flex items-center justify-end gap-1">
                           <button
@@ -823,40 +767,42 @@ export default function PersonalApp() {
                   </div>
                 ))}
                 {filteredEntries.length === 0 && (
-                  <div className="p-8 text-center text-xs text-slate-400">কোনো হিসাব পাওয়া যায়নি।</div>
+                  <div className="p-8 text-center text-xs text-slate-400">কোনো খরচের হিসাব পাওয়া যায়নি।</div>
                 )}
               </div>
             </div>
           )}
 
-          {/* TAB 3: REPORTS (Weekly, Monthly, Yearly, Business-wise, Person-wise) */}
+          {/* TAB 3: REPORTS (Expense-only: Weekly, Monthly, Yearly, Source-wise, Person-wise) */}
           {activeTab === 'reports' && (
             <div className="space-y-3">
               {/* Weekly Report Summary */}
               <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">সাপ্তাহিক রিপোর্ট (গত ৭ দিন)</h3>
+                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">সাপ্তাহিক খরচ রিপোর্ট (গত ৭ দিন)</h3>
                   <Calendar className="w-4 h-4 text-teal-600" />
                 </div>
                 {(() => {
-                  const inc = weeklyEntries.filter((i) => i.type === 'income').reduce((s, i) => s + i.amount, 0);
-                  const exp = weeklyEntries.filter((i) => i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-                  const net = inc - exp;
+                  const exp = weeklyEntries.reduce((s, i) => s + i.amount, 0);
+                  const salmaExp = weeklyEntries
+                    .filter((i) => i.person === 'Salma')
+                    .reduce((s, i) => s + i.amount, 0);
+                  const tanvirExp = weeklyEntries
+                    .filter((i) => i.person === 'Tanvir')
+                    .reduce((s, i) => s + i.amount, 0);
                   return (
                     <div className="space-y-1.5 text-xs">
                       <div className="flex justify-between">
-                        <span className="text-slate-500">সাপ্তাহিক আয়:</span>
-                        <span className="font-bold text-emerald-700">৳ {inc.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">সালমা:</span>
+                        <span className="font-bold text-slate-700">৳ {salmaExp.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500">সাপ্তাহিক খরচ:</span>
-                        <span className="font-bold text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">তানভীর:</span>
+                        <span className="font-bold text-slate-700">৳ {tanvirExp.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between pt-2 border-t border-slate-100 font-extrabold">
-                        <span className="text-slate-700">সাপ্তাহিক সঞ্চয়:</span>
-                        <span className={net >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-                          ৳ {net.toLocaleString('en-IN')}
-                        </span>
+                        <span className="text-slate-700">মোট সাপ্তাহিক খরচ ({weeklyEntries.length} টি):</span>
+                        <span className="text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
                       </div>
                     </div>
                   );
@@ -866,28 +812,26 @@ export default function PersonalApp() {
               {/* Monthly Report Summary */}
               <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">চলতি মাস ({currentMonthPrefix})</h3>
+                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">
+                    চলতি মাস ({formatMonthMY(currentMonthPrefix)})
+                  </h3>
                   <Calendar className="w-4 h-4 text-sky-600" />
                 </div>
                 {(() => {
-                  const inc = monthlyEntries.filter((i) => i.type === 'income').reduce((s, i) => s + i.amount, 0);
-                  const exp = monthlyEntries.filter((i) => i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-                  const net = inc - exp;
+                  const exp = monthlyEntries.reduce((s, i) => s + i.amount, 0);
                   return (
                     <div className="space-y-1.5 text-xs">
                       <div className="flex justify-between">
-                        <span className="text-slate-500">মোট আয়:</span>
-                        <span className="font-bold text-emerald-700">৳ {inc.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">সালমা:</span>
+                        <span className="font-bold text-slate-700">৳ {salmaMonthExpense.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500">মোট খরচ:</span>
-                        <span className="font-bold text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">তানভীর:</span>
+                        <span className="font-bold text-slate-700">৳ {tanvirMonthExpense.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between pt-2 border-t border-slate-100 font-extrabold">
-                        <span className="text-slate-700">নিট সঞ্চয়:</span>
-                        <span className={net >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-                          ৳ {net.toLocaleString('en-IN')}
-                        </span>
+                        <span className="text-slate-700">মোট মাসিক খরচ ({monthlyEntries.length} টি):</span>
+                        <span className="text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
                       </div>
                     </div>
                   );
@@ -901,94 +845,72 @@ export default function PersonalApp() {
                   <Calendar className="w-4 h-4 text-indigo-600" />
                 </div>
                 {(() => {
-                  const inc = yearlyEntries.filter((i) => i.type === 'income').reduce((s, i) => s + i.amount, 0);
-                  const exp = yearlyEntries.filter((i) => i.type === 'expense').reduce((s, i) => s + i.amount, 0);
-                  const net = inc - exp;
+                  const exp = yearlyEntries.reduce((s, i) => s + i.amount, 0);
+                  const salmaYearExp = yearlyEntries
+                    .filter((i) => i.person === 'Salma')
+                    .reduce((s, i) => s + i.amount, 0);
+                  const tanvirYearExp = yearlyEntries
+                    .filter((i) => i.person === 'Tanvir')
+                    .reduce((s, i) => s + i.amount, 0);
                   return (
                     <div className="space-y-1.5 text-xs">
                       <div className="flex justify-between">
-                        <span className="text-slate-500">মোট বার্ষিক আয়:</span>
-                        <span className="font-bold text-emerald-700">৳ {inc.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">সালমা:</span>
+                        <span className="font-bold text-slate-700">৳ {salmaYearExp.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-500">মোট বার্ষিক খরচ:</span>
-                        <span className="font-bold text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
+                        <span className="text-slate-500">তানভীর:</span>
+                        <span className="font-bold text-slate-700">৳ {tanvirYearExp.toLocaleString('en-IN')}</span>
                       </div>
                       <div className="flex justify-between pt-2 border-t border-slate-100 font-extrabold">
-                        <span className="text-slate-700">বার্ষিক সঞ্চয়:</span>
-                        <span className={net >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-                          ৳ {net.toLocaleString('en-IN')}
-                        </span>
+                        <span className="text-slate-700">মোট বার্ষিক খরচ ({yearlyEntries.length} টি):</span>
+                        <span className="text-rose-600">৳ {exp.toLocaleString('en-IN')}</span>
                       </div>
                     </div>
                   );
                 })()}
               </div>
 
-              {/* Source/Business-wise Breakdown */}
+              {/* Source-wise Expense Breakdown */}
               <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">ব্যবসা ও খাতভিত্তিক রিপোর্ট</h3>
-                  <Briefcase className="w-4 h-4 text-sky-600" />
+                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">খাতভিত্তিক খরচ রিপোর্ট</h3>
+                  <Wallet className="w-4 h-4 text-sky-600" />
                 </div>
                 <div className="space-y-2 text-xs">
                   {sourceSummaries.map((src) => (
-                    <div key={src.id} className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1">
-                      <p className="font-extrabold text-slate-800">{src.name}</p>
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-slate-500">আয়:</span>
-                        <span className="font-bold text-emerald-700">৳ {src.income.toLocaleString('en-IN')}</span>
+                    <div key={src.id} className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 flex items-center justify-between">
+                      <div>
+                        <p className="font-extrabold text-slate-800">{src.name}</p>
+                        <p className="text-[10px] text-slate-400">{src.count} টি এন্ট্রি</p>
                       </div>
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-slate-500">খরচ:</span>
-                        <span className="font-bold text-rose-600">৳ {src.expense.toLocaleString('en-IN')}</span>
-                      </div>
+                      <span className="font-bold text-rose-600">৳ {src.expense.toLocaleString('en-IN')}</span>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Person Contribution & Expense Report */}
+              {/* Person Expense Report */}
               <div className="bg-white p-4 rounded-2xl shadow-xs border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">ব্যক্তিভিত্তিক আয় ও খরচ রিপোর্ট</h3>
+                  <h3 className="text-xs font-extrabold text-slate-800 uppercase">ব্যক্তিভিত্তিক খরচ রিপোর্ট</h3>
                   <Users className="w-4 h-4 text-sky-600" />
                 </div>
                 <div className="space-y-2.5 text-xs">
-                  <div className="bg-pink-50 p-2.5 rounded-xl border border-pink-100 space-y-1">
-                    <p className="font-extrabold text-pink-800">সালমা (Salma)</p>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">মোট আয়:</span>
-                      <span className="font-bold text-emerald-700">৳ {salmaSummary.income.toLocaleString('en-IN')}</span>
+                  <div className="bg-pink-50 p-2.5 rounded-xl border border-pink-100 flex items-center justify-between">
+                    <div>
+                      <p className="font-extrabold text-pink-800">সালমা (Salma)</p>
+                      <p className="text-[10px] text-pink-600">{salmaSummary.count} টি খরচ</p>
                     </div>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">মোট খরচ:</span>
-                      <span className="font-bold text-rose-600">৳ {salmaSummary.expense.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] pt-1 border-t border-pink-200 font-bold">
-                      <span className="text-slate-700">নেট ব্যালেন্স:</span>
-                      <span className={salmaSummary.balance >= 0 ? 'text-pink-900' : 'text-red-600'}>
-                        ৳ {salmaSummary.balance.toLocaleString('en-IN')}
-                      </span>
-                    </div>
+                    <span className="font-black text-rose-600">৳ {salmaSummary.expense.toLocaleString('en-IN')}</span>
                   </div>
 
-                  <div className="bg-blue-50 p-2.5 rounded-xl border border-blue-100 space-y-1">
-                    <p className="font-extrabold text-blue-800">তানভীর (Tanvir)</p>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">মোট আয়:</span>
-                      <span className="font-bold text-emerald-700">৳ {tanvirSummary.income.toLocaleString('en-IN')}</span>
+                  <div className="bg-blue-50 p-2.5 rounded-xl border border-blue-100 flex items-center justify-between">
+                    <div>
+                      <p className="font-extrabold text-blue-800">তানভীর (Tanvir)</p>
+                      <p className="text-[10px] text-blue-600">{tanvirSummary.count} টি খরচ</p>
                     </div>
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">মোট খরচ:</span>
-                      <span className="font-bold text-rose-600">৳ {tanvirSummary.expense.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] pt-1 border-t border-blue-200 font-bold">
-                      <span className="text-slate-700">নেট ব্যালেন্স:</span>
-                      <span className={tanvirSummary.balance >= 0 ? 'text-blue-900' : 'text-red-600'}>
-                        ৳ {tanvirSummary.balance.toLocaleString('en-IN')}
-                      </span>
-                    </div>
+                    <span className="font-black text-rose-600">৳ {tanvirSummary.expense.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
               </div>
@@ -996,13 +918,13 @@ export default function PersonalApp() {
           )}
         </main>
 
-        {/* ADD / EDIT MODAL */}
+        {/* ADD / EDIT EXPENSE MODAL */}
         {isModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
             <div className="bg-white max-w-md w-full rounded-2xl shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-black text-slate-900">
-                  {editingId ? 'হিসাব এডিট করুন' : 'নতুন হিসাব এন্ট্রি করুন'}
+                  {editingId ? 'খরচ এডিট করুন' : 'নতুন খরচ এন্ট্রি করুন'}
                 </h3>
                 <button
                   type="button"
@@ -1015,42 +937,25 @@ export default function PersonalApp() {
               </div>
 
               <form onSubmit={handleSaveEntry} className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor="entry-type-select" className="block font-bold text-slate-700 mb-1">
-                      লেনদেনের ধরন
-                    </label>
-                    <select
-                      id="entry-type-select"
-                      value={form.type}
-                      onChange={(e) => setForm({ ...form, type: e.target.value as 'income' | 'expense' })}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
-                    >
-                      <option value="income">আয় (Income +)</option>
-                      <option value="expense">খরচ (Expense -)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="entry-person-select" className="block font-bold text-slate-700 mb-1">
-                      নাম (Person)
-                    </label>
-                    <select
-                      id="entry-person-select"
-                      value={form.person}
-                      onChange={(e) => setForm({ ...form, person: e.target.value as 'Salma' | 'Tanvir' })}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
-                    >
-                      <option value="Salma">সালমা</option>
-                      <option value="Tanvir">তানভীর</option>
-                    </select>
-                  </div>
+                <div>
+                  <label htmlFor="entry-person-select" className="block font-bold text-slate-700 mb-1">
+                    কে খরচ করেছে? (Person)
+                  </label>
+                  <select
+                    id="entry-person-select"
+                    value={form.person}
+                    onChange={(e) => setForm({ ...form, person: e.target.value as 'Salma' | 'Tanvir' })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none"
+                  >
+                    <option value="Salma">সালমা</option>
+                    <option value="Tanvir">তানভীর</option>
+                  </select>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="entry-source-select" className="block font-bold text-slate-700">
-                      খাত / উৎস (Source)
+                      খরচের খাত (Category)
                     </label>
                     <button
                       type="button"
@@ -1063,33 +968,22 @@ export default function PersonalApp() {
                   </div>
 
                   {showNewSourceForm && (
-                    <div className="mb-2 p-2.5 bg-sky-50 border border-sky-200 rounded-xl space-y-2">
+                    <div className="mb-2 p-2.5 bg-sky-50 border border-sky-200 rounded-xl flex gap-2">
                       <input
                         type="text"
                         value={newSourceName}
                         onChange={(e) => setNewSourceName(e.target.value)}
-                        placeholder="ব্যবসা বা খাতের নাম লিখুন (যেমন: ফুড কর্ণার)"
+                        placeholder="নতুন খাতের নাম (যেমন: বাড়ি ভাড়া)"
                         aria-label="নতুন খাতের নাম"
-                        className="w-full p-2 bg-white border border-sky-200 rounded-lg text-xs font-bold focus:outline-none focus:border-sky-500"
+                        className="flex-1 p-2 bg-white border border-sky-200 rounded-lg text-xs font-bold focus:outline-none focus:border-sky-500"
                       />
-                      <div className="flex gap-2">
-                        <select
-                          value={newSourceType}
-                          onChange={(e) => setNewSourceType(e.target.value as 'business' | 'household')}
-                          aria-label="খাতের ধরন"
-                          className="flex-1 p-2 bg-white border border-sky-200 rounded-lg text-[11px] font-bold focus:outline-none"
-                        >
-                          <option value="business">ব্যবসা (আয় কার্ড)</option>
-                          <option value="household">সংসার / খরচ খাত</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={handleCreateSource}
-                          className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-[11px] cursor-pointer"
-                        >
-                          যোগ করুন
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCreateSource}
+                        className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-[11px] cursor-pointer shrink-0"
+                      >
+                        যোগ করুন
+                      </button>
                     </div>
                   )}
 
@@ -1174,14 +1068,14 @@ export default function PersonalApp() {
 
                 <div>
                   <label htmlFor="entry-note-input" className="block font-bold text-slate-700 mb-1">
-                    নোট (ঐচ্ছিক)
+                    নোট / বিবরণ (ঐচ্ছিক)
                   </label>
                   <input
                     id="entry-note-input"
                     type="text"
                     value={form.note}
                     onChange={(e) => setForm({ ...form, note: e.target.value })}
-                    placeholder="অতিরিক্ত কোনো তথ্য..."
+                    placeholder="কী বাবদ খরচ হলো..."
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-none"
                   />
                 </div>
@@ -1196,7 +1090,7 @@ export default function PersonalApp() {
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 bg-sky-600 hover:bg-sky-700 text-white font-bold py-2.5 rounded-xl transition cursor-pointer shadow-md"
+                    className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl transition cursor-pointer shadow-md"
                   >
                     সংরক্ষণ করুন
                   </button>
@@ -1210,7 +1104,7 @@ export default function PersonalApp() {
         <nav className="bg-white border-t border-slate-200 py-2 px-4 flex items-center justify-around shrink-0 z-30 shadow-lg">
           {[
             { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: BarChart2 },
-            { id: 'entries', label: 'সকল হিসাব', icon: FileText },
+            { id: 'entries', label: 'সকল খরচ', icon: FileText },
             { id: 'reports', label: 'রিপোর্ট', icon: Calendar },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1232,10 +1126,10 @@ export default function PersonalApp() {
           <button
             type="button"
             onClick={openAddModal}
-            className="flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[10px] font-bold text-white bg-sky-600 hover:bg-sky-700 shadow-md transition cursor-pointer"
+            className="flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[10px] font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-md transition cursor-pointer"
           >
             <Plus className="w-5 h-5" />
-            <span>নতুন এন্ট্রি</span>
+            <span>নতুন খরচ</span>
           </button>
         </nav>
       </div>

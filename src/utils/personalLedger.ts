@@ -1,12 +1,10 @@
 export interface SourceItem {
   id: string;
   name: string;
-  type: 'business' | 'household' | 'other';
 }
 
 export interface PersonalEntry {
   id: string;
-  type: 'income' | 'expense';
   source: string;
   person: 'Salma' | 'Tanvir';
   amount: number;
@@ -19,40 +17,77 @@ export interface PersonalEntry {
 export interface SourceSummary {
   id: string;
   name: string;
-  type: 'business' | 'household' | 'other';
-  income: number;
   expense: number;
-  net: number;
   count: number;
 }
 
 export interface PersonSummary {
   person: 'Salma' | 'Tanvir';
-  income: number;
   expense: number;
-  balance: number;
+  count: number;
 }
 
 export interface OverallSummary {
-  totalIncome: number;
   totalExpense: number;
-  householdExpense: number;
-  netBalance: number;
+  entryCount: number;
 }
 
 export const DEFAULT_PERSONAL_SOURCES: SourceItem[] = [
-  { id: 'business_1', name: 'ব্যবসা ১', type: 'business' },
-  { id: 'business_2', name: 'ব্যবসা ২', type: 'business' },
-  { id: 'household', name: 'সংসার খরচ', type: 'household' },
+  { id: 'household', name: 'সংসার খরচ' },
+  { id: 'personal', name: 'ব্যক্তিগত খরচ' },
+  { id: 'other', name: 'অন্যান্য খরচ' },
 ];
+
+export function normalizeExpenseSources(raw: unknown): SourceItem[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_PERSONAL_SOURCES;
+  }
+  const normalized: SourceItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (id && name) {
+      normalized.push({ id, name });
+    }
+  }
+  return normalized.length > 0 ? normalized : DEFAULT_PERSONAL_SOURCES;
+}
+
+export function normalizeExpenseEntries(raw: unknown): PersonalEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const result: PersonalEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    // Drop any legacy income records so only expense records remain
+    if (obj.type === 'income') continue;
+    const amount = Number(obj.amount) || 0;
+    if (amount <= 0) continue;
+    result.push({
+      id: typeof obj.id === 'string' && obj.id ? obj.id : `p-${Date.now()}-${result.length}`,
+      source: typeof obj.source === 'string' && obj.source ? obj.source : 'household',
+      person: obj.person === 'Tanvir' ? 'Tanvir' : 'Salma',
+      amount,
+      category: typeof obj.category === 'string' ? obj.category : '',
+      date: typeof obj.date === 'string' ? obj.date : new Date().toISOString().split('T')[0],
+      note: typeof obj.note === 'string' ? obj.note : '',
+      createdAt: Number(obj.createdAt) || Date.now(),
+    });
+  }
+  return result;
+}
 
 export function getSourceName(sources: SourceItem[], sourceId: string): string {
   const found = sources.find((s) => s.id === sourceId);
   if (found) return found.name;
+  if (sourceId === 'household') return 'সংসার খরচ';
+  if (sourceId === 'personal') return 'ব্যক্তিগত খরচ';
+  if (sourceId === 'other') return 'অন্যান্য খরচ';
   if (sourceId === 'business_1') return 'ব্যবসা ১';
   if (sourceId === 'business_2') return 'ব্যবসা ২';
-  if (sourceId === 'household') return 'সংসার খরচ';
-  return sourceId || 'অন্যান্য';
+  return sourceId || 'অন্যান্য খরচ';
 }
 
 export function calculateSourceSummaries(
@@ -60,26 +95,18 @@ export function calculateSourceSummaries(
   entries: PersonalEntry[]
 ): SourceSummary[] {
   return sources.map((src) => {
-    let income = 0;
     let expense = 0;
     let count = 0;
     for (const entry of entries) {
       if (entry.source === src.id) {
         count += 1;
-        if (entry.type === 'income') {
-          income += Number(entry.amount) || 0;
-        } else {
-          expense += Number(entry.amount) || 0;
-        }
+        expense += Math.max(0, Number(entry.amount) || 0);
       }
     }
     return {
       id: src.id,
       name: src.name,
-      type: src.type,
-      income,
       expense,
-      net: income - expense,
       count,
     };
   });
@@ -89,55 +116,29 @@ export function calculatePersonSummary(
   entries: PersonalEntry[],
   person: 'Salma' | 'Tanvir'
 ): PersonSummary {
-  let income = 0;
   let expense = 0;
+  let count = 0;
   for (const entry of entries) {
     if (entry.person === person) {
-      if (entry.type === 'income') {
-        income += Number(entry.amount) || 0;
-      } else {
-        expense += Number(entry.amount) || 0;
-      }
+      count += 1;
+      expense += Math.max(0, Number(entry.amount) || 0);
     }
   }
   return {
     person,
-    income,
     expense,
-    balance: income - expense,
+    count,
   };
 }
 
-export function calculateOverallSummary(
-  entries: PersonalEntry[],
-  sources: SourceItem[]
-): OverallSummary {
-  const householdIds = new Set(
-    sources.filter((s) => s.type === 'household').map((s) => s.id)
-  );
-  householdIds.add('household');
-
-  let totalIncome = 0;
+export function calculateOverallSummary(entries: PersonalEntry[]): OverallSummary {
   let totalExpense = 0;
-  let householdExpense = 0;
-
   for (const entry of entries) {
-    const amt = Number(entry.amount) || 0;
-    if (entry.type === 'income') {
-      totalIncome += amt;
-    } else {
-      totalExpense += amt;
-      if (householdIds.has(entry.source)) {
-        householdExpense += amt;
-      }
-    }
+    totalExpense += Math.max(0, Number(entry.amount) || 0);
   }
-
   return {
-    totalIncome,
     totalExpense,
-    householdExpense,
-    netBalance: totalIncome - totalExpense,
+    entryCount: entries.length,
   };
 }
 
@@ -156,5 +157,5 @@ export function filterEntriesByLastDays(
 }
 
 export function resolveDefaultSourceId(sources: SourceItem[]): string {
-  return sources[0]?.id || 'business_1';
+  return sources[0]?.id || 'household';
 }
