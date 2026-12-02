@@ -29,6 +29,9 @@ import {
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
+  addTelecomTool,
+  deleteTelecomTool,
+  normalizeTelecomTools,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
@@ -39,6 +42,7 @@ import {
   type SavingsFundItem,
   type SavingsRecord,
   type TelecomTx,
+  type TelecomToolItem,
 } from './telecomLedger';
 
 test('inventory categories, recharge commissions, and shop services exclude MFS', () => {
@@ -740,6 +744,36 @@ test('filterBakiCustomers searches by name, phone (with/without dashes), address
   assert.equal(filterBakiCustomers([c1, c2], '', 'due').map((c) => c.id).join(','), 'c1');
   assert.equal(filterBakiCustomers([c1, c2], '', 'settled').map((c) => c.id).join(','), 'c2');
 });
+
+test('addTelecomTool and deleteTelecomTool manage software and hardware tools correctly', () => {
+  const initial = [
+    { id: 't1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3500, createdAt: 1 },
+  ];
+  const added = addTelecomTool(initial, {
+    name: 'Miracle Box',
+    purchaseDate: '2026-12-01',
+    purchaseCost: 2000,
+    note: 'ডঙ্গল',
+  });
+  assert.equal(added.ok, true);
+  assert.equal(added.updatedTools.length, 2);
+  assert.equal(added.updatedTools[0].name, 'Miracle Box');
+
+  // Prevent duplicate names
+  const dup = addTelecomTool(added.updatedTools, {
+    name: 'unlocktool',
+    purchaseDate: '2026-12-01',
+    purchaseCost: 100,
+  });
+  assert.equal(dup.ok, false);
+
+  // Delete tool
+  const del = deleteTelecomTool(added.updatedTools, 't1');
+  assert.equal(del.ok, true);
+  assert.equal(del.updatedTools.length, 1);
+  assert.ok(del.updatedTools[0].id.startsWith('tool-'));
+});
+
 
 
 

@@ -13,6 +13,7 @@ import {
   PiggyBank,
   Receipt,
   Unlock,
+  Wrench,
   X,
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
@@ -42,6 +43,9 @@ import {
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
+  addTelecomTool,
+  deleteTelecomTool,
+  normalizeTelecomTools,
   type BakiRecord,
   type BakiTxType,
   type InventoryCategory,
@@ -57,6 +61,7 @@ import {
   type ShopServiceType,
   type TelecomTx,
   type TelecomTxKind,
+  type TelecomToolItem,
 } from './utils/telecomLedger';
 import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
 import { TelecomLedgerTab } from './components/telecom/TelecomLedgerTab';
@@ -65,6 +70,7 @@ import { TelecomBakiLoanTab } from './components/telecom/TelecomBakiLoanTab';
 import { TelecomSavingsTab } from './components/telecom/TelecomSavingsTab';
 import { TelecomLossTab } from './components/telecom/TelecomLossTab';
 import { TelecomReportsTab } from './components/telecom/TelecomReportsTab';
+import { TelecomToolsTab } from './components/telecom/TelecomToolsTab';
 
 const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
 const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
@@ -74,9 +80,10 @@ const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
 const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
 const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
 const TELECOM_LOSSES_KEY = 'tanvir_telecom_losses';
+const TELECOM_TOOLS_KEY = 'tanvir_telecom_tools';
 const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
 
-type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports';
+type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports' | 'tools';
 
 function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
   const raw = localStorage.getItem(key);
@@ -148,6 +155,14 @@ export default function TelecomApp() {
   const [losses, setLosses] = useState<LossRecord[]>(() =>
     loadStoredArray<LossRecord>(TELECOM_LOSSES_KEY, () => [])
   );
+  const [tools, setTools] = useState<TelecomToolItem[]>(() =>
+    normalizeTelecomTools(loadStoredArray<TelecomToolItem>(TELECOM_TOOLS_KEY, () => []))
+  );
+
+  useEffect(() => {
+    localStorage.setItem(TELECOM_TOOLS_KEY, JSON.stringify(tools));
+    saveToCpanelDb(TELECOM_TOOLS_KEY, tools);
+  }, [tools]);
 
   useEffect(() => {
     if (localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true') {
@@ -222,7 +237,7 @@ export default function TelecomApp() {
     title: '',
     amount: '',
     date: todayStr,
-    toolName: DEFAULT_TOOL_NAMES[0],
+    toolName: tools[0]?.name || 'UnlockTool',
     commissionType: RECHARGE_COMMISSION_TYPES[0],
     operatorName: TELECOM_OPERATORS[0],
     serviceType: SHOP_SERVICE_TYPES[0],
@@ -659,34 +674,36 @@ export default function TelecomApp() {
       return;
     }
 
-    const totalAmount = qty * unitPrice;
+    const totalSellingPrice = qty * unitPrice;
+    const totalPurchaseCost = sellItem.purchasePrice * qty;
+    const profit = Math.max(0, totalSellingPrice - totalPurchaseCost);
 
     if (sellForm.paymentMode === 'cash') {
       setInventory(stockRes.updatedInventory);
       const saleTx: TelecomTx = {
         id: `tx-${Date.now()}`,
         kind: 'income',
-        title: `${sellItem.name} বিক্রি (${qty} পিস)`,
+        title: `${sellItem.name} বিক্রি (${qty} পিস) - লভ্যাংশ`,
         category: 'পণ্য বিক্রি',
-        amount: totalAmount,
+        amount: profit,
         quantity: qty,
-        unitCost: sellItem.purchasePrice * qty,
+        unitCost: totalPurchaseCost,
         inventoryId: sellItem.id,
         date: todayStr,
-        note: sellForm.note.trim() || 'ক্যাশ বিক্রি',
+        note: sellForm.note.trim() || `ক্যাশ বিক্রি (বিক্রয়মূল্য: ৳${totalSellingPrice}, লভ্যাংশ: ৳${profit})`,
         createdAt: Date.now(),
       };
       setTransactions((prev) => [saleTx, ...prev]);
-      showToast(`৳ ${totalAmount.toLocaleString('en-US')} ক্যাশ বিক্রি সম্পন্ন হয়েছে।`);
+      showToast(`৳ ${profit.toLocaleString('en-US')} লভ্যাংশ আয় হিসেবে যোগ হয়েছে (বিক্রয়মূল্য: ৳${totalSellingPrice})।`);
     } else {
-      const paidNow = Math.max(0, Math.min(totalAmount, parseAmountValue(sellForm.paidNow)));
+      const paidNow = Math.max(0, Math.min(totalSellingPrice, parseAmountValue(sellForm.paidNow)));
       const bakiSaleRes = recordBakiSaleForCustomer(bakiRecords, {
         customerId: sellForm.customerId || undefined,
         customerName: sellForm.customerName,
         phone: sellForm.phone,
         productName: sellItem.name,
         quantity: qty,
-        totalAmount,
+        totalAmount: totalSellingPrice,
         paidNow,
         inventoryId: sellItem.id,
         date: todayStr,
@@ -1117,6 +1134,70 @@ export default function TelecomApp() {
     );
   }
 
+  const [toolModalOpen, setToolModalOpen] = useState(false);
+  const [toolForm, setToolForm] = useState({
+    name: '',
+    purchaseDate: todayStr,
+    purchaseCost: '',
+    note: '',
+    recordExpense: true,
+  });
+
+  const handleOpenAddTool = () => {
+    setToolForm({
+      name: '',
+      purchaseDate: todayStr,
+      purchaseCost: '',
+      note: '',
+      recordExpense: true,
+    });
+    setToolModalOpen(true);
+  };
+
+  const handleSaveTool = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = addTelecomTool(tools, {
+      name: toolForm.name,
+      purchaseDate: toolForm.purchaseDate,
+      purchaseCost: parseAmountValue(toolForm.purchaseCost),
+      note: toolForm.note,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'টুলস যোগ করা যায়নি।', 'error');
+      return;
+    }
+    setTools(res.updatedTools);
+
+    const cost = parseAmountValue(toolForm.purchaseCost);
+    if (toolForm.recordExpense && cost > 0) {
+      const newTx: TelecomTx = {
+        id: `tx-${Date.now()}`,
+        kind: 'tools_expense',
+        title: `টুলস ক্রয়: ${toolForm.name.trim()}`,
+        category: 'টুলস খরচ',
+        amount: cost,
+        date: toolForm.purchaseDate,
+        toolName: toolForm.name.trim(),
+        note: toolForm.note.trim() ? `ক্রয় নোট: ${toolForm.note.trim()}` : 'টুলস ও সফটওয়্যার ক্রয় খরচ',
+        createdAt: Date.now(),
+      };
+      setTransactions((prev) => [newTx, ...prev]);
+    }
+
+    setToolModalOpen(false);
+    showToast(`"${toolForm.name.trim()}" সফলভাবে যুক্ত হয়েছে!`);
+  };
+
+  const handleDeleteTool = (id: string) => {
+    const res = deleteTelecomTool(tools, id);
+    if (!res.ok) {
+      showToast(res.error || 'টুলস মোছা যায়নি।', 'error');
+      return;
+    }
+    setTools(res.updatedTools);
+    showToast('টুলস সফলভাবে মুছে ফেলা হয়েছে।');
+  };
+
   const navItems: Array<{
     id: TelecomTab;
     label: string;
@@ -1130,6 +1211,7 @@ export default function TelecomApp() {
     { id: 'savings', label: 'সঞ্চয়', icon: PiggyBank },
     { id: 'loss', label: 'আর্থিক ক্ষতি', mobileLabel: 'ক্ষতি', icon: AlertTriangle },
     { id: 'reports', label: 'রিপোর্ট', icon: BarChart3 },
+    { id: 'tools', label: 'টুলস', icon: Wrench },
   ];
 
   return (
@@ -1309,12 +1391,21 @@ export default function TelecomApp() {
             losses={losses}
           />
         )}
+
+        {activeTab === 'tools' && (
+          <TelecomToolsTab
+            todayStr={todayStr}
+            tools={tools}
+            onOpenAddTool={handleOpenAddTool}
+            onDeleteTool={handleDeleteTool}
+          />
+        )}
       </main>
 
       {/* Mobile Fixed Bottom Navigation (Thumb Zone <= 64px height) */}
       <nav
         aria-label="মোবাইল ন্যাভিগেশন"
-        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-7 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
+        className="fixed right-0 bottom-0 left-0 z-30 grid h-16 grid-cols-8 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
       >
         {navItems.map((tab) => {
           const Icon = tab.icon;
@@ -1548,9 +1639,9 @@ export default function TelecomApp() {
                     onChange={(e) => setTxForm((prev) => ({ ...prev, toolName: e.target.value }))}
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
                   >
-                    {DEFAULT_TOOL_NAMES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
+                    {tools.map((t) => (
+                      <option key={t.id} value={t.name}>
+                        {t.name}
                       </option>
                     ))}
                   </select>
@@ -2565,6 +2656,114 @@ export default function TelecomApp() {
                   className="min-h-[44px] flex-1 rounded-xl bg-rose-600 text-sm font-semibold text-white hover:bg-rose-500"
                 >
                   {editingLossId ? 'আপডেট করুন' : 'সংরক্ষণ করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* 8) Add / Buy New Tool Modal */}
+      {toolModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-950">নতুন টুলস ক্রয় / যোগ করুন</h3>
+              <button
+                type="button"
+                onClick={() => setToolModalOpen(false)}
+                aria-label="মডাল বন্ধ করুন"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTool} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="tool-name" className="block text-xs font-semibold text-slate-700">
+                  টুলস বা সফটওয়্যারের নাম
+                </label>
+                <input
+                  id="tool-name"
+                  type="text"
+                  required
+                  value={toolForm.name}
+                  onChange={(e) => setToolForm((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="যেমন: Miracle Box / UMT / DFT Pro / Hydra"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="tool-cost" className="block text-xs font-semibold text-slate-700">
+                    ক্রয় মূল্য / খরচ (৳)
+                  </label>
+                  <AmountCalcInput
+                    id="tool-cost"
+                    required
+                    min={0}
+                    value={toolForm.purchaseCost}
+                    onValueChange={(val) => setToolForm((prev) => ({ ...prev, purchaseCost: val }))}
+                    placeholder="0"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="tool-date" className="block text-xs font-semibold text-slate-700">
+                    ক্রয়ের তারিখ
+                  </label>
+                  <DateInputDMY
+                    id="tool-date"
+                    required
+                    value={toolForm.purchaseDate}
+                    onValueChange={(val) => setToolForm((prev) => ({ ...prev, purchaseDate: val }))}
+                    wrapperClassName="mt-1"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="tool-note" className="block text-xs font-semibold text-slate-700">
+                  নোট / বিবরণ (ঐচ্ছিক)
+                </label>
+                <input
+                  id="tool-note"
+                  type="text"
+                  value={toolForm.note}
+                  onChange={(e) => setToolForm((prev) => ({ ...prev, note: e.target.value }))}
+                  placeholder="যেমন: লাইসেন্স মেয়াদ ১ বছর বা অ্যাক্টিভেশন কোড"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl bg-emerald-50/70 p-3 border border-emerald-200">
+                <input
+                  type="checkbox"
+                  id="record-expense-chk"
+                  checked={toolForm.recordExpense}
+                  onChange={(e) => setToolForm((prev) => ({ ...prev, recordExpense: e.target.checked }))}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <label htmlFor="record-expense-chk" className="text-xs font-semibold text-emerald-900 cursor-pointer">
+                  এই ক্রয়ের খরচটি স্বয়ংক্রিয়ভাবে দৈনিক খরচ / টুলস খরচ খাতায় এন্ট্রি করুন
+                </label>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setToolModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
+                >
+                  টুলস সংরক্ষণ করুন
                 </button>
               </div>
             </form>

@@ -1893,3 +1893,71 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
   ];
   return '\uFEFF' + lines.join('\n');
 }
+
+export interface TelecomToolItem {
+  id: string;
+  name: string;
+  purchaseDate: string; // YYYY-MM-DD
+  purchaseCost: number;
+  note?: string;
+  createdAt: number;
+}
+
+export const DEFAULT_TELECOM_TOOLS: TelecomToolItem[] = [
+  { id: 'tool-1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3500, note: 'বার্ষিক লাইসেন্স', createdAt: 1 },
+  { id: 'tool-2', name: 'Chimera Tool', purchaseDate: '2026-01-15', purchaseCost: 4500, note: 'স্যামসাং ও হুয়াওয়ে অ্যাক্টিভেশন', createdAt: 2 },
+  { id: 'tool-3', name: 'Borneo Schematic', purchaseDate: '2026-02-01', purchaseCost: 2500, note: 'হার্ডওয়্যার সলিউশন', createdAt: 3 },
+  { id: 'tool-4', name: 'EFT Pro', purchaseDate: '2026-02-10', purchaseCost: 1800, note: 'ফ্ল্যাশিং ও আনলকিং', createdAt: 4 },
+  { id: 'tool-5', name: 'সার্ভার / আইফোন সার্ভিস', purchaseDate: '2026-03-01', purchaseCost: 0, note: 'অনলাইন সার্ভিস', createdAt: 5 },
+  { id: 'tool-6', name: 'সফটওয়্যার ও ফ্ল্যাশিং', purchaseDate: '2026-03-05', purchaseCost: 0, note: 'সাধারণ টুলস', createdAt: 6 },
+];
+
+export function normalizeTelecomTools(saved?: TelecomToolItem[] | null): TelecomToolItem[] {
+  if (!Array.isArray(saved) || saved.length === 0) {
+    return DEFAULT_TELECOM_TOOLS;
+  }
+  return saved;
+}
+
+export function addTelecomTool(
+  tools: TelecomToolItem[],
+  input: {
+    name: string;
+    purchaseDate: string;
+    purchaseCost: number;
+    note?: string;
+  }
+): { ok: boolean; updatedTools: TelecomToolItem[]; error?: string } {
+  const cleanName = (input.name || '').trim();
+  if (!cleanName) {
+    return { ok: false, updatedTools: tools, error: 'টুলসের নাম লিখুন।' };
+  }
+  const exists = tools.some((t) => t.name.trim().toLowerCase() === cleanName.toLowerCase());
+  if (exists) {
+    return { ok: false, updatedTools: tools, error: `"${cleanName}" নামে টুলস ইতিমধ্যে রয়েছে।` };
+  }
+  const newItem: TelecomToolItem = {
+    id: `tool-${Date.now()}`,
+    name: cleanName,
+    purchaseDate: input.purchaseDate || new Date().toISOString().split('T')[0],
+    purchaseCost: Math.max(0, Number(input.purchaseCost) || 0),
+    note: (input.note || '').trim(),
+    createdAt: Date.now(),
+  };
+  return { ok: true, updatedTools: [newItem, ...tools] };
+}
+
+export function deleteTelecomTool(
+  tools: TelecomToolItem[],
+  id: string
+): { ok: boolean; updatedTools: TelecomToolItem[]; error?: string } {
+  if (tools.length <= 1) {
+    return { ok: false, updatedTools: tools, error: 'কমপক্ষে একটি টুলস থাকা আবশ্যক।' };
+  }
+  const exists = tools.some((t) => t.id === id);
+  if (!exists) {
+    return { ok: false, updatedTools: tools, error: 'টুলসটি পাওয়া যায়নি।' };
+  }
+  return { ok: true, updatedTools: tools.filter((t) => t.id !== id) };
+}
+
