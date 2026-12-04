@@ -2140,3 +2140,40 @@ export function calculateToolPerformance(
     recoveredCount,
   };
 }
+
+export function resolveTelecomTxTitle(input: {
+  kind: TelecomTxKind;
+  serviceType?: string;
+  commissionType?: string;
+  toolName?: string;
+  note?: string;
+  existingTitle?: string;
+  inventoryItemName?: string;
+  quantity?: number;
+}): string {
+  const noteText = input.note?.trim() || '';
+  const existing = input.existingTitle?.trim() || '';
+  if (input.kind === 'service_income') {
+    return input.serviceType?.trim() || 'দোকানের সার্ভিস';
+  }
+  if (input.kind === 'recharge_income') {
+    return input.commissionType?.trim() || 'রিচার্জ কমিশন';
+  }
+  if (input.kind === 'tools_income') {
+    const tool = input.toolName?.trim();
+    return tool ? `${tool} সার্ভিস` : 'টুলস সার্ভিস';
+  }
+  if (input.kind === 'tools_expense') {
+    const tool = input.toolName?.trim();
+    return tool ? `${tool} ক্রেডিট / খরচ` : 'টুলস খরচ';
+  }
+  if (input.kind === 'expense') {
+    return noteText || existing || 'দৈনিক খরচ';
+  }
+  if (input.inventoryItemName?.trim()) {
+    const qty = Math.max(1, Math.floor(Number(input.quantity) || 1));
+    return `${input.inventoryItemName.trim()} বিক্রি (${qty} পিস)`;
+  }
+  return existing || noteText || 'দৈনিক আয়';
+}
+

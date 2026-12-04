@@ -35,6 +35,7 @@ import {
   calculateToolPerformance,
   deleteTelecomTool,
   normalizeTelecomTools,
+  resolveTelecomTxTitle,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
@@ -1014,3 +1015,32 @@ test('applyLoanRepayment assigns sequential installmentNumber and resolves legac
   );
   assert.equal(getNextLoanInstallmentNumber(legacyRepayments), 3);
 });
+
+test('resolveTelecomTxTitle automatically derives transaction titles when title field is omitted', () => {
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'service_income', serviceType: 'অনলাইন আবেদন' }),
+    'অনলাইন আবেদন'
+  );
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'recharge_income', commissionType: 'অফার বিক্রয়ের কমিশন' }),
+    'অফার বিক্রয়ের কমিশন'
+  );
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'tools_income', toolName: 'UnlockTool' }),
+    'UnlockTool সার্ভিস'
+  );
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'tools_expense', toolName: 'Chimera Tool' }),
+    'Chimera Tool ক্রেডিট / খরচ'
+  );
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'expense', note: 'দোকান ভাড়া' }),
+    'দোকান ভাড়া'
+  );
+  assert.equal(resolveTelecomTxTitle({ kind: 'expense' }), 'দৈনিক খরচ');
+  assert.equal(
+    resolveTelecomTxTitle({ kind: 'income', existingTitle: 'চার্জার বিক্রি (2 পিস)' }),
+    'চার্জার বিক্রি (2 পিস)'
+  );
+});
+

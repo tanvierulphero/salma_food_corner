@@ -46,6 +46,7 @@ import {
   addTelecomTool,
   deleteTelecomTool,
   normalizeTelecomTools,
+  resolveTelecomTxTitle,
   type BakiRecord,
   type BakiTxType,
   type InventoryCategory,
@@ -483,10 +484,6 @@ export default function TelecomApp() {
   const handleSaveTx = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = parseAmountValue(txForm.amount);
-    if (!txForm.title.trim()) {
-      showToast('বিবরণ লিখুন।', 'error');
-      return;
-    }
     if (!amount || amount <= 0) {
       showToast('সঠিক টাকার পরিমাণ দিন।', 'error');
       return;
@@ -496,6 +493,7 @@ export default function TelecomApp() {
     let unitCost: number | undefined;
     let quantity: number | undefined;
     let inventoryId: string | undefined;
+    let soldItemName: string | undefined;
 
     if (!editingTxId && txForm.kind === 'income' && txForm.inventoryId) {
       const qty = Math.floor(Number(txForm.quantity) || 1);
@@ -508,6 +506,7 @@ export default function TelecomApp() {
       setInventory(updatedInv);
       quantity = qty;
       inventoryId = txForm.inventoryId;
+      soldItemName = res.item?.name;
       unitCost = res.item ? res.item.purchasePrice * qty : undefined;
     }
 
@@ -529,6 +528,17 @@ export default function TelecomApp() {
                 ? txForm.serviceType
                 : txForm.commissionType;
 
+    const resolvedTitle = resolveTelecomTxTitle({
+      kind: txForm.kind,
+      serviceType: txForm.serviceType,
+      commissionType: txForm.commissionType,
+      toolName: txForm.toolName,
+      note: txForm.note,
+      existingTitle: editingTxId ? txForm.title : undefined,
+      inventoryItemName: soldItemName,
+      quantity,
+    });
+
     if (editingTxId) {
       setTransactions((prev) =>
         prev.map((tx) =>
@@ -536,7 +546,7 @@ export default function TelecomApp() {
             ? {
                 ...tx,
                 kind: txForm.kind,
-                title: txForm.title.trim(),
+                title: resolvedTitle,
                 category: categoryLabel,
                 amount,
                 date: txForm.date,
@@ -554,7 +564,7 @@ export default function TelecomApp() {
       const newTx: TelecomTx = {
         id: `tx-${Date.now()}`,
         kind: txForm.kind,
-        title: txForm.title.trim(),
+        title: resolvedTitle,
         category: categoryLabel,
         amount,
         quantity,
@@ -1710,20 +1720,6 @@ export default function TelecomApp() {
                 </div>
               )}
 
-              <div>
-                <label htmlFor="tx-title" className="block text-xs font-semibold text-slate-700">
-                  বিবরণ / শিরোনাম
-                </label>
-                <input
-                  id="tx-title"
-                  type="text"
-                  required
-                  value={txForm.title}
-                  onChange={(e) => setTxForm((prev) => ({ ...prev, title: e.target.value }))}
-                  placeholder="যেমন: চার্জার বিক্রি, দোকান ভাড়া, FRP আনলক"
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
-                />
-              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
