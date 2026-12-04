@@ -5,7 +5,6 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
-  Home,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -1311,14 +1310,6 @@ export default function TelecomApp() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href="/"
-              aria-label="হোম পেজে যান"
-              className="hidden sm:inline-flex min-h-[40px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap"
-            >
-              <Home className="h-4 w-4" />
-              <span>হোম</span>
-            </a>
             <button
               type="button"
               onClick={handleLogout}
