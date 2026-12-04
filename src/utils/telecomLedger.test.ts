@@ -212,8 +212,9 @@ test('summary calculates shop services, recharge commissions, tools profit, baki
   assert.equal(summary.totalBakiRemaining, 600);
   assert.equal(summary.totalLoanRemaining, 4000);
   assert.equal(summary.netSavingsBalance, 1000);
-  // Cash in hand = (1000 + 800 + 1000 + 1000 + 400 + 5000 + 200) - (400 + 200 + 1500 + 1200) = 9400 - 3300 = 6100
-  assert.equal(summary.cashInHand, 6100);
+  // Cash in hand = (1000 + 800 + 1000 + 1000 + 400 + 5000) - (400 + 200 + 1500 + 1200) = 9200 - 3300 = 5900
+  // (regular 'withdraw' does NOT auto-credit Cash in Hand; only 'to_cash' brings savings back into Cash)
+  assert.equal(summary.cashInHand, 5900);
 
   const funds = calculateSavingsByFund(savings, fundsList);
   assert.equal(funds.length, 2);
@@ -1102,5 +1103,72 @@ test('baki entries, baki payments, baki inventory sales, and loan repayments aut
   );
   assert.equal(loanRes.ok, true);
   assert.match(loanRes.updatedLoans[0].repayments[0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+});
+
+test('savings deposit reduces cashInHand, regular withdraw does not add to cash, and to_cash explicitly adds back to cashInHand', () => {
+  const baseTx: TelecomTx[] = [
+    {
+      id: 'tx-cash-in',
+      kind: 'service_income',
+      title: 'ফটোকপি',
+      category: 'ফটোকপি',
+      serviceType: 'ফটোকপি',
+      amount: 10000,
+      date: '2026-12-04',
+      createdAt: 1,
+    },
+  ];
+  const fundsList: SavingsFundItem[] = [{ id: 'sf-brac', name: 'ব্র্যাক এনজিও', createdAt: 1 }];
+
+  // 1) Deposit 4000 into savings -> cashInHand drops 10000 -> 6000, savings balance = 4000
+  const afterDeposit = calculateTelecomSummary({
+    inventory: [],
+    transactions: baseTx,
+    bakiRecords: [],
+    loans: [],
+    savings: [
+      { id: 's1', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'deposit', amount: 4000, date: '2026-12-04', createdAt: 1 },
+    ],
+  });
+  assert.equal(afterDeposit.cashInHand, 6000);
+  assert.equal(afterDeposit.netSavingsBalance, 4000);
+
+  // 2) Regular withdraw 1000 (external use) -> savings drops 4000 -> 3000, cashInHand STAYS 6000
+  const afterWithdraw = calculateTelecomSummary({
+    inventory: [],
+    transactions: baseTx,
+    bakiRecords: [],
+    loans: [],
+    savings: [
+      { id: 's1', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'deposit', amount: 4000, date: '2026-12-04', createdAt: 1 },
+      { id: 's2', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'withdraw', amount: 1000, date: '2026-12-04', createdAt: 2 },
+    ],
+  });
+  assert.equal(afterWithdraw.netSavingsBalance, 3000);
+  assert.equal(afterWithdraw.cashInHand, 6000);
+  assert.equal(afterWithdraw.totalSavingsBroughtToCash, 0);
+
+  // 3) Bring to cash 1500 ('to_cash' / ক্যাশে আনুন) -> savings drops 3000 -> 1500, cashInHand rises 6000 -> 7500
+  const savingsWithCashIn: SavingsRecord[] = [
+    { id: 's1', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'deposit', amount: 4000, date: '2026-12-04', createdAt: 1 },
+    { id: 's2', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'withdraw', amount: 1000, date: '2026-12-04', createdAt: 2 },
+    { id: 's3', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'to_cash', amount: 1500, date: '2026-12-04', createdAt: 3 },
+  ];
+  const afterToCash = calculateTelecomSummary({
+    inventory: [],
+    transactions: baseTx,
+    bakiRecords: [],
+    loans: [],
+    savings: savingsWithCashIn,
+  });
+  assert.equal(afterToCash.netSavingsBalance, 1500);
+  assert.equal(afterToCash.cashInHand, 7500);
+  assert.equal(afterToCash.totalSavingsBroughtToCash, 1500);
+
+  const byFund = calculateSavingsByFund(savingsWithCashIn, fundsList);
+  assert.equal(byFund[0].deposited, 4000);
+  assert.equal(byFund[0].withdrawn, 2500);
+  assert.equal(byFund[0].broughtToCash, 1500);
+  assert.equal(byFund[0].balance, 1500);
 });
 

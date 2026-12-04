@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, FolderPlus, PiggyBank, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Building2,
+  FolderPlus,
+  PiggyBank,
+  Plus,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
 import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import {
   calculateSavingsByFund,
@@ -33,13 +42,21 @@ export const TelecomSavingsTab: React.FC<Props> = ({
   const stats = useMemo(() => {
     let deposited = 0;
     let withdrawn = 0;
+    let broughtToCash = 0;
     for (const s of savings) {
-      if (s.action === 'deposit') deposited += s.amount;
-      else withdrawn += s.amount;
+      if (s.action === 'deposit') {
+        deposited += s.amount;
+      } else if (s.action === 'to_cash') {
+        withdrawn += s.amount;
+        broughtToCash += s.amount;
+      } else {
+        withdrawn += s.amount;
+      }
     }
     return {
       deposited,
       withdrawn,
+      broughtToCash,
       balance: deposited - withdrawn,
       funds: calculateSavingsByFund(savings, savingsFunds),
     };
@@ -69,6 +86,12 @@ export const TelecomSavingsTab: React.FC<Props> = ({
             <p className="mt-2 text-xs text-sky-200 tabular-nums">
               মোট খাত: {stats.funds.length}টি · জমা: ৳ {stats.deposited.toLocaleString('en-US')} ·
               উত্তোলন: ৳ {stats.withdrawn.toLocaleString('en-US')}
+              {stats.broughtToCash > 0
+                ? ` · ক্যাশে আনা: ৳ ${stats.broughtToCash.toLocaleString('en-US')}`
+                : ''}
+            </p>
+            <p className="mt-1 text-[11px] text-sky-300/90">
+              সঞ্চয় জমা করলে হাতে থাকা ক্যাশ কমবে; প্রয়োজনে &ldquo;ক্যাশে আনুন&rdquo; দিয়ে ক্যাশে যোগ করুন।
             </p>
           </div>
 
@@ -83,8 +106,18 @@ export const TelecomSavingsTab: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              onClick={() => onAddSavings('to_cash')}
+              disabled={stats.balance <= 0}
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 hover:bg-white/25 disabled:opacity-40 sm:flex-none"
+            >
+              <Wallet className="h-4 w-4" />
+              <span className="whitespace-nowrap">ক্যাশে আনুন</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onAddSavings('withdraw')}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-sky-700 hover:bg-sky-700 sm:flex-none"
+              disabled={stats.balance <= 0}
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-sky-700 hover:bg-sky-700 disabled:opacity-40 sm:flex-none"
             >
               <ArrowUpRight className="h-4 w-4" />
               <span className="whitespace-nowrap">উত্তোলন</span>
@@ -93,62 +126,18 @@ export const TelecomSavingsTab: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Multiple Savings Funds Management Header + Inline Add Form */}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">একাধিক সঞ্চয়ের খাত (Savings Funds)</h2>
-            <p className="text-xs text-slate-500">
-              প্রতিটি খাতের আলাদা ব্যালেন্স দেখুন, নতুন খাত যোগ করুন এবং সরাসরি জমা বা উত্তোলন করুন
-            </p>
+      {/* Fund-wise Savings Balance Cards (matching user's reference layout) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-emerald-700" />
+            <h2 className="text-base font-bold text-slate-900">খাতভিত্তিক সঞ্চয় ব্যালেন্স</h2>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setNewFundOpen((prev) => !prev)}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-100 self-start sm:self-auto"
-          >
-            <FolderPlus className="h-4 w-4 shrink-0" />
-            <span className="whitespace-nowrap">+ নতুন সঞ্চয় খাত তৈরি</span>
-          </button>
+          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+            {stats.funds.length}টি খাত
+          </span>
         </div>
 
-        {newFundOpen && (
-          <form
-            onSubmit={handleFundSubmit}
-            className="flex flex-col gap-2.5 rounded-2xl border border-sky-200 bg-white p-4 sm:flex-row sm:items-center"
-          >
-            <input
-              type="text"
-              required
-              value={newFundName}
-              onChange={(e) => setNewFundName(e.target.value)}
-              placeholder="যেমন: সমিতি সঞ্চয়, ব্যাংক ডিপিএস, নতুন স্টক ফান্ড"
-              aria-label="নতুন সঞ্চয় খাতের নাম"
-              className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none focus:border-sky-600 focus:bg-white"
-            />
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                className="min-h-[44px] flex-1 rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-600 sm:flex-none whitespace-nowrap"
-              >
-                খাত সংরক্ষণ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewFundOpen(false);
-                  setNewFundName('');
-                }}
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-600"
-              >
-                বাতিল
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Fund-wise Cards */}
         {stats.funds.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {stats.funds.map((fund) => {
@@ -159,11 +148,11 @@ export const TelecomSavingsTab: React.FC<Props> = ({
               return (
                 <div
                   key={fundKey}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4"
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/40 p-4"
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-bold text-slate-900">{fund.fundName}</p>
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                      <p className="text-sm font-bold text-slate-900 truncate">{fund.fundName}</p>
                       {managedFund && (
                         confirmDeleteFundKey === fundKey ? (
                           <div className="flex items-center gap-1 shrink-0">
@@ -197,38 +186,97 @@ export const TelecomSavingsTab: React.FC<Props> = ({
                         )
                       )}
                     </div>
-                    <p className="mt-1.5 text-2xl font-bold text-sky-700 tabular-nums">
-                      ৳ {fund.balance.toLocaleString('en-US')}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 tabular-nums">
+
+                    <div className="mt-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-slate-500">ব্যালেন্স</p>
+                        <p className="mt-0.5 text-xl font-bold text-emerald-700 tabular-nums">
+                          ৳ {fund.balance.toLocaleString('en-US')}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onAddSavings('to_cash', fund.fundName)}
+                        disabled={fund.balance <= 0}
+                        className="min-h-[38px] shrink-0 rounded-xl bg-emerald-100/90 px-3.5 py-2 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-200/80 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                      >
+                        ক্যাশে আনুন
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    <p className="text-[11px] text-slate-500 tabular-nums truncate">
                       জমা ৳{fund.deposited.toLocaleString('en-US')} · উত্তোলন ৳
                       {fund.withdrawn.toLocaleString('en-US')}
                     </p>
-                  </div>
-
-                  <div className="mt-3.5 flex gap-2 border-t border-slate-100 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => onAddSavings('deposit', fund.fundName)}
-                      className="flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl bg-sky-50 px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span className="whitespace-nowrap">জমা</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onAddSavings('withdraw', fund.fundName)}
-                      disabled={fund.balance <= 0}
-                      className="flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                      <span className="whitespace-nowrap">উত্তোলন</span>
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onAddSavings('deposit', fund.fundName)}
+                        className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                      >
+                        + জমা
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddSavings('withdraw', fund.fundName)}
+                        disabled={fund.balance <= 0}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        উত্তোলন
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
             })}
           </div>
+        )}
+
+        {newFundOpen ? (
+          <form
+            onSubmit={handleFundSubmit}
+            className="flex flex-col gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 sm:flex-row sm:items-center"
+          >
+            <input
+              type="text"
+              required
+              value={newFundName}
+              onChange={(e) => setNewFundName(e.target.value)}
+              placeholder="যেমন: ব্র্যাক এনজিও, সমিতি সঞ্চয়, ব্যাংক ডিপিএস"
+              aria-label="নতুন সঞ্চয় খাতের নাম"
+              className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-emerald-600"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="min-h-[44px] flex-1 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-600 sm:flex-none whitespace-nowrap"
+              >
+                খাত সংরক্ষণ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewFundOpen(false);
+                  setNewFundName('');
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-600"
+              >
+                বাতিল
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setNewFundOpen(true)}
+            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition-colors hover:bg-emerald-100/80"
+          >
+            <FolderPlus className="h-4 w-4 shrink-0" />
+            <span>+ নতুন সঞ্চয় খাত/নাম তৈরি করুন</span>
+          </button>
         )}
       </section>
 
@@ -246,6 +294,7 @@ export const TelecomSavingsTab: React.FC<Props> = ({
           <div className="divide-y divide-slate-100">
             {savings.map((item) => {
               const isDeposit = item.action === 'deposit';
+              const isToCash = item.action === 'to_cash';
               return (
                 <div
                   key={item.id}
@@ -256,11 +305,15 @@ export const TelecomSavingsTab: React.FC<Props> = ({
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                         isDeposit
                           ? 'bg-sky-50 text-sky-700'
-                          : 'bg-amber-50 text-amber-700'
+                          : isToCash
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
                       }`}
                     >
                       {isDeposit ? (
                         <ArrowDownLeft className="h-4 w-4" />
+                      ) : isToCash ? (
+                        <Wallet className="h-4 w-4" />
                       ) : (
                         <ArrowUpRight className="h-4 w-4" />
                       )}
@@ -270,7 +323,12 @@ export const TelecomSavingsTab: React.FC<Props> = ({
                         {item.fundName}
                       </p>
                       <p className="truncate text-xs text-slate-500">
-                        {isDeposit ? 'সঞ্চয় জমা' : 'সঞ্চয় উত্তোলন'} · {formatDateDMY(item.date)}
+                        {isDeposit
+                          ? 'সঞ্চয় জমা (- ক্যাশ)'
+                          : isToCash
+                            ? 'ক্যাশে আনা হয়েছে (+ ক্যাশ)'
+                            : 'সঞ্চয় উত্তোলন (ক্যাশে নয়)'}{' '}
+                        · {formatDateDMY(item.date)}
                         {resolveTxTime(item.time, item.createdAt)
                           ? ` · ${resolveTxTime(item.time, item.createdAt)}`
                           : ''}
@@ -282,7 +340,11 @@ export const TelecomSavingsTab: React.FC<Props> = ({
                   <div className="flex shrink-0 items-center gap-2">
                     <span
                       className={`whitespace-nowrap text-sm font-bold tabular-nums ${
-                        isDeposit ? 'text-sky-700' : 'text-amber-700'
+                        isDeposit
+                          ? 'text-sky-700'
+                          : isToCash
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
                       }`}
                     >
                       {isDeposit ? '+' : '-'} ৳ {item.amount.toLocaleString('en-US')}

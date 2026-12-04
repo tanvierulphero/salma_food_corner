@@ -127,7 +127,7 @@ export interface LoanRecord {
   createdAt: number;
 }
 
-export type SavingsAction = 'deposit' | 'withdraw';
+export type SavingsAction = 'deposit' | 'withdraw' | 'to_cash';
 
 export interface SavingsFundItem {
   id: string;
@@ -190,6 +190,7 @@ export interface TelecomSummary {
   totalLoanRemaining: number;
   totalSavingsDeposited: number;
   totalSavingsWithdrawn: number;
+  totalSavingsBroughtToCash: number;
   netSavingsBalance: number;
   totalLoss: number;
   lossCount: number;
@@ -202,6 +203,7 @@ export interface SavingsFundSummary {
   fundName: string;
   deposited: number;
   withdrawn: number;
+  broughtToCash: number;
   balance: number;
 }
 
@@ -639,14 +641,21 @@ export function calculateTelecomSummary(params: {
 
   let totalSavingsDeposited = 0;
   let totalSavingsWithdrawn = 0;
+  let totalSavingsBroughtToCash = 0;
   for (const s of savings) {
     const amt = Math.max(0, Number(s.amount) || 0);
-    if (s.action === 'deposit') totalSavingsDeposited += amt;
-    else totalSavingsWithdrawn += amt;
+    if (s.action === 'deposit') {
+      totalSavingsDeposited += amt;
+    } else if (s.action === 'to_cash') {
+      totalSavingsWithdrawn += amt;
+      totalSavingsBroughtToCash += amt;
+    } else {
+      totalSavingsWithdrawn += amt;
+    }
   }
   const netSavingsBalance = totalSavingsDeposited - totalSavingsWithdrawn;
 
-  // Real Cash-in-Hand across all operations, shop services, recharge commissions, baki recovery, loans, and savings transfers
+  // Real Cash-in-Hand across all operations, shop services, recharge commissions, baki recovery, loans, and explicit savings-to-cash transfers
   const cashInflows =
     allTimeIncome +
     allTimeToolsIncome +
@@ -654,7 +663,7 @@ export function calculateTelecomSummary(params: {
     allTimeServiceIncome +
     totalBakiCollected +
     totalLoanTaken +
-    totalSavingsWithdrawn;
+    totalSavingsBroughtToCash;
 
   const cashOutflows =
     allTimeExpense +
@@ -713,6 +722,7 @@ export function calculateTelecomSummary(params: {
     totalLoanRemaining,
     totalSavingsDeposited,
     totalSavingsWithdrawn,
+    totalSavingsBroughtToCash,
     netSavingsBalance,
     totalLoss,
     lossCount: scopedLosses.length,
@@ -789,6 +799,7 @@ export function calculateSavingsByFund(
       fundName: name,
       deposited: 0,
       withdrawn: 0,
+      broughtToCash: 0,
       balance: 0,
     });
   }
@@ -800,11 +811,15 @@ export function calculateSavingsByFund(
       fundName: name,
       deposited: 0,
       withdrawn: 0,
+      broughtToCash: 0,
       balance: 0,
     };
     const amt = Math.max(0, Number(s.amount) || 0);
     if (s.action === 'deposit') {
       existing.deposited += amt;
+    } else if (s.action === 'to_cash') {
+      existing.withdrawn += amt;
+      existing.broughtToCash += amt;
     } else {
       existing.withdrawn += amt;
     }

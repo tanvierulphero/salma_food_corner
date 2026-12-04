@@ -991,8 +991,13 @@ export default function TelecomApp() {
   };
 
   const openSavingsModal = (action: SavingsAction, defaultFundName?: string) => {
+    const fundSummaries = calculateSavingsByFund(savings, savingsFunds);
+    const positiveFund = fundSummaries.find((f) => f.balance > 0)?.fundName;
     const firstFund =
-      defaultFundName || savingsFunds[0]?.name || DEFAULT_SAVINGS_FUNDS[0];
+      defaultFundName ||
+      (action !== 'deposit' ? positiveFund : undefined) ||
+      savingsFunds[0]?.name ||
+      DEFAULT_SAVINGS_FUNDS[0];
     setSavingsForm({
       fundName: firstFund,
       customFundName: '',
@@ -1023,7 +1028,7 @@ export default function TelecomApp() {
     );
     const currentFundBalance = currentFundSummary?.balance ?? 0;
 
-    if (savingsForm.action === 'withdraw') {
+    if (savingsForm.action === 'withdraw' || savingsForm.action === 'to_cash') {
       if (amount > currentFundBalance) {
         showToast(
           `"${targetFundName}" খাতে পর্যাপ্ত ব্যালেন্স নেই (বর্তমান ব্যালেন্স: ৳${currentFundBalance})।`,
@@ -1078,8 +1083,10 @@ export default function TelecomApp() {
     });
     showToast(
       savingsForm.action === 'deposit'
-        ? `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাতে জমা হয়েছে।`
-        : `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাত থেকে উত্তোলন হয়েছে।`
+        ? `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাতে জমা হয়েছে (ক্যাশ থেকে সমন্বয় হয়েছে)।`
+        : savingsForm.action === 'to_cash'
+          ? `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাত থেকে ক্যাশে আনা হয়েছে।`
+          : `৳ ${amount.toLocaleString('en-US')} "${targetFundName}" খাত থেকে উত্তোলন হয়েছে।`
     );
   };
 
@@ -2480,167 +2487,231 @@ export default function TelecomApp() {
         </div>
       )}
 
-      {/* 6) Savings Deposit / Withdraw Modal */}
-      {savingsModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">
-                {savingsForm.action === 'deposit' ? 'সঞ্চয় জমা (Savings Deposit)' : 'সঞ্চয় উত্তোলন'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSavingsModalOpen(false)}
-                aria-label="সঞ্চয় মডাল বন্ধ করুন"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+      {/* 6) Savings Deposit / Bring-to-Cash / Withdraw Modal */}
+      {savingsModalOpen && (() => {
+        const fundSummaries = calculateSavingsByFund(savings, savingsFunds);
+        const selectedFundBalance =
+          fundSummaries.find(
+            (f) => f.fundName.toLowerCase() === savingsForm.fundName.trim().toLowerCase()
+          )?.balance ?? 0;
 
-            <form onSubmit={handleSaveSavings} className="mt-4 space-y-4">
-              <div>
-                <span className="block text-xs font-semibold text-slate-700">ধরন</span>
-                <div className="mt-1 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'deposit' }))}
-                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
-                      savingsForm.action === 'deposit'
-                        ? 'border-sky-600 bg-sky-50 text-sky-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    সঞ্চয় জমা (+)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'withdraw' }))}
-                    className={`min-h-[42px] rounded-xl border text-sm font-semibold ${
-                      savingsForm.action === 'withdraw'
-                        ? 'border-amber-600 bg-amber-50 text-amber-800'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    উত্তোলন (-)
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <label htmlFor="sav-fund" className="block text-xs font-semibold text-slate-700">
-                    সঞ্চয়ের খাত / ফান্ড নির্বাচন করুন
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSavingsForm((prev) => ({
-                        ...prev,
-                        isCreatingNewFund: !prev.isCreatingNewFund,
-                        customFundName: '',
-                      }))
-                    }
-                    className="text-xs font-semibold text-sky-700 hover:underline"
-                  >
-                    {savingsForm.isCreatingNewFund
-                      ? 'বিদ্যমান খাত বাছুন'
-                      : '+ নতুন খাত তৈরি করুন'}
-                  </button>
-                </div>
-
-                {savingsForm.isCreatingNewFund ? (
-                  <input
-                    id="sav-fund"
-                    type="text"
-                    required
-                    value={savingsForm.customFundName}
-                    onChange={(e) =>
-                      setSavingsForm((prev) => ({ ...prev, customFundName: e.target.value }))
-                    }
-                    placeholder="নতুন সঞ্চয় খাতের নাম লিখুন..."
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-sky-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-sky-600"
-                  />
-                ) : (
-                  <select
-                    id="sav-fund"
-                    value={savingsForm.fundName}
-                    onChange={(e) =>
-                      setSavingsForm((prev) => ({ ...prev, fundName: e.target.value }))
-                    }
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
-                  >
-                    {calculateSavingsByFund(savings, savingsFunds).map((f) => (
-                      <option key={f.id || f.fundName} value={f.fundName}>
-                        {f.fundName} (ব্যালেন্স: ৳{f.balance.toLocaleString('en-US')})
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="sav-amt" className="block text-xs font-semibold text-slate-700">
-                    টাকার পরিমাণ (৳)
-                  </label>
-                  <AmountCalcInput
-                    id="sav-amt"
-                    required
-                    min={1}
-                    value={savingsForm.amount}
-                    onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, amount: val }))}
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="sav-date" className="block text-xs font-semibold text-slate-700">
-                    তারিখ
-                  </label>
-                  <DateInputDMY
-                    id="sav-date"
-                    required
-                    value={savingsForm.date}
-                    onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, date: val }))}
-                    wrapperClassName="mt-1"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="sav-note" className="block text-xs font-semibold text-slate-700">
-                  নোট (ঐচ্ছিক)
-                </label>
-                <input
-                  id="sav-note"
-                  type="text"
-                  value={savingsForm.note}
-                  onChange={(e) => setSavingsForm((prev) => ({ ...prev, note: e.target.value }))}
-                  placeholder="যেমন: দৈনিক সঞ্চয় জমা"
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
-                />
-              </div>
-
-              <div className="flex gap-2.5 pt-2">
+        return (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-lg font-bold text-slate-900">
+                  {savingsForm.action === 'deposit'
+                    ? 'সঞ্চয় জমা (Savings Deposit)'
+                    : savingsForm.action === 'to_cash'
+                      ? 'সঞ্চয় থেকে ক্যাশে আনুন'
+                      : 'সঞ্চয় উত্তোলন (ক্যাশে যাবে না)'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setSavingsModalOpen(false)}
-                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                  aria-label="সঞ্চয় মডাল বন্ধ করুন"
+                  className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
                 >
-                  বাতিল
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] flex-1 rounded-xl bg-sky-700 text-sm font-semibold text-white hover:bg-sky-600"
-                >
-                  সংরক্ষণ করুন
+                  <X className="h-5 w-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSaveSavings} className="mt-4 space-y-4">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700">ধরন</span>
+                  <div className="mt-1 grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'deposit' }))}
+                      className={`min-h-[42px] rounded-xl border px-2 text-xs font-semibold ${
+                        savingsForm.action === 'deposit'
+                          ? 'border-sky-600 bg-sky-50 text-sky-800'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      সঞ্চয় জমা
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'to_cash' }))}
+                      className={`min-h-[42px] rounded-xl border px-2 text-xs font-semibold ${
+                        savingsForm.action === 'to_cash'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      ক্যাশে আনুন
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSavingsForm((prev) => ({ ...prev, action: 'withdraw' }))}
+                      className={`min-h-[42px] rounded-xl border px-2 text-xs font-semibold ${
+                        savingsForm.action === 'withdraw'
+                          ? 'border-amber-600 bg-amber-50 text-amber-800'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      উত্তোলন
+                    </button>
+                  </div>
+                  <p
+                    className={`mt-2 rounded-xl px-3 py-2 text-xs font-medium ${
+                      savingsForm.action === 'deposit'
+                        ? 'bg-sky-50 text-sky-800'
+                        : savingsForm.action === 'to_cash'
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {savingsForm.action === 'deposit'
+                      ? 'সঞ্চয় জমা করলে হাতে থাকা ক্যাশ থেকে টাকা কমে সঞ্চয় খাতে জমা থাকবে।'
+                      : savingsForm.action === 'to_cash'
+                        ? 'সঞ্চয় খাত থেকে টাকা কমে হাতে থাকা ক্যাশে (Cash in Hand) যোগ হবে।'
+                        : 'সঞ্চয় খাত থেকে টাকা উত্তোলন হবে, তবে হাতে থাকা ক্যাশে যোগ হবে না।'}
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="sav-fund" className="block text-xs font-semibold text-slate-700">
+                      সঞ্চয়ের খাত / ফান্ড নির্বাচন করুন
+                    </label>
+                    {savingsForm.action === 'deposit' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSavingsForm((prev) => ({
+                            ...prev,
+                            isCreatingNewFund: !prev.isCreatingNewFund,
+                            customFundName: '',
+                          }))
+                        }
+                        className="text-xs font-semibold text-sky-700 hover:underline"
+                      >
+                        {savingsForm.isCreatingNewFund
+                          ? 'বিদ্যমান খাত বাছুন'
+                          : '+ নতুন খাত তৈরি করুন'}
+                      </button>
+                    )}
+                  </div>
+
+                  {savingsForm.isCreatingNewFund && savingsForm.action === 'deposit' ? (
+                    <input
+                      id="sav-fund"
+                      type="text"
+                      required
+                      value={savingsForm.customFundName}
+                      onChange={(e) =>
+                        setSavingsForm((prev) => ({ ...prev, customFundName: e.target.value }))
+                      }
+                      placeholder="নতুন সঞ্চয় খাতের নাম লিখুন..."
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-sky-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-sky-600"
+                    />
+                  ) : (
+                    <select
+                      id="sav-fund"
+                      value={savingsForm.fundName}
+                      onChange={(e) =>
+                        setSavingsForm((prev) => ({ ...prev, fundName: e.target.value }))
+                      }
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
+                    >
+                      {fundSummaries.map((f) => (
+                        <option key={f.id || f.fundName} value={f.fundName}>
+                          {f.fundName} (ব্যালেন্স: ৳{f.balance.toLocaleString('en-US')})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <label htmlFor="sav-amt" className="block text-xs font-semibold text-slate-700">
+                        টাকার পরিমাণ (৳)
+                      </label>
+                      {savingsForm.action !== 'deposit' && selectedFundBalance > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSavingsForm((prev) => ({
+                              ...prev,
+                              amount: String(selectedFundBalance),
+                            }))
+                          }
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          সব (৳{selectedFundBalance.toLocaleString('en-US')})
+                        </button>
+                      )}
+                    </div>
+                    <AmountCalcInput
+                      id="sav-amt"
+                      required
+                      min={1}
+                      value={savingsForm.amount}
+                      onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, amount: val }))}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="sav-date" className="block text-xs font-semibold text-slate-700">
+                      তারিখ
+                    </label>
+                    <DateInputDMY
+                      id="sav-date"
+                      required
+                      value={savingsForm.date}
+                      onValueChange={(val) => setSavingsForm((prev) => ({ ...prev, date: val }))}
+                      wrapperClassName="mt-1"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="sav-note" className="block text-xs font-semibold text-slate-700">
+                    নোট (ঐচ্ছিক)
+                  </label>
+                  <input
+                    id="sav-note"
+                    type="text"
+                    value={savingsForm.note}
+                    onChange={(e) => setSavingsForm((prev) => ({ ...prev, note: e.target.value }))}
+                    placeholder={
+                      savingsForm.action === 'to_cash'
+                        ? 'যেমন: জরুরি প্রয়োজনে ক্যাশে আনা হলো'
+                        : 'যেমন: দৈনিক সঞ্চয় জমা'
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                  />
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSavingsModalOpen(false)}
+                    className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
+                  >
+                    বাতিল
+                  </button>
+                  <button
+                    type="submit"
+                    className={`min-h-[44px] flex-1 rounded-xl text-sm font-semibold text-white ${
+                      savingsForm.action === 'to_cash'
+                        ? 'bg-emerald-700 hover:bg-emerald-600'
+                        : 'bg-sky-700 hover:bg-sky-600'
+                    }`}
+                  >
+                    {savingsForm.action === 'to_cash' ? 'ক্যাশে যোগ করুন' : 'সংরক্ষণ করুন'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 7) Financial Loss Modal */}
       {lossModalOpen && (

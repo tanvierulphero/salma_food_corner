@@ -207,7 +207,9 @@ if (!fs.existsSync(uploadsPath)) {
     fs.mkdirSync(uploadsPath, { recursive: true });
 }
 app.use('/uploads', express.static(uploadsPath));
-const PORT = process.env.PORT || 3000;
+const cliPortIndex = process.argv.indexOf('--port');
+const cliPort = cliPortIndex !== -1 ? process.argv[cliPortIndex + 1] : undefined;
+const PORT = cliPort || process.env.PORT || 3000;
 // Initialize Gemini API client if key is available
 const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
@@ -485,8 +487,9 @@ async function setupServer() {
     });
     if (process.env.NODE_ENV !== 'production') {
         const { createServer: createViteServer } = await import('vite');
+        const hmrEnabled = process.env.DISABLE_HMR !== 'true';
         const vite = await createViteServer({
-            server: { middlewareMode: true, hmr: process.env.DISABLE_HMR !== 'true' },
+            server: { middlewareMode: true, hmr: hmrEnabled, ws: hmrEnabled ? undefined : false },
             appType: 'spa',
         });
         app.use(vite.middlewares);
