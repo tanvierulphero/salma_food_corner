@@ -339,12 +339,6 @@ export default function PersonalApp() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <a
-                href="/"
-                className="text-xs font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1.5 rounded-xl transition flex items-center gap-1"
-              >
-                <span>হোম</span>
-              </a>
               <button
                 type="button"
                 onClick={handleLogout}
