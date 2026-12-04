@@ -1,3 +1,5 @@
+import { getCurrentTime12h } from './dateFormatter';
+
 export type InventoryCategory =
   | 'এক্সেসরিজ'
   | 'সিম কার্ড'
@@ -53,6 +55,7 @@ export interface TelecomTx {
   operatorName?: string;
   serviceType?: ShopServiceType;
   date: string; // YYYY-MM-DD
+  time?: string;
   note?: string;
   createdAt: number;
 }
@@ -61,6 +64,7 @@ export interface BakiPayment {
   id: string;
   amount: number;
   date: string;
+  time?: string;
   note?: string;
 }
 
@@ -71,6 +75,7 @@ export interface BakiLedgerEntry {
   type: BakiTxType; // 'due' = বাকি / দিলাম (+), 'payment' = জমা / পেলাম (-)
   amount: number;
   date: string; // YYYY-MM-DD
+  time?: string;
   description: string;
   inventoryId?: string;
   note?: string;
@@ -101,7 +106,9 @@ export interface LoanRepayment {
   installmentNumber?: number;
   amount: number;
   date: string;
+  time?: string;
   note?: string;
+  createdAt?: number;
 }
 
 export interface LoanRecord {
@@ -113,6 +120,7 @@ export interface LoanRecord {
   paidAmount: number;
   installmentType: LoanInstallmentType;
   startDate: string;
+  time?: string;
   installmentDueDate?: string;
   note?: string;
   repayments: LoanRepayment[];
@@ -134,6 +142,7 @@ export interface SavingsRecord {
   action: SavingsAction;
   amount: number;
   date: string;
+  time?: string;
   note?: string;
   createdAt: number;
 }
@@ -144,6 +153,7 @@ export interface LossRecord {
   reason: string;
   amount: number;
   date: string;
+  time?: string;
   createdAt: number;
 }
 
@@ -1192,6 +1202,7 @@ export function addCustomerBakiEntry(
     type: input.type,
     amount: amt,
     date: input.date,
+    time: getCurrentTime12h(),
     description: (input.description || '').trim() || defaultDesc,
     inventoryId: input.inventoryId,
     note: (input.note || '').trim() || undefined,
@@ -1333,11 +1344,13 @@ export function recordBakiSaleForCustomer(
   }
 
   const now = Date.now();
+  const nowTime = getCurrentTime12h();
   const dueEntry: BakiLedgerEntry = {
     id: `be-${now}-due`,
     type: 'due',
     amount: totalAmt,
     date: params.date,
+    time: nowTime,
     description: `${params.productName} (${params.quantity} পিস)`,
     inventoryId: params.inventoryId,
     note: (params.note || '').trim() || undefined,
@@ -1351,6 +1364,7 @@ export function recordBakiSaleForCustomer(
       type: 'payment',
       amount: paidAmt,
       date: params.date,
+      time: nowTime,
       description: `বিক্রির সময় আংশিক/অগ্রিম জমা (${params.productName})`,
       createdAt: now + 1,
     });
@@ -1412,10 +1426,12 @@ export function applyBakiPayment(
       error: `বাকি টাকার (৳${remaining}) চেয়ে বেশি জমা দেওয়া যাবে না।`,
     };
   }
+  const paymentTime = getCurrentTime12h();
   const payment: BakiPayment = {
     id: `bp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     amount: amt,
     date,
+    time: paymentTime,
     note: note?.trim() || 'বাকি আদায়',
   };
   const updatedRecords = records.map((r) => {
@@ -1428,6 +1444,7 @@ export function applyBakiPayment(
             type: 'payment',
             amount: amt,
             date,
+            time: paymentTime,
             description: payment.note || 'বাকি আদায়',
             note: payment.note,
             createdAt: Date.now(),
@@ -1501,7 +1518,9 @@ export function applyLoanRepayment(
     installmentNumber: nextInstallmentNumber,
     amount: amt,
     date,
+    time: getCurrentTime12h(),
     note: note?.trim() || `${nextInstallmentNumber}নং কিস্তি পরিশোধ`,
+    createdAt: Date.now(),
   };
   const updatedLoans = loans.map((l) =>
     l.id === loanId

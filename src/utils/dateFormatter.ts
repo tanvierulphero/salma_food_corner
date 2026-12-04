@@ -111,3 +111,41 @@ export function parseDateInputToYMD(input?: string | null): string | null {
   return null;
 }
 
+/**
+ * Formats a Date, epoch ms timestamp, or existing time string into clean 12-hour format (e.g. "06:05 PM").
+ */
+export function formatTime12h(input?: Date | number | string | null): string {
+  if (input === null || input === undefined || input === '') return '';
+  if (typeof input === 'string') {
+    return input.trim();
+  }
+  const dateObj = input instanceof Date ? input : new Date(input);
+  if (isNaN(dateObj.getTime())) return '';
+  return dateObj.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+/**
+ * Returns the current local time formatted in 12-hour format (e.g. "06:05 PM").
+ */
+export function getCurrentTime12h(): string {
+  return formatTime12h(new Date());
+}
+
+/**
+ * Resolves display time from an explicit `time` string or a real epoch `createdAt` (>= 1e11 ms).
+ */
+export function resolveTxTime(time?: string | null, createdAt?: number | null): string {
+  if (typeof time === 'string' && time.trim()) {
+    return time.trim();
+  }
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt) && createdAt > 100_000_000_000) {
+    return formatTime12h(createdAt);
+  }
+  return '';
+}
+
+

@@ -9,7 +9,7 @@ import {
   Smartphone,
   Trash2,
 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import type { TelecomTx, TelecomTxKind } from '../../utils/telecomLedger';
 
 interface Props {
@@ -176,6 +176,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
                 tx.kind === 'tools_income' ||
                 tx.kind === 'recharge_income' ||
                 tx.kind === 'service_income';
+              const txTime = resolveTxTime(tx.time, tx.createdAt);
               return (
                 <div
                   key={tx.id}
@@ -204,6 +205,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
                         {tx.operatorName ? ` (${tx.operatorName})` : ''}
                         {tx.toolName ? ` · ${tx.toolName}` : ''}
                         {tx.quantity ? ` · ${tx.quantity} পিস` : ''} · {formatDateDMY(tx.date)}
+                        {txTime ? ` · ${txTime}` : ''}
                       </p>
                       {tx.note && <p className="mt-1 text-xs text-slate-600">{tx.note}</p>}
                     </div>

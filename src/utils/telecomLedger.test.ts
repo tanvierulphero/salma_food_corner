@@ -1044,3 +1044,63 @@ test('resolveTelecomTxTitle automatically derives transaction titles when title 
   );
 });
 
+test('baki entries, baki payments, baki inventory sales, and loan repayments automatically record 12h time', () => {
+  const created = createBakiCustomer([], {
+    customerName: 'নাহিদ',
+    phone: '01911223344',
+    date: '2026-12-04',
+  });
+  assert.equal(created.ok, true);
+  const cid = created.customer!.id;
+
+  const addedDue = addCustomerBakiEntry(created.updatedRecords, cid, {
+    type: 'due',
+    amount: 700,
+    date: '2026-12-04',
+    description: 'চার্জার',
+  });
+  assert.equal(addedDue.ok, true);
+  assert.match(addedDue.updatedRecords[0].entries![0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+
+  const paidBaki = applyBakiPayment(addedDue.updatedRecords, cid, 300, '2026-12-04', 'নগদ');
+  assert.equal(paidBaki.ok, true);
+  assert.match(paidBaki.updatedRecords[0].payments[0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+  assert.match(paidBaki.updatedRecords[0].entries![0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+
+  const bakiSale = recordBakiSaleForCustomer(paidBaki.updatedRecords, {
+    customerId: cid,
+    customerName: 'নাহিদ',
+    phone: '01911223344',
+    productName: 'Earphone',
+    quantity: 1,
+    totalAmount: 400,
+    paidNow: 100,
+    inventoryId: 'inv-time-1',
+    date: '2026-12-04',
+  });
+  assert.equal(bakiSale.ok, true);
+  assert.match(bakiSale.updatedRecords[0].entries![0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+
+  const loanRes = applyLoanRepayment(
+    [
+      {
+        id: 'l-time-1',
+        lenderName: 'ব্র্যাক',
+        lenderType: 'এনজিও / কিস্তি',
+        principalAmount: 5000,
+        totalPayable: 5500,
+        paidAmount: 0,
+        installmentType: 'মাসিক',
+        startDate: '2026-12-01',
+        repayments: [],
+        createdAt: 1,
+      },
+    ],
+    'l-time-1',
+    1000,
+    '2026-12-04'
+  );
+  assert.equal(loanRes.ok, true);
+  assert.match(loanRes.updatedLoans[0].repayments[0].time || '', /^\d{2}:\d{2} (AM|PM)$/);
+});
+

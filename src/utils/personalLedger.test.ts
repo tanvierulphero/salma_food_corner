@@ -74,10 +74,10 @@ test('calculateSourceSummaries, calculatePersonSummary, and calculateOverallSumm
   assert.equal(tanvir.count, 1);
 });
 
-test('normalizeExpenseEntries strips any legacy income records and keeps valid expense records', () => {
+test('normalizeExpenseEntries strips any legacy income records and keeps valid expense records including time', () => {
   const raw = [
     { id: 'old-inc', type: 'income', source: 'business_1', person: 'Salma', amount: 15000, date: '2026-11-30' },
-    { id: 'old-exp', type: 'expense', source: 'household', person: 'Tanvir', amount: 850, category: 'বাজার', date: '2026-11-30', note: 'চাল-ডাল' },
+    { id: 'old-exp', type: 'expense', source: 'household', person: 'Tanvir', amount: 850, category: 'বাজার', date: '2026-11-30', time: '04:20 PM', note: 'চাল-ডাল' },
     { id: 'new-exp', source: 'personal', person: 'Salma', amount: 400, date: '2026-12-01', note: 'ওষুধ' },
   ];
 
@@ -85,8 +85,10 @@ test('normalizeExpenseEntries strips any legacy income records and keeps valid e
   assert.equal(normalized.length, 2);
   assert.equal(normalized[0].id, 'old-exp');
   assert.equal(normalized[0].amount, 850);
+  assert.equal(normalized[0].time, '04:20 PM');
   assert.equal(normalized[1].id, 'new-exp');
   assert.equal(normalized[1].amount, 400);
+  assert.equal(normalized[1].time, undefined);
 
   const sources = normalizeExpenseSources([{ id: 'src_home', name: 'বাড়ি ভাড়া', type: 'household' }]);
   assert.equal(sources.length, 1);

@@ -10,6 +10,7 @@ export interface PersonalEntry {
   amount: number;
   category: string;
   date: string;
+  time?: string;
   note: string;
   createdAt: number;
 }
@@ -72,6 +73,7 @@ export function normalizeExpenseEntries(raw: unknown): PersonalEntry[] {
       amount,
       category: typeof obj.category === 'string' ? obj.category : '',
       date: typeof obj.date === 'string' ? obj.date : new Date().toISOString().split('T')[0],
+      time: typeof obj.time === 'string' && obj.time.trim() ? obj.time.trim() : undefined,
       note: typeof obj.note === 'string' ? obj.note : '',
       createdAt: Number(obj.createdAt) || Date.now(),
     });

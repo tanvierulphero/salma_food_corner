@@ -30,7 +30,7 @@ import BanglaQrCard from './components/BanglaQrCard';
 import { ShopLocationConfig, DEFAULT_SHOP_LOCATION, MenuCategory, DEFAULT_MENU_CATEGORIES } from './types';
 import CategoryManagerModal from './components/CategoryManagerModal';
 import { uploadFoodImageToCpanel, saveToCpanelDb, normalizeBdPhone, findCustomerByPhone, pullFromServer, getCustomerDueOrAdvanceBalance, getCustomerTransactions } from './utils/sqlSync';
-import { formatDateDMY } from './utils/dateFormatter';
+import { formatDateDMY, getCurrentTime12h } from './utils/dateFormatter';
 import { calculateCheckoutSummary, isWithinLocalServiceArea } from './utils/orderCalculations';
 import { countActiveOrders, removeOrderById, setOrderStatusById } from './utils/syncReconcile';
 import {
@@ -113,6 +113,7 @@ interface LedgerEntry {
   category: string;
   amount: number;
   date: string; // YYYY-MM-DD
+  time?: string;
   paymentMethod: 'Cash' | 'BazarPay' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
   note: string;
 }
@@ -1383,6 +1384,7 @@ export default function App() {
       category: 'খাবার বিক্রয় (Food Sales)',
       amount: advanceAmount,
       date: todayStr,
+      time: getCurrentTime12h(),
       paymentMethod: confirmedMethod,
       note: `অর্ডার ${newOrder.id} - ${name} (${checkoutForm.advanceOption === '100' ? '১০০% ফুল পেমেন্ট' : '৩০% অগ্রীম প্রাপ্তি ৳' + advanceAmount + ', বাকি বকেয়া ৳' + dueAmount}) (BazarPay Verified Trx: ${confirmedTrxId})`
     };
@@ -1415,6 +1417,7 @@ export default function App() {
       category: quickIncomeInput.category,
       amount: Number(quickIncomeInput.amount),
       date: todayStr,
+      time: getCurrentTime12h(),
       paymentMethod: quickIncomeInput.paymentMethod,
       note: quickIncomeInput.note || 'দৈনিক নগদ আয় এন্ট্রি'
     };
@@ -1436,6 +1439,7 @@ export default function App() {
       category: quickExpenseInput.category,
       amount: Number(quickExpenseInput.amount),
       date: todayStr,
+      time: getCurrentTime12h(),
       paymentMethod: quickExpenseInput.paymentMethod,
       note: quickExpenseInput.note || 'দৈনিক ব্যয় এন্ট্রি'
     };
@@ -2499,7 +2503,10 @@ export default function App() {
                                     <span className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-gray-200 text-[10px]">
                                       {v.voucherNo}
                                     </span>
-                                    <span className="text-gray-500 text-[10px] font-mono">{formatDateDMY(v.date)}</span>
+                                    <span className="text-gray-500 text-[10px] font-mono">
+                                      {formatDateDMY(v.date)}
+                                      {v.time ? ` • ${v.time}` : ''}
+                                    </span>
                                   </div>
                                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                     v.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'
@@ -2528,7 +2535,10 @@ export default function App() {
                                   <div key={p.id} className="p-2 flex items-center justify-between">
                                     <div>
                                       <span className="font-bold text-emerald-800">৳{p.amount}</span>
-                                      <span className="text-[10px] text-gray-500 ml-1.5 font-mono">({p.paymentMethod}) • {formatDateDMY(p.date)}</span>
+                                      <span className="text-[10px] text-gray-500 ml-1.5 font-mono">
+                                        ({p.paymentMethod}) • {formatDateDMY(p.date)}
+                                        {p.time ? ` • ${p.time}` : ''}
+                                      </span>
                                     </div>
                                     <span className="text-[10px] text-gray-500 font-mono">{p.voucherNo}</span>
                                   </div>
@@ -2983,6 +2993,10 @@ export default function App() {
                         </div>
                         <p className="text-xs font-bold text-gray-800 truncate mt-0.5">{entry.category}</p>
                         <p className="text-[10px] text-gray-500 truncate">{entry.note}</p>
+                        <p className="text-[10px] text-gray-400 font-mono">
+                          {formatDateDMY(entry.date)}
+                          {entry.time ? ` • ${entry.time}` : ''}
+                        </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className={`text-xs font-extrabold ${entry.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
@@ -3113,7 +3127,10 @@ export default function App() {
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded font-mono">{order.id}</span>
-                            <span className="text-[10px] text-gray-500 font-mono">{formatDateDMY(order.date)}</span>
+                            <span className="text-[10px] text-gray-500 font-mono">
+                              {formatDateDMY(order.date)}
+                              {order.createdAt ? ` • ${order.createdAt}` : ''}
+                            </span>
                           </div>
                           <h4 className="font-bold text-xs text-gray-800 mt-1">{order.customerName} ({order.phone})</h4>
                           <p className="text-[11px] text-gray-600">📍 {order.address}</p>

@@ -8,7 +8,7 @@ import {
 import { DueEntry, LedgerEntry, Order, CustomerProfile } from '../types';
 import { playAddToCartSound, playOrderSuccessSound } from '../utils/audioFeedback';
 import { saveToCpanelDb, normalizeBdPhone, getCustomerDueOrAdvanceBalance } from '../utils/sqlSync';
-import { formatDateDMY } from '../utils/dateFormatter';
+import { formatDateDMY, getCurrentTime12h } from '../utils/dateFormatter';
 import { AmountCalcInput } from './AmountCalcInput';
 import { DateInputDMY } from './DateInputDMY';
 import { parseAmountValue } from '../utils/mathInput';
@@ -331,6 +331,7 @@ export default function DueLedgerManager({
         paidAmount: payAmount,
         dueAmount: 0,
         date: todayStr,
+        time: getCurrentTime12h(),
         itemsDescription: paymentData.note.trim() || 'অগ্রীম জমা (Advance Deposit)',
         status: 'paid',
         payments: [newPaymentRecord],
@@ -395,6 +396,7 @@ export default function DueLedgerManager({
         category: 'বাকি আদায় ও অগ্রীম জমা (Due/Advance Collection)',
         amount: payAmount,
         date: todayStr,
+        time: getCurrentTime12h(),
         paymentMethod: paymentData.paymentMethod,
         note: `${custName} (${custPhone}) থেকে জমা আদায় (${paymentData.note.trim() || voucherUsed})`
       };
@@ -697,6 +699,7 @@ export default function DueLedgerManager({
       paidAmount: initialPaid,
       dueAmount: dueAmount,
       date: todayStr,
+      time: getCurrentTime12h(),
       dueDate: formData.dueDate || undefined,
       itemsDescription: formData.itemsDescription.trim() || 'খাবারের বিল',
       status: status,
@@ -726,6 +729,7 @@ export default function DueLedgerManager({
         category: 'বাকি আদায় ও জমা (Due Collection)',
         amount: initialPaid,
         date: todayStr,
+        time: getCurrentTime12h(),
         paymentMethod: formData.paymentMethod,
         note: `${custName} এর জমা (${newVoucher})`
       };
@@ -809,6 +813,7 @@ export default function DueLedgerManager({
         category: 'বাকি আদায় ও অগ্রীম জমা (Due Collection)',
         amount: payAmount,
         date: todayStr,
+        time: getCurrentTime12h(),
         paymentMethod: paymentData.paymentMethod,
         note: `${selectedDue.customerName} থেকে জমা আদায় (${selectedDue.voucherNo})`
       };
@@ -879,6 +884,7 @@ export default function DueLedgerManager({
         category: 'ডেলিভারি ক্যাশ আদায় (Order Due)',
         amount: collected,
         date: todayStr,
+        time: getCurrentTime12h(),
         paymentMethod: 'Cash',
         note: `অর্ডার #${order.id} ডেলিভারি বাকি আদায় (${order.customerName})`
       };
@@ -1022,6 +1028,7 @@ export default function DueLedgerManager({
         dueAmount: 0,
         itemsDescription: 'অগ্রীম ব্যালেন্স জমা (Advance Credit Deposit)',
         date: todayStr,
+        time: getCurrentTime12h(),
         status: 'paid',
         note: noteText,
         payments: [
@@ -1050,6 +1057,7 @@ export default function DueLedgerManager({
         category: 'গ্রাহক জমা ও বকেয়া আদায়',
         amount: depositAmount,
         date: todayStr,
+        time: getCurrentTime12h(),
         paymentMethod: paymentData.paymentMethod,
         note: `${grp.customerName} (${grp.customerPhone}) থেকে জমা আদায়`
       };
@@ -1698,7 +1706,10 @@ export default function DueLedgerManager({
                       <p className="text-[11px] text-gray-500 font-mono mt-0.5">{order.phone} • {order.address}</p>
                     </div>
                     <div className="text-right">
-                      <span className="text-[10px] text-gray-400 block font-mono">{formatDateDMY(order.date)}</span>
+                      <span className="text-[10px] text-gray-400 block font-mono">
+                        {formatDateDMY(order.date)}
+                        {order.createdAt ? ` • ${order.createdAt}` : ''}
+                      </span>
                       <span className="text-sm font-black text-red-600">বাকি: ৳{order.dueAmount}</span>
                     </div>
                   </div>
@@ -1995,7 +2006,10 @@ export default function DueLedgerManager({
                                         <span className="font-mono text-[10px] font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-md">
                                           {due.voucherNo}
                                         </span>
-                                        <span className="text-[10px] text-gray-400 font-mono">{formatDateDMY(due.date)}</span>
+                                        <span className="text-[10px] text-gray-400 font-mono">
+                                          {formatDateDMY(due.date)}
+                                          {due.time ? ` • ${due.time}` : ''}
+                                        </span>
                                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                           vPaid
                                             ? 'bg-emerald-100 text-emerald-800'
@@ -2139,7 +2153,10 @@ export default function DueLedgerManager({
                                     <span className="bg-blue-100 text-blue-800 text-[10px] font-mono font-bold px-2 py-0.5 rounded">
                                       #{order.id}
                                     </span>
-                                    <span className="text-gray-500 text-[10px] font-mono">{formatDateDMY(order.date)}</span>
+                                    <span className="text-gray-500 text-[10px] font-mono">
+                                      {formatDateDMY(order.date)}
+                                      {order.createdAt ? ` • ${order.createdAt}` : ''}
+                                    </span>
                                   </div>
                                   {order.dueAmount > 0 ? (
                                     <span className="text-xs font-black text-red-600">ডেলিভারি বাকি: ৳{order.dueAmount}</span>
@@ -2525,8 +2542,11 @@ export default function DueLedgerManager({
                   <span className="font-bold">{selectedDue.voucherNo}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>তারিখ:</span>
-                  <span className="font-mono">{formatDateDMY(selectedDue.date)}</span>
+                  <span>তারিখ ও সময়:</span>
+                  <span className="font-mono">
+                    {formatDateDMY(selectedDue.date)}
+                    {selectedDue.time ? ` • ${selectedDue.time}` : ''}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span>গ্রাহক:</span>
@@ -2652,7 +2672,10 @@ export default function DueLedgerManager({
                         <tr key={d.id}>
                           <td className="p-1.5 font-bold">
                             <div>{d.voucherNo}</div>
-                            <div className="text-[9px] text-gray-400 font-normal font-mono">{formatDateDMY(d.date)}</div>
+                            <div className="text-[9px] text-gray-400 font-normal font-mono">
+                              {formatDateDMY(d.date)}
+                              {d.time ? ` • ${d.time}` : ''}
+                            </div>
                           </td>
                           <td className="p-1.5 max-w-[120px] truncate">{d.itemsDescription}</td>
                           <td className="p-1.5 text-right font-bold">৳{d.totalAmount}</td>
@@ -2672,7 +2695,7 @@ export default function DueLedgerManager({
                     <table className="w-full text-[10px] text-left">
                       <thead className="bg-emerald-50 text-emerald-900 border-b">
                         <tr>
-                          <th className="p-1.5">তারিখ</th>
+                          <th className="p-1.5">তারিখ ও সময়</th>
                           <th className="p-1.5">মাধ্যম</th>
                           <th className="p-1.5 text-right">জমার পরিমাণ</th>
                         </tr>
@@ -2680,7 +2703,10 @@ export default function DueLedgerManager({
                       <tbody className="divide-y divide-emerald-50">
                         {statementCustomer.allPayments.map((p: any) => (
                           <tr key={p.id}>
-                            <td className="p-1.5 font-mono">{formatDateDMY(p.date)}</td>
+                            <td className="p-1.5 font-mono">
+                              {formatDateDMY(p.date)}
+                              {p.time ? ` • ${p.time}` : ''}
+                            </td>
                             <td className="p-1.5">{p.paymentMethod}</td>
                             <td className="p-1.5 text-right font-bold text-emerald-700">৳{p.amount}</td>
                           </tr>

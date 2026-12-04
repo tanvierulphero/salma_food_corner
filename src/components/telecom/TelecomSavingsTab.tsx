@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, FolderPlus, PiggyBank, Plus, Trash2 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import {
   calculateSavingsByFund,
   type SavingsAction,
@@ -271,6 +271,9 @@ export const TelecomSavingsTab: React.FC<Props> = ({
                       </p>
                       <p className="truncate text-xs text-slate-500">
                         {isDeposit ? 'সঞ্চয় জমা' : 'সঞ্চয় উত্তোলন'} · {formatDateDMY(item.date)}
+                        {resolveTxTime(item.time, item.createdAt)
+                          ? ` · ${resolveTxTime(item.time, item.createdAt)}`
+                          : ''}
                         {item.note ? ` · ${item.note}` : ''}
                       </p>
                     </div>

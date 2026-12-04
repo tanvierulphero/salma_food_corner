@@ -8,7 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import { calculateLossSummary, type LossRecord } from '../../utils/telecomLedger';
 
 interface Props {
@@ -176,7 +176,12 @@ export const TelecomLossTab: React.FC<Props> = ({
                     </p>
                     <p className="flex items-center gap-1.5 text-xs text-slate-500">
                       <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                      <span>তারিখ: {formatDateDMY(item.date)}</span>
+                      <span>
+                        তারিখ: {formatDateDMY(item.date)}
+                        {resolveTxTime(item.time, item.createdAt)
+                          ? ` · সময়: ${resolveTxTime(item.time, item.createdAt)}`
+                          : ''}
+                      </span>
                     </p>
                   </div>
                 </div>

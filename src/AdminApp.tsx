@@ -24,7 +24,7 @@ import ShopLocationManager from './components/ShopLocationManager';
 import DueLedgerManager from './components/DueLedgerManager';
 import CategoryManagerModal from './components/CategoryManagerModal';
 import BazarPaySettingsManager from './components/BazarPaySettingsManager';
-import { formatDateDMY, formatMonthMY } from './utils/dateFormatter';
+import { formatDateDMY, formatMonthMY, getCurrentTime12h } from './utils/dateFormatter';
 import {
   saveToCpanelDb,
   uploadFoodImageToCpanel,
@@ -651,6 +651,7 @@ export default function AdminApp() {
       category: quickIncome.category,
       amount: incomeAmt,
       date: todayStr,
+      time: getCurrentTime12h(),
       paymentMethod: quickIncome.paymentMethod,
       note: quickIncome.note || 'দৈনিক নগদ আয়'
     };
@@ -673,6 +674,7 @@ export default function AdminApp() {
       category: quickExpense.category,
       amount: expenseAmt,
       date: todayStr,
+      time: getCurrentTime12h(),
       paymentMethod: quickExpense.paymentMethod,
       note: quickExpense.note || 'দৈনিক খরচ'
     };
@@ -1665,7 +1667,10 @@ export default function AdminApp() {
                       </div>
                       <p className="text-xs font-bold text-gray-900 truncate">{entry.category}</p>
                       {entry.note && <p className="text-[10px] text-gray-500 line-clamp-1">{entry.note}</p>}
-                      <p className="text-[10px] text-gray-400 font-mono">{formatDateDMY(entry.date)}</p>
+                      <p className="text-[10px] text-gray-400 font-mono">
+                        {formatDateDMY(entry.date)}
+                        {entry.time ? ` • ${entry.time}` : ''}
+                      </p>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1796,7 +1801,11 @@ export default function AdminApp() {
                     <div key={entry.id} className="flex justify-between items-center text-xs py-2 border-b border-gray-100 gap-2">
                       <div className="min-w-0 flex-1">
                         <span className="font-bold text-gray-800 block truncate">{entry.category}</span>
-                        <span className="text-[10px] text-gray-400 block font-mono">{formatDateDMY(entry.date)} • {entry.voucherNo} {entry.note ? `• ${entry.note}` : ''}</span>
+                        <span className="text-[10px] text-gray-400 block font-mono">
+                          {formatDateDMY(entry.date)}
+                          {entry.time ? ` • ${entry.time}` : ''} • {entry.voucherNo}{' '}
+                          {entry.note ? `• ${entry.note}` : ''}
+                        </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className={`font-black ${entry.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>

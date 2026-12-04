@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import { AmountCalcInput } from '../AmountCalcInput';
 import { DateInputDMY } from '../DateInputDMY';
 import { parseAmountValue } from '../../utils/mathInput';
@@ -1013,6 +1013,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                         <div className="divide-y divide-slate-100">
                           {filteredLedgerRows.map((row) => {
                             const isDue = row.type === 'due';
+                            const entryTime = resolveTxTime(row.time, row.createdAt);
                             return (
                               <div
                                 key={row.id}
@@ -1032,6 +1033,7 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                                     </span>
                                     <span className="tabular-nums text-slate-500">
                                       {formatDateDMY(row.date)}
+                                      {entryTime ? ` · ${entryTime}` : ''}
                                     </span>
                                   </div>
                                   <p className="mt-0.5 text-sm font-semibold text-slate-900">
@@ -1161,6 +1163,9 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                           <p className="mt-0.5 text-xs text-slate-500">
                             {loan.lenderType} · কিস্তি: {loan.installmentType} · নেওয়া:{' '}
                             {formatDateDMY(loan.startDate)}
+                            {resolveTxTime(loan.time, loan.createdAt)
+                              ? ` · ${resolveTxTime(loan.time, loan.createdAt)}`
+                              : ''}
                           </p>
                           {editingDueDateLoanId === loan.id ? (
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1317,25 +1322,29 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                                 </button>
                               )}
                             </div>
-                            {visibleRepayments.map((rp) => (
-                              <div
-                                key={rp.id}
-                                className="flex items-center justify-between gap-2 tabular-nums"
-                              >
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="shrink-0 rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-800">
-                                    কিস্তি #{rp.serialNumber}
-                                  </span>
-                                  <span className="truncate">
-                                    তারিখ: <b>{formatDateDMY(rp.date)}</b>
-                                    {rp.note ? ` · ${rp.note}` : ''}
+                            {visibleRepayments.map((rp) => {
+                              const rpTime = resolveTxTime(rp.time, rp.createdAt);
+                              return (
+                                <div
+                                  key={rp.id}
+                                  className="flex items-center justify-between gap-2 tabular-nums"
+                                >
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="shrink-0 rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-800">
+                                      কিস্তি #{rp.serialNumber}
+                                    </span>
+                                    <span className="truncate">
+                                      তারিখ: <b>{formatDateDMY(rp.date)}</b>
+                                      {rpTime ? ` · সময়: ${rpTime}` : ''}
+                                      {rp.note ? ` · ${rp.note}` : ''}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 font-semibold text-emerald-700">
+                                    ৳ {rp.amount.toLocaleString('en-US')}
                                   </span>
                                 </div>
-                                <span className="shrink-0 font-semibold text-emerald-700">
-                                  ৳ {rp.amount.toLocaleString('en-US')}
-                                </span>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         );
                       })()}

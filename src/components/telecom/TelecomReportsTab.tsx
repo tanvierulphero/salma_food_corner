@@ -8,7 +8,7 @@ import {
   Download,
   Printer,
 } from 'lucide-react';
-import { formatDateDMY } from '../../utils/dateFormatter';
+import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
 import { DateInputDMY } from '../DateInputDMY';
 import {
   buildTelecomPeriodReport,
@@ -520,6 +520,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
                 tx.kind === 'tools_income' ||
                 tx.kind === 'recharge_income' ||
                 tx.kind === 'service_income';
+              const txTime = resolveTxTime(tx.time, tx.createdAt);
               return (
                 <div key={tx.id} className="flex items-center justify-between gap-3 px-5 py-3">
                   <div className="flex min-w-0 items-center gap-3">
@@ -541,6 +542,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
                         {tx.serviceType ? ` · ${tx.serviceType}` : ''}
                         {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                         {tx.toolName ? ` · ${tx.toolName}` : ''} · {formatDateDMY(tx.date)}
+                        {txTime ? ` · ${txTime}` : ''}
                       </p>
                     </div>
                   </div>

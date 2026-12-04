@@ -18,6 +18,7 @@ import {
 import { saveToCpanelDb } from './utils/sqlSync';
 import { AmountCalcInput } from './components/AmountCalcInput';
 import { DateInputDMY } from './components/DateInputDMY';
+import { getCurrentTime12h } from './utils/dateFormatter';
 import { parseAmountValue } from './utils/mathInput';
 import {
   DEFAULT_SAVINGS_FUNDS,
@@ -574,6 +575,7 @@ export default function TelecomApp() {
         operatorName: isRecharge ? txForm.operatorName : undefined,
         serviceType: isService ? txForm.serviceType : undefined,
         date: txForm.date,
+        time: getCurrentTime12h(),
         note: txForm.note.trim(),
         createdAt: Date.now(),
       };
@@ -683,6 +685,7 @@ export default function TelecomApp() {
         quantity: addedQty,
         inventoryId: target.id,
         date: todayStr,
+        time: getCurrentTime12h(),
         note: 'ইনভেন্টরি রিস্টক',
         createdAt: Date.now(),
       };
@@ -738,6 +741,7 @@ export default function TelecomApp() {
         unitCost: totalPurchaseCost,
         inventoryId: sellItem.id,
         date: todayStr,
+        time: getCurrentTime12h(),
         note: sellForm.note.trim() || `ক্যাশ বিক্রি (বিক্রয়মূল্য: ৳${totalSellingPrice}, লভ্যাংশ: ৳${profit})`,
         createdAt: Date.now(),
       };
@@ -896,6 +900,7 @@ export default function TelecomApp() {
       paidAmount: 0,
       installmentType: loanForm.installmentType,
       startDate: loanForm.startDate,
+      time: getCurrentTime12h(),
       ...(loanForm.installmentDueDate
         ? { installmentDueDate: loanForm.installmentDueDate }
         : {}),
@@ -1056,6 +1061,7 @@ export default function TelecomApp() {
       action: savingsForm.action,
       amount,
       date: savingsForm.date,
+      time: getCurrentTime12h(),
       note: savingsForm.note.trim(),
       createdAt: Date.now(),
     };
@@ -1134,6 +1140,7 @@ export default function TelecomApp() {
         reason: lossForm.reason.trim(),
         amount,
         date: lossForm.date,
+        time: getCurrentTime12h(),
         createdAt: Date.now(),
       };
       setLosses((prev) => [rec, ...prev]);
@@ -1243,6 +1250,7 @@ export default function TelecomApp() {
         category: 'টুলস খরচ',
         amount: cost,
         date: toolForm.purchaseDate,
+        time: getCurrentTime12h(),
         toolName: toolForm.name.trim(),
         note: toolForm.note.trim() ? `ক্রয় নোট: ${toolForm.note.trim()}` : 'টুলস ও সফটওয়্যার ক্রয় খরচ',
         createdAt: Date.now(),

@@ -68,6 +68,7 @@ export interface LedgerEntry {
   category: string;
   amount: number;
   date: string; // YYYY-MM-DD
+  time?: string;
   paymentMethod: 'Cash' | 'BazarPay' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
   note: string;
 }
@@ -102,6 +103,7 @@ export interface DueEntry {
   paidAmount: number;  // এ পর্যন্ত আদায়কৃত
   dueAmount: number;   // অবশিষ্ট বাকি
   date: string;        // YYYY-MM-DD
+  time?: string;
   dueDate?: string;    // সম্ভাব্য পরিশোধের তারিখ
   itemsDescription: string; // বাকির বিবরণ বা খাবারের তালিকা
   status: 'unpaid' | 'partial' | 'paid';

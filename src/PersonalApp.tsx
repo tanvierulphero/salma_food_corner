@@ -26,7 +26,7 @@ import { saveToCpanelDb } from './utils/sqlSync';
 import { AmountCalcInput } from './components/AmountCalcInput';
 import { DateInputDMY } from './components/DateInputDMY';
 import { parseAmountValue } from './utils/mathInput';
-import { formatDateDMY, formatMonthMY } from './utils/dateFormatter';
+import { formatDateDMY, formatMonthMY, getCurrentTime12h, resolveTxTime } from './utils/dateFormatter';
 import {
   calculateOverallSummary,
   calculatePersonSummary,
@@ -173,6 +173,7 @@ export default function PersonalApp() {
         amount: amt,
         category: form.category.trim(),
         date: form.date,
+        time: getCurrentTime12h(),
         note: form.note.trim(),
         createdAt: Date.now(),
       };
@@ -473,27 +474,31 @@ export default function PersonalApp() {
                   </button>
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {entries.slice(0, 5).map((item) => (
-                    <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition">
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
-                            খরচ (-)
-                          </span>
-                          <span className="text-[10px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold">
-                            {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
-                          </span>
+                  {entries.slice(0, 5).map((item) => {
+                    const entryTime = resolveTxTime(item.time, item.createdAt);
+                    return (
+                      <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                              খরচ (-)
+                            </span>
+                            <span className="text-[10px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold">
+                              {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {formatDateDMY(item.date)}
+                            {entryTime ? ` · ${entryTime}` : ''}
+                            {item.note ? ` • ${item.note}` : item.category ? ` • ${item.category}` : ''}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {formatDateDMY(item.date)}
-                          {item.note ? ` • ${item.note}` : item.category ? ` • ${item.category}` : ''}
-                        </p>
+                        <div className="text-sm font-black shrink-0 text-rose-600">
+                          - ৳ {item.amount.toLocaleString('en-IN')}
+                        </div>
                       </div>
-                      <div className="text-sm font-black shrink-0 text-rose-600">
-                        - ৳ {item.amount.toLocaleString('en-IN')}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {entries.length === 0 && (
                     <div className="p-8 text-center text-xs text-slate-400">কোনো খরচের হিসাব এন্ট্রি করা হয়নি।</div>
                   )}
@@ -541,26 +546,29 @@ export default function PersonalApp() {
               </div>
 
               <div className="divide-y divide-slate-100">
-                {filteredEntries.map((item) => (
-                  <div key={item.id} className="py-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
-                            খরচ
-                          </span>
-                          <span className="text-[10px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                            {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
-                          </span>
+                {filteredEntries.map((item) => {
+                  const entryTime = resolveTxTime(item.time, item.createdAt);
+                  return (
+                    <div key={item.id} className="py-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                              খরচ
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                              {item.person === 'Salma' ? 'সালমা' : 'তানভীর'}
+                            </span>
+                          </div>
+                          {(item.note || item.category) && (
+                            <p className="text-xs font-bold text-slate-900">{item.note || item.category}</p>
+                          )}
+                          <p className="text-[11px] text-slate-400">
+                            {formatDateDMY(item.date)}
+                            {entryTime ? ` · ${entryTime}` : ''}
+                            {item.note && item.category ? ` • ${item.category}` : ''}
+                          </p>
                         </div>
-                        {(item.note || item.category) && (
-                          <p className="text-xs font-bold text-slate-900">{item.note || item.category}</p>
-                        )}
-                        <p className="text-[11px] text-slate-400">
-                          {formatDateDMY(item.date)}
-                          {item.note && item.category ? ` • ${item.category}` : ''}
-                        </p>
-                      </div>
 
                       <div className="text-right shrink-0 space-y-1.5">
                         <p className="text-sm font-black text-rose-600">
@@ -608,7 +616,8 @@ export default function PersonalApp() {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 {filteredEntries.length === 0 && (
                   <div className="p-8 text-center text-xs text-slate-400">কোনো খরচের হিসাব পাওয়া যায়নি।</div>
                 )}

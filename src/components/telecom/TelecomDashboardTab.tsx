@@ -12,7 +12,7 @@ import {
   AlertTriangle,
   Printer,
 } from 'lucide-react';
-import { formatDateDMY, formatMonthMY } from '../../utils/dateFormatter';
+import { formatDateDMY, formatMonthMY, resolveTxTime } from '../../utils/dateFormatter';
 import type { TelecomSummary, TelecomTx, TelecomTxKind } from '../../utils/telecomLedger';
 
 interface Props {
@@ -380,6 +380,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
                   tx.kind === 'tools_income' ||
                   tx.kind === 'recharge_income' ||
                   tx.kind === 'service_income';
+                const txTime = resolveTxTime(tx.time, tx.createdAt);
                 return (
                   <div
                     key={tx.id}
@@ -407,6 +408,7 @@ export const TelecomDashboardTab: React.FC<Props> = ({
                           {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                           {tx.operatorName ? ` (${tx.operatorName})` : ''}
                           {tx.toolName ? ` · ${tx.toolName}` : ''} · {formatDateDMY(tx.date)}
+                          {txTime ? ` · ${txTime}` : ''}
                         </p>
                       </div>
                     </div>
