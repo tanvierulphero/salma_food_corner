@@ -31,6 +31,7 @@ import { ShopLocationConfig, DEFAULT_SHOP_LOCATION, MenuCategory, DEFAULT_MENU_C
 import CategoryManagerModal from './components/CategoryManagerModal';
 import { uploadFoodImageToCpanel, saveToCpanelDb, normalizeBdPhone, findCustomerByPhone, pullFromServer, getCustomerDueOrAdvanceBalance, getCustomerTransactions } from './utils/sqlSync';
 import { formatDateDMY, getCurrentTime12h } from './utils/dateFormatter';
+import { buildAdminPeriodReport, getAvailableReportYears, getBengaliMonthName, MONTH_OPTIONS_BN } from './utils/adminReports';
 import { calculateCheckoutSummary, isWithinLocalServiceArea } from './utils/orderCalculations';
 import { countActiveOrders, removeOrderById, setOrderStatusById } from './utils/syncReconcile';
 import {
@@ -1611,12 +1612,37 @@ export default function App() {
   const todayExpense = ledger.filter(l => l.type === 'expense' && l.date === todayStr).reduce((sum, l) => sum + l.amount, 0);
 
   const currentMonthPrefix = todayStr.substring(0, 7);
-  const monthlyIncome = ledger.filter(l => l && l.type === 'income' && String(l.date || '').startsWith(currentMonthPrefix)).reduce((sum, l) => sum + Number(l.amount || 0), 0);
-  const monthlyExpense = ledger.filter(l => l && l.type === 'expense' && String(l.date || '').startsWith(currentMonthPrefix)).reduce((sum, l) => sum + Number(l.amount || 0), 0);
-
   const currentYearPrefix = todayStr.substring(0, 4);
-  const yearlyIncome = ledger.filter(l => l && l.type === 'income' && String(l.date || '').startsWith(currentYearPrefix)).reduce((sum, l) => sum + Number(l.amount || 0), 0);
-  const yearlyExpense = ledger.filter(l => l && l.type === 'expense' && String(l.date || '').startsWith(currentYearPrefix)).reduce((sum, l) => sum + Number(l.amount || 0), 0);
+  const [selectedAppReportMonth, setSelectedAppReportMonth] = useState<string>(currentMonthPrefix);
+  const [selectedAppReportYear, setSelectedAppReportYear] = useState<string>(currentYearPrefix);
+
+  const appReportYears = Array.from(
+    new Set([
+      ...getAvailableReportYears(ledger, currentYearPrefix, 5, 1),
+      selectedAppReportMonth.slice(0, 4),
+      selectedAppReportYear
+    ])
+  ).sort((a, b) => b.localeCompare(a));
+
+  const appMonthlyReport = buildAdminPeriodReport({
+    entries: ledger,
+    period: 'monthly',
+    selectedDate: todayStr,
+    selectedMonth: selectedAppReportMonth,
+    selectedYear: selectedAppReportYear,
+  });
+  const monthlyIncome = appMonthlyReport.totalIncome;
+  const monthlyExpense = appMonthlyReport.totalExpense;
+
+  const appYearlyReport = buildAdminPeriodReport({
+    entries: ledger,
+    period: 'yearly',
+    selectedDate: todayStr,
+    selectedMonth: selectedAppReportMonth,
+    selectedYear: selectedAppReportYear,
+  });
+  const yearlyIncome = appYearlyReport.totalIncome;
+  const yearlyExpense = appYearlyReport.totalExpense;
 
   const normalizedSearchQuery = String(searchQuery || '').toLowerCase();
   const filteredMenu = (Array.isArray(menuItems) ? menuItems : []).filter(item => {
@@ -3060,13 +3086,34 @@ export default function App() {
                   </div>
 
                   {/* Monthly Report */}
-                  <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2">
-                    <div className="flex items-center justify-between border-b pb-2">
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between border-b pb-2 gap-2 flex-wrap">
                       <h4 className="font-bold text-xs text-gray-900 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>মাসিক রিপোর্ট (This Month)</span>
+                        <span>মাসিক রিপোর্ট ({getBengaliMonthName(selectedAppReportMonth)})</span>
                       </h4>
-                      <span className="text-[10px] text-gray-500 font-mono">{currentMonthPrefix}</span>
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label="মাস নির্বাচন"
+                          value={selectedAppReportMonth.slice(5, 7)}
+                          onChange={(e) => setSelectedAppReportMonth(`${selectedAppReportMonth.slice(0, 4)}-${e.target.value}`)}
+                          className="text-[11px] font-bold bg-white border border-amber-300 rounded-lg px-2 py-1 text-gray-800 cursor-pointer"
+                        >
+                          {MONTH_OPTIONS_BN.map(m => (
+                            <option key={m.value} value={m.value}>{m.label}</option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="মাসের বছর নির্বাচন"
+                          value={selectedAppReportMonth.slice(0, 4)}
+                          onChange={(e) => setSelectedAppReportMonth(`${e.target.value}-${selectedAppReportMonth.slice(5, 7)}`)}
+                          className="text-[11px] font-bold bg-white border border-amber-300 rounded-lg px-2 py-1 text-gray-800 cursor-pointer"
+                        >
+                          {appReportYears.map(yr => (
+                            <option key={yr} value={yr}>{yr}</option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between">
@@ -3087,13 +3134,22 @@ export default function App() {
                   </div>
 
                   {/* Yearly Report */}
-                  <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2">
-                    <div className="flex items-center justify-between border-b pb-2">
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between border-b pb-2 gap-2 flex-wrap">
                       <h4 className="font-bold text-xs text-gray-900 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-red-600" />
-                        <span>বাৎসরিক রিপোর্ট (This Year)</span>
+                        <span>বাৎসরিক রিপোর্ট ({selectedAppReportYear} সাল)</span>
                       </h4>
-                      <span className="text-[10px] text-gray-500 font-mono">{currentYearPrefix}</span>
+                      <select
+                        aria-label="বাৎসরিক বছর নির্বাচন"
+                        value={selectedAppReportYear}
+                        onChange={(e) => setSelectedAppReportYear(e.target.value)}
+                        className="text-[11px] font-bold bg-white border border-amber-300 rounded-lg px-2 py-1 text-gray-800 cursor-pointer"
+                      >
+                        {appReportYears.map(yr => (
+                          <option key={yr} value={yr}>{yr} সাল</option>
+                        ))}
+                      </select>
                     </div>
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between">

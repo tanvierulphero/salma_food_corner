@@ -10,7 +10,8 @@ import {
   Search, Lock, Unlock, LogOut, ArrowUpRight, ArrowDownRight, DollarSign, 
   Printer, Volume2, VolumeX, Eye, ArrowLeft, ShieldCheck, Tag, Sparkles,
   ShoppingBag, Calendar, Clock, MapPin, Hash, Check, X, ShieldAlert,
-  BookOpen, Upload, Camera, Image as ImageIcon, Layers, QrCode
+  BookOpen, Upload, Camera, Image as ImageIcon, Layers, QrCode,
+  ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { 
   FoodItem, Order, LedgerEntry, CustomerProfile, INITIAL_MENU_DATA,
@@ -25,6 +26,13 @@ import DueLedgerManager from './components/DueLedgerManager';
 import CategoryManagerModal from './components/CategoryManagerModal';
 import BazarPaySettingsManager from './components/BazarPaySettingsManager';
 import { formatDateDMY, formatMonthMY, getCurrentTime12h } from './utils/dateFormatter';
+import {
+  buildAdminPeriodReport,
+  getAvailableReportYears,
+  MONTH_OPTIONS_BN,
+  shiftYearMonth,
+  shiftYMD
+} from './utils/adminReports';
 import {
   saveToCpanelDb,
   uploadFoodImageToCpanel,
@@ -877,17 +885,30 @@ export default function AdminApp() {
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'monthly' | 'yearly'>('daily');
   const currentMonth = todayStr.substring(0, 7); // YYYY-MM
   const currentYear = todayStr.substring(0, 4); // YYYY
+  const [reportDate, setReportDate] = useState<string>(todayStr);
+  const [reportMonth, setReportMonth] = useState<string>(currentMonth);
+  const [reportYear, setReportYear] = useState<string>(currentYear);
 
-  const reportEntries = ledger.filter(l => {
-    if (reportPeriod === 'daily') return l.date === todayStr;
-    if (reportPeriod === 'monthly') return l.date.startsWith(currentMonth);
-    if (reportPeriod === 'yearly') return l.date.startsWith(currentYear);
-    return true;
+  const availableReportYears = Array.from(
+    new Set([
+      ...getAvailableReportYears(ledger, currentYear, 5, 1),
+      reportMonth.slice(0, 4),
+      reportYear
+    ])
+  ).sort((a, b) => b.localeCompare(a));
+
+  const periodReport = buildAdminPeriodReport({
+    entries: ledger,
+    period: reportPeriod,
+    selectedDate: reportDate,
+    selectedMonth: reportMonth,
+    selectedYear: reportYear
   });
 
-  const repIncome = reportEntries.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
-  const repExpense = reportEntries.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
-  const repProfit = repIncome - repExpense;
+  const reportEntries = periodReport.filteredEntries;
+  const repIncome = periodReport.totalIncome;
+  const repExpense = periodReport.totalExpense;
+  const repProfit = periodReport.netProfit;
 
   // -------------------------------------------------------------
   // BULK SMS MARKETING
@@ -1746,6 +1767,142 @@ export default function AdminApp() {
                   </button>
                 ))}
               </div>
+
+              {/* Dynamic Date / Month / Year Selector */}
+              <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                {reportPeriod === 'daily' && (
+                  <div className="flex items-center gap-1.5 flex-wrap w-full">
+                    <button
+                      type="button"
+                      onClick={() => setReportDate(prev => shiftYMD(prev, -1))}
+                      aria-label="আগের দিন"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <DateInputDMY
+                      aria-label="রিপোর্টের তারিখ"
+                      value={reportDate}
+                      onValueChange={(val) => val && setReportDate(val)}
+                      wrapperClassName="flex-1 min-w-[140px]"
+                      className="w-full py-1.5 px-3 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setReportDate(prev => shiftYMD(prev, 1))}
+                      aria-label="পরের দিন"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    {reportDate !== todayStr && (
+                      <button
+                        type="button"
+                        onClick={() => setReportDate(todayStr)}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                      >
+                        আজকে
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {reportPeriod === 'monthly' && (
+                  <div className="flex items-center gap-1.5 flex-wrap w-full">
+                    <button
+                      type="button"
+                      onClick={() => setReportMonth(prev => shiftYearMonth(prev, -1))}
+                      aria-label="আগের মাস"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <select
+                      aria-label="মাস নির্বাচন করুন"
+                      value={reportMonth.slice(5, 7)}
+                      onChange={(e) => setReportMonth(`${reportMonth.slice(0, 4)}-${e.target.value}`)}
+                      className="flex-1 min-w-[120px] py-2 px-2.5 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-900 cursor-pointer"
+                    >
+                      {MONTH_OPTIONS_BN.map(m => (
+                        <option key={m.value} value={m.value}>
+                          {m.label} ({m.value})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="মাসিক রিপোর্টের বছর নির্বাচন করুন"
+                      value={reportMonth.slice(0, 4)}
+                      onChange={(e) => setReportMonth(`${e.target.value}-${reportMonth.slice(5, 7)}`)}
+                      className="w-24 py-2 px-2.5 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-900 cursor-pointer"
+                    >
+                      {availableReportYears.map(yr => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setReportMonth(prev => shiftYearMonth(prev, 1))}
+                      aria-label="পরের মাস"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    {reportMonth !== currentMonth && (
+                      <button
+                        type="button"
+                        onClick={() => setReportMonth(currentMonth)}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                      >
+                        চলতি মাস
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {reportPeriod === 'yearly' && (
+                  <div className="flex items-center gap-1.5 flex-wrap w-full">
+                    <button
+                      type="button"
+                      onClick={() => setReportYear(prev => String((Number(prev) || Number(currentYear)) - 1))}
+                      aria-label="আগের বছর"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <select
+                      aria-label="বাৎসরিক রিপোর্টের বছর নির্বাচন করুন"
+                      value={reportYear}
+                      onChange={(e) => setReportYear(e.target.value)}
+                      className="flex-1 min-w-[140px] py-2 px-3 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-900 cursor-pointer"
+                    >
+                      {availableReportYears.map(yr => (
+                        <option key={yr} value={yr}>
+                          {yr} সাল
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setReportYear(prev => String((Number(prev) || Number(currentYear)) + 1))}
+                      aria-label="পরের বছর"
+                      className="p-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    {reportYear !== currentYear && (
+                      <button
+                        type="button"
+                        onClick={() => setReportYear(currentYear)}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                      >
+                        চলতি বছর
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Summary KPI Cards for Selected Period */}
@@ -1753,7 +1910,7 @@ export default function AdminApp() {
               <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 flex justify-between items-center">
                 <div>
                   <span className="text-xs text-emerald-800 font-bold uppercase block">পিরিয়ডের মোট আয়</span>
-                  <span className="text-[10px] text-emerald-900 font-medium">{reportEntries.filter(l => l.type === 'income').length} টি আয় ভাউচার</span>
+                  <span className="text-[10px] text-emerald-900 font-medium">{periodReport.incomeCount} টি আয় ভাউচার</span>
                 </div>
                 <p className="text-xl font-black text-emerald-700">৳ {repIncome}</p>
               </div>
@@ -1761,7 +1918,7 @@ export default function AdminApp() {
               <div className="bg-red-50 border border-red-300 rounded-2xl p-4 flex justify-between items-center">
                 <div>
                   <span className="text-xs text-red-800 font-bold uppercase block">পিরিয়ডের মোট ব্যয়</span>
-                  <span className="text-[10px] text-red-900 font-medium">{reportEntries.filter(l => l.type === 'expense').length} টি ব্যয় ভাউচার</span>
+                  <span className="text-[10px] text-red-900 font-medium">{periodReport.expenseCount} টি ব্যয় ভাউচার</span>
                 </div>
                 <p className="text-xl font-black text-red-600">৳ {repExpense}</p>
               </div>
@@ -1775,18 +1932,82 @@ export default function AdminApp() {
               </div>
             </div>
 
+            {/* Month-by-Month Yearly Breakdown (Only in Yearly Report) */}
+            {reportPeriod === 'yearly' && (
+              <div className="bg-white p-4 sm:p-5 rounded-3xl border border-gray-200 shadow-xs space-y-3">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-sm">
+                      {reportYear} সালের ১২ মাসের হিসাব
+                    </h3>
+                    <p className="text-[11px] text-gray-500">যেকোনো মাসে ক্লিক করে উক্ত মাসের বিস্তারিত রিপোর্ট দেখুন</p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 text-[11px] font-bold text-gray-600 border-b border-gray-100">
+                      <tr>
+                        <th className="py-2 px-2.5">মাস</th>
+                        <th className="py-2 px-2 text-right">আয়</th>
+                        <th className="py-2 px-2 text-right">ব্যয়</th>
+                        <th className="py-2 px-2.5 text-right">নিট</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {periodReport.monthlyBreakdown.map(row => {
+                        const hasActivity = row.income > 0 || row.expense > 0;
+                        return (
+                          <tr key={row.ym} className={hasActivity ? 'bg-amber-50/30' : ''}>
+                            <td className="py-2 px-2.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReportMonth(row.ym);
+                                  setReportPeriod('monthly');
+                                }}
+                                className="font-bold text-gray-800 hover:text-amber-700 hover:underline text-left cursor-pointer"
+                              >
+                                {row.monthLabelBn}
+                              </button>
+                            </td>
+                            <td className="py-2 px-2 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                              ৳{row.income}
+                            </td>
+                            <td className="py-2 px-2 text-right font-bold text-red-600 tabular-nums whitespace-nowrap">
+                              ৳{row.expense}
+                            </td>
+                            <td className={`py-2 px-2.5 text-right font-black tabular-nums whitespace-nowrap ${row.netProfit >= 0 ? 'text-gray-900' : 'text-red-700'}`}>
+                              ৳{row.netProfit}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-gray-50 border-t-2 border-gray-200 font-black text-gray-900">
+                      <tr>
+                        <td className="py-2.5 px-2.5">মোট ({reportYear})</td>
+                        <td className="py-2.5 px-2 text-right text-emerald-700 tabular-nums whitespace-nowrap">৳{repIncome}</td>
+                        <td className="py-2.5 px-2 text-right text-red-600 tabular-nums whitespace-nowrap">৳{repExpense}</td>
+                        <td className={`py-2.5 px-2.5 text-right tabular-nums whitespace-nowrap ${repProfit >= 0 ? 'text-gray-900' : 'text-red-700'}`}>৳{repProfit}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* Printable Report Statement */}
             <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-xs space-y-4">
-              <div className="flex justify-between items-center border-b pb-3">
+              <div className="flex justify-between items-center border-b pb-3 gap-2">
                 <div>
                   <h3 className="font-bold text-gray-900 text-sm">
-                    {reportPeriod === 'daily' ? `দৈনিক রিপোর্ট (${formatDateDMY(todayStr)})` : reportPeriod === 'monthly' ? `মাসিক রিপোর্ট (${formatMonthMY(currentMonth)})` : `বাৎসরিক রিপোর্ট (${currentYear})`}
+                    {periodReport.periodTitle}
                   </h3>
                   <p className="text-xs text-gray-500">সালমা ফুড কর্ণার অডিট স্টেটমেন্ট</p>
                 </div>
                 <button 
                   onClick={() => window.print()}
-                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>প্রিন্ট রিপোর্ট</span>
