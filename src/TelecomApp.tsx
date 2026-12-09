@@ -659,7 +659,26 @@ export default function TelecomApp() {
         updatedAt: Date.now(),
       };
       setInventory((prev) => [newItem, ...prev]);
-      showToast('নতুন পণ্য ইনভেন্টরিতে যোগ হয়েছে।');
+
+      if (purchasePrice > 0 && stock > 0) {
+        const costTotal = purchasePrice * stock;
+        const expTx: TelecomTx = {
+          id: `tx-${Date.now()}`,
+          kind: 'expense',
+          title: `${newItem.name} প্রাথমিক স্টক ক্রয় (${stock} পিস)`,
+          category: 'স্টক ক্রয়',
+          amount: costTotal,
+          quantity: stock,
+          unitCost: purchasePrice,
+          inventoryId: newItem.id,
+          date: todayStr,
+          time: getCurrentTime12h(),
+          note: 'ইনভেন্টরি প্রডাক্ট সংযোজন (ক্রয় বাবদ ক্যাশ খরচ)',
+          createdAt: Date.now(),
+        };
+        setTransactions((prev) => [expTx, ...prev]);
+      }
+      showToast('নতুন পণ্য ইনভেন্টরিতে যোগ হয়েছে এবং ক্রয় বাবদ ক্যাশ থেকে খরচ কাটা হয়েছে।');
     }
     setProductModalOpen(false);
   };
@@ -734,9 +753,9 @@ export default function TelecomApp() {
       const saleTx: TelecomTx = {
         id: `tx-${Date.now()}`,
         kind: 'income',
-        title: `${sellItem.name} বিক্রি (${qty} পিস) - লভ্যাংশ`,
+        title: `${sellItem.name} বিক্রি (${qty} পিস)`,
         category: 'পণ্য বিক্রি',
-        amount: profit,
+        amount: totalSellingPrice, // Full selling price so cash adds up
         quantity: qty,
         unitCost: totalPurchaseCost,
         inventoryId: sellItem.id,
@@ -746,7 +765,7 @@ export default function TelecomApp() {
         createdAt: Date.now(),
       };
       setTransactions((prev) => [saleTx, ...prev]);
-      showToast(`৳ ${profit.toLocaleString('en-US')} লভ্যাংশ আয় হিসেবে যোগ হয়েছে (বিক্রয়মূল্য: ৳${totalSellingPrice})।`);
+      showToast(`৳ ${totalSellingPrice.toLocaleString('en-US')} ক্যাশ যোগ হয়েছে (লভ্যাংশ: ৳${profit} আয় হিসেবে দেখানো হয়েছে)।`);
     } else {
       const paidNow = Math.max(0, Math.min(totalSellingPrice, parseAmountValue(sellForm.paidNow)));
       const bakiSaleRes = recordBakiSaleForCustomer(bakiRecords, {

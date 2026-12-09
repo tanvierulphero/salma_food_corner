@@ -1048,16 +1048,6 @@ export default function AdminApp() {
               {soundOn ? <Volume2 className="w-3.5 h-3.5 text-amber-300" /> : <VolumeX className="w-3.5 h-3.5 text-gray-300" />}
             </button>
 
-            {/* Switch to Public Mobile App */}
-            <a 
-              href="/index.html"
-              className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2 py-1.5 rounded-full flex items-center gap-1 shadow-xs transition whitespace-nowrap shrink-0"
-              title="গ্রাহকদের মোবাইল অ্যাপ দেখুন"
-            >
-              <Eye className="w-3 h-3" />
-              <span>গ্রাহক অ্যাপ</span>
-            </a>
-
             {/* Logout PIN */}
             <button 
               onClick={handleLogout}
