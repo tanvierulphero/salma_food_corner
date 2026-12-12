@@ -755,7 +755,8 @@ export default function TelecomApp() {
         kind: 'income',
         title: `${sellItem.name} বিক্রি (${qty} পিস)`,
         category: 'পণ্য বিক্রি',
-        amount: totalSellingPrice, // Full selling price so cash adds up
+        amount: profit, // Profit shown as income/earnings
+        sellingPrice: totalSellingPrice, // Full selling price added to cash
         quantity: qty,
         unitCost: totalPurchaseCost,
         inventoryId: sellItem.id,
@@ -765,7 +766,7 @@ export default function TelecomApp() {
         createdAt: Date.now(),
       };
       setTransactions((prev) => [saleTx, ...prev]);
-      showToast(`৳ ${totalSellingPrice.toLocaleString('en-US')} ক্যাশ যোগ হয়েছে (লভ্যাংশ: ৳${profit} আয় হিসেবে দেখানো হয়েছে)।`);
+      showToast(`৳ ${totalSellingPrice.toLocaleString('en-US')} ক্যাশ যোগ হয়েছে এবং ৳ ${profit.toLocaleString('en-US')} লভ্যাংশ আয় হিসেবে দেখানো হয়েছে।`);
     } else {
       const paidNow = Math.max(0, Math.min(totalSellingPrice, parseAmountValue(sellForm.paidNow)));
       const bakiSaleRes = recordBakiSaleForCustomer(bakiRecords, {

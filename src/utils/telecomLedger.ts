@@ -47,6 +47,7 @@ export interface TelecomTx {
   title: string;
   category: string;
   amount: number;
+  sellingPrice?: number;
   quantity?: number;
   unitCost?: number;
   inventoryId?: string;
@@ -595,15 +596,26 @@ export function calculateTelecomSummary(params: {
   let allTimeServiceIncome = 0;
   let allTimeToolsExpense = 0;
   let allTimeExpense = 0;
+  let allTimeCashIncomeAdditions = 0;
 
   for (const tx of transactions) {
     const amt = Math.max(0, Number(tx.amount) || 0);
+    const cashAdd = Math.max(0, Number(tx.sellingPrice ?? tx.amount) || 0);
     if (tx.kind === 'income') allTimeIncome += amt;
     else if (tx.kind === 'tools_income') allTimeToolsIncome += amt;
     else if (tx.kind === 'recharge_income') allTimeRechargeIncome += amt;
     else if (tx.kind === 'service_income') allTimeServiceIncome += amt;
     else if (tx.kind === 'tools_expense') allTimeToolsExpense += amt;
     else if (tx.kind === 'expense') allTimeExpense += amt;
+
+    if (
+      tx.kind === 'income' ||
+      tx.kind === 'tools_income' ||
+      tx.kind === 'recharge_income' ||
+      tx.kind === 'service_income'
+    ) {
+      allTimeCashIncomeAdditions += cashAdd;
+    }
   }
 
   let inventoryCostValue = 0;
@@ -657,10 +669,7 @@ export function calculateTelecomSummary(params: {
 
   // Real Cash-in-Hand across all operations, shop services, recharge commissions, baki recovery, loans, and explicit savings-to-cash transfers
   const cashInflows =
-    allTimeIncome +
-    allTimeToolsIncome +
-    allTimeRechargeIncome +
-    allTimeServiceIncome +
+    allTimeCashIncomeAdditions +
     totalBakiCollected +
     totalLoanTaken +
     totalSavingsBroughtToCash;
