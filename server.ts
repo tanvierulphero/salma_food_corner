@@ -518,15 +518,6 @@ async function setupServer() {
     }
   });
 
-  app.get(['/personal', '/personal.html'], (_req, res) => {
-    if (process.env.NODE_ENV !== 'production') {
-      res.sendFile(path.resolve(appRoot, 'personal.html'));
-    } else {
-      const distPath = path.resolve(appRoot, 'dist');
-      res.sendFile(path.join(distPath, 'personal.html'));
-    }
-  });
-
   app.get(['/telecom', '/telecom.html'], (_req, res) => {
     if (process.env.NODE_ENV !== 'production') {
       res.sendFile(path.resolve(appRoot, 'telecom.html'));

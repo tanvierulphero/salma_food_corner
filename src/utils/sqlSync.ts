@@ -24,8 +24,6 @@ export const SYNCED_KEYS = new Set([
   'salma_active_offer',
   'salma_menu_categories',
   'salma_bazarpay_settings',
-  'salma_personal_ledger',
-  'salma_personal_sources',
   'tanvir_telecom_inventory',
   'tanvir_telecom_transactions',
   'tanvir_telecom_baki',
@@ -42,7 +40,6 @@ const AUTO_BACKUP_STORAGE_KEY = 'salma_auto_backup_v1';
 const SESSION_KEYS = new Set([
   'salma_logged_customer',
   'salma_admin_auth',
-  'salma_personal_auth',
   'tanvir_telecom_auth'
 ]);
 
@@ -146,8 +143,8 @@ function notifyStatusListeners() {
 function getApiUrl(action: string): string {
   if (typeof window !== 'undefined') {
     const path = window.location.pathname || '/';
-    // If URL is /admin/, /personal/ or /telecom/ with trailing slash, step up one level so we always hit root api.php
-    if (/\/(admin|personal|telecom)\/$/i.test(path)) {
+    // If URL is /admin/ or /telecom/ with trailing slash, step up one level so we always hit root api.php
+    if (/\/(admin|telecom)\/$/i.test(path)) {
       return `../api.php?action=${action}&_t=${Date.now()}`;
     }
     if (/^\/(bazarpay|checkout)(\/|$)/i.test(path)) {

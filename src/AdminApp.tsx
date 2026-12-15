@@ -11,7 +11,7 @@ import {
   Printer, Volume2, VolumeX, Eye, ArrowLeft, ShieldCheck, Tag, Sparkles,
   ShoppingBag, Calendar, Clock, MapPin, Hash, Check, X, ShieldAlert,
   BookOpen, Upload, Camera, Image as ImageIcon, Layers, QrCode,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Wallet
 } from 'lucide-react';
 import { 
   FoodItem, Order, LedgerEntry, CustomerProfile, INITIAL_MENU_DATA,
@@ -25,7 +25,14 @@ import ShopLocationManager from './components/ShopLocationManager';
 import DueLedgerManager from './components/DueLedgerManager';
 import CategoryManagerModal from './components/CategoryManagerModal';
 import BazarPaySettingsManager from './components/BazarPaySettingsManager';
+import { AdminHouseholdExpenseManager } from './components/AdminHouseholdExpenseManager';
 import { formatDateDMY, formatMonthMY, getCurrentTime12h } from './utils/dateFormatter';
+import {
+  ADMIN_HOUSEHOLD_CATEGORIES,
+  calculatePeriodExpenseSplit,
+  calculateSalmaHouseholdSummary,
+  isAdminHouseholdEntry,
+} from './utils/adminHousehold';
 import {
   buildAdminPeriodReport,
   getAvailableReportYears,
@@ -59,7 +66,7 @@ export default function AdminApp() {
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
 
   // Active Navigation Tab
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'menu' | 'ledger' | 'due' | 'reports' | 'orders' | 'customers' | 'marketing' | 'location' | 'bazarpay'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'menu' | 'ledger' | 'due' | 'household' | 'reports' | 'orders' | 'customers' | 'marketing' | 'location' | 'bazarpay'>('dashboard');
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -603,7 +610,116 @@ export default function AdminApp() {
     note: ''
   });
 
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'business' | 'household'>('all');
+
+  // Salma Household Expense Modal State
+  const [householdModalOpen, setHouseholdModalOpen] = useState(false);
+  const [editingHouseholdId, setEditingHouseholdId] = useState<string | null>(null);
+  const [householdForm, setHouseholdForm] = useState({
+    person: 'Salma' as 'Salma' | 'Tanvir',
+    householdCategory: ADMIN_HOUSEHOLD_CATEGORIES[0],
+    amount: '',
+    date: todayStr,
+    paymentMethod: 'Cash' as LedgerEntry['paymentMethod'],
+    note: ''
+  });
+
+  const handleOpenAddHousehold = () => {
+    setEditingHouseholdId(null);
+    setHouseholdForm({
+      person: 'Salma',
+      householdCategory: ADMIN_HOUSEHOLD_CATEGORIES[0],
+      amount: '',
+      date: todayStr,
+      paymentMethod: 'Cash',
+      note: ''
+    });
+    setHouseholdModalOpen(true);
+  };
+
+  const handleOpenEditHousehold = (entry: LedgerEntry) => {
+    setEditingHouseholdId(entry.id);
+    setHouseholdForm({
+      person: entry.person === 'Tanvir' ? 'Tanvir' : 'Salma',
+      householdCategory: entry.householdCategory || ADMIN_HOUSEHOLD_CATEGORIES[0],
+      amount: String(entry.amount),
+      date: entry.date || todayStr,
+      paymentMethod: entry.paymentMethod || 'Cash',
+      note: entry.note || ''
+    });
+    setHouseholdModalOpen(true);
+  };
+
+  const handleSaveHousehold = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseAmountValue(householdForm.amount);
+    if (!amt || amt <= 0) {
+      showLedgerNotice('err', 'সঠিক টাকার পরিমাণ দিন।');
+      return;
+    }
+    const cleanCat = householdForm.householdCategory || ADMIN_HOUSEHOLD_CATEGORIES[0];
+    const cleanNote = householdForm.note.trim();
+
+    if (editingHouseholdId) {
+      const updated = ledger.map(item =>
+        item.id === editingHouseholdId
+          ? {
+              ...item,
+              type: 'expense' as const,
+              category: 'সালমার খরচ',
+              isHousehold: true,
+              person: householdForm.person,
+              householdCategory: cleanCat,
+              amount: amt,
+              date: householdForm.date || item.date,
+              paymentMethod: householdForm.paymentMethod,
+              note: cleanNote
+            }
+          : item
+      );
+      saveToCpanelDb('salma_ledger', updated);
+      setLedger(updated);
+      setHouseholdModalOpen(false);
+      setEditingHouseholdId(null);
+      if (soundOn) playAddToCartSound();
+      showLedgerNotice('ok', 'সালমার খরচ সফলভাবে আপডেট করা হয়েছে!');
+    } else {
+      const entry: LedgerEntry = {
+        id: 'sal-' + Date.now(),
+        voucherNo: 'SAL-' + Math.floor(100 + Math.random() * 900),
+        type: 'expense',
+        category: 'সালমার খরচ',
+        isHousehold: true,
+        person: householdForm.person,
+        householdCategory: cleanCat,
+        amount: amt,
+        date: householdForm.date || todayStr,
+        time: getCurrentTime12h(),
+        paymentMethod: householdForm.paymentMethod,
+        note: cleanNote || cleanCat
+      };
+      const updated = [entry, ...ledger];
+      saveToCpanelDb('salma_ledger', updated);
+      setLedger(updated);
+      setHouseholdModalOpen(false);
+      if (soundOn) playAddToCartSound();
+      showLedgerNotice('ok', `৳${entry.amount} সালমার খরচ সফলভাবে যোগ হয়েছে!`);
+    }
+  };
+
+  const handleDeleteHousehold = (id: string) => {
+    const updated = ledger.filter(l => l.id !== id);
+    saveToCpanelDb('salma_ledger', updated);
+    setLedger(updated);
+    if (soundOn) playAddToCartSound();
+    showLedgerNotice('ok', 'খরচের এন্ট্রিটি মুছে ফেলা হয়েছে।');
+  };
+
   const handleOpenEditLedger = (entry: LedgerEntry) => {
+    if (isAdminHouseholdEntry(entry)) {
+      handleOpenEditHousehold(entry);
+      return;
+    }
     setEditingLedgerId(entry.id);
     setLedgerEditForm({
       type: entry.type,
@@ -709,6 +825,12 @@ export default function AdminApp() {
 
   const totalIncome = ledger.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
   const totalExpense = ledger.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  const totalBusinessExpense = ledger
+    .filter(l => l.type === 'expense' && !isAdminHouseholdEntry(l))
+    .reduce((s, i) => s + i.amount, 0);
+  const totalHouseholdExpense = ledger
+    .filter(l => l.type === 'expense' && isAdminHouseholdEntry(l))
+    .reduce((s, i) => s + i.amount, 0);
   const netBalance = totalIncome - totalExpense;
 
   // 1 Month Data for Dashboard Marked Cards
@@ -716,8 +838,20 @@ export default function AdminApp() {
   const monthEntries = ledger.filter(l => l.date && l.date.startsWith(currentMonthStr));
   const monthIncome = monthEntries.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
   const monthExpense = monthEntries.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
+  const monthBusinessExpense = monthEntries
+    .filter(l => l.type === 'expense' && !isAdminHouseholdEntry(l))
+    .reduce((s, i) => s + i.amount, 0);
+  const monthHouseholdExpense = monthEntries
+    .filter(l => l.type === 'expense' && isAdminHouseholdEntry(l))
+    .reduce((s, i) => s + i.amount, 0);
   const monthNetBalance = monthIncome - monthExpense;
   const monthOrders = orders.filter(o => (o.date || '').startsWith(currentMonthStr));
+  const salmaSummary = calculateSalmaHouseholdSummary(ledger, todayStr);
+  const filteredLedger = ledger.filter(entry => {
+    if (ledgerFilter === 'business') return !isAdminHouseholdEntry(entry);
+    if (ledgerFilter === 'household') return isAdminHouseholdEntry(entry);
+    return true;
+  });
 
   // -------------------------------------------------------------
   // ORDERS MANAGEMENT (স্ট্যাটাস, এডিট ও ডিলেট)
@@ -909,6 +1043,7 @@ export default function AdminApp() {
   const repIncome = periodReport.totalIncome;
   const repExpense = periodReport.totalExpense;
   const repProfit = periodReport.netProfit;
+  const repExpenseSplit = calculatePeriodExpenseSplit(reportEntries);
 
   // -------------------------------------------------------------
   // BULK SMS MARKETING
@@ -1066,6 +1201,7 @@ export default function AdminApp() {
             { id: 'menu', label: 'খাবার মেনু', icon: Utensils, badge: menuItems.length },
             { id: 'ledger', label: 'POS লেজার', icon: BarChart2 },
             { id: 'due', label: 'বাকি খাতা', icon: BookOpen },
+            { id: 'household', label: 'সালমার খরচ', icon: Wallet },
             { id: 'reports', label: 'রিপোর্টস', icon: FileText },
             { id: 'orders', label: 'লাইভ অর্ডার', icon: Truck, badge: countActiveOrders(orders) },
             { id: 'customers', label: 'গ্রাহক', icon: Users, badge: Object.keys(customers).length },
@@ -1124,7 +1260,14 @@ export default function AdminApp() {
                   <ArrowDownRight className="w-3.5 h-3.5 text-red-600" />
                 </div>
                 <p className="text-lg font-black text-gray-900">৳ {monthExpense}</p>
-                <p className="text-[10px] text-red-600 font-semibold mt-0.5">আজকের ব্যয়: ৳{todayExpense}</p>
+                <p className="text-[10px] text-red-600 font-semibold mt-0.5">
+                  আজকের ব্যয়: ৳{todayExpense}
+                </p>
+                {monthHouseholdExpense > 0 && (
+                  <p className="text-[9px] text-gray-500 mt-0.5 tabular-nums">
+                    দোকান: ৳{monthBusinessExpense} · সালমা: ৳{monthHouseholdExpense}
+                  </p>
+                )}
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-gray-200">
@@ -1171,6 +1314,40 @@ export default function AdminApp() {
                 <span>খুলুন</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </div>
+            </div>
+
+            {/* Salma Household / Personal Expense Quick Strip */}
+            <div className="bg-gradient-to-r from-pink-50 via-rose-50 to-white border border-pink-200 p-3.5 rounded-2xl flex items-center justify-between gap-2.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('household')}
+                className="flex items-center gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
+                  <Wallet className="w-4 h-4 text-pink-100" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                    <span className="font-black text-gray-900">
+                      সালমার খরচ ({formatMonthMY(currentMonthStr)}):
+                    </span>
+                    <span className="font-black text-rose-700 tabular-nums">
+                      ৳ {salmaSummary.monthExpense.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-rose-700 font-semibold underline mt-0.5">
+                    বিস্তারিত দেখুন ও হিসাব করুন →
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAddHousehold}
+                className="bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold px-3 py-2 rounded-xl flex items-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>খরচ এন্ট্রি</span>
+              </button>
             </div>
 
             {/* THE TWO FUNCTIONAL POS CARDS (Today's Income & Expense Entry - Stacked for Mobile) */}
@@ -1367,6 +1544,13 @@ export default function AdminApp() {
                 >
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>বাকি খাতা (Due)</span>
+                </button>
+                <button 
+                  onClick={() => setActiveTab('household')}
+                  className="bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>সালমার খরচ</span>
                 </button>
                 <button 
                   onClick={() => setActiveTab('reports')}
@@ -1640,20 +1824,50 @@ export default function AdminApp() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1 border-t border-gray-100">
-                <span className="text-[11px] text-gray-500 font-medium">কাস্টমার বাকি ও আদায় হিসাব:</span>
+              {totalHouseholdExpense > 0 && (
+                <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
+                  <div className="bg-gray-50 text-gray-700 px-3 py-1.5 rounded-xl border border-gray-200 flex justify-between">
+                    <span>দোকানের ব্যয়:</span>
+                    <span>৳{totalBusinessExpense}</span>
+                  </div>
+                  <div className="bg-pink-50 text-rose-800 px-3 py-1.5 rounded-xl border border-pink-200 flex justify-between">
+                    <span>সালমার খরচ:</span>
+                    <span>৳{totalHouseholdExpense}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gray-100">
+                <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl text-[11px] font-bold">
+                  {([
+                    { id: 'all', label: 'সব' },
+                    { id: 'business', label: 'দোকান' },
+                    { id: 'household', label: 'সালমার খরচ' },
+                  ] as const).map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setLedgerFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        ledgerFilter === f.id ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-600'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
                 <button
                   onClick={() => setActiveTab('due')}
                   className="text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>বাকি খাতা (Due Ledger)</span>
+                  <span>বাকি খাতা (Due)</span>
                 </button>
               </div>
             </div>
 
             {/* Mobile Ledger Cards List */}
-            {ledger.length === 0 ? (
+            {filteredLedger.length === 0 ? (
               <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-8 text-center text-gray-400 space-y-2">
                 <BarChart2 className="w-10 h-10 mx-auto text-gray-300" />
                 <p className="text-sm font-bold text-gray-700">খতিয়ানে কোনো হিসাব এন্ট্রি নেই</p>
@@ -1661,22 +1875,28 @@ export default function AdminApp() {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-gray-200 shadow-xs divide-y divide-gray-100 overflow-hidden">
-                {ledger.map(entry => (
+                {filteredLedger.map(entry => {
+                  const isHH = isAdminHouseholdEntry(entry);
+                  return (
                   <div key={entry.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-gray-50 transition">
                     <div className="space-y-0.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`inline-flex items-center gap-0.5 px-2 py-0.2 rounded-full text-[10px] font-bold ${
                           entry.type === 'income' 
                             ? 'bg-emerald-100 text-emerald-800' 
-                            : 'bg-red-100 text-red-800'
+                            : isHH
+                              ? 'bg-pink-100 text-rose-800'
+                              : 'bg-red-100 text-red-800'
                         }`}>
                           {entry.type === 'income' ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                          <span>{entry.type === 'income' ? 'আয়' : 'ব্যয়'}</span>
+                          <span>{entry.type === 'income' ? 'আয়' : isHH ? 'সালমার খরচ' : 'ব্যয়'}</span>
                         </span>
                         <span className="font-mono text-[10px] font-bold text-gray-500">{entry.voucherNo}</span>
                         <span className="bg-gray-100 text-gray-700 px-1.5 py-0.2 rounded font-mono text-[10px]">{entry.paymentMethod}</span>
                       </div>
-                      <p className="text-xs font-bold text-gray-900 truncate">{entry.category}</p>
+                      <p className="text-xs font-bold text-gray-900 truncate">
+                        {isHH && entry.householdCategory ? `${entry.category} · ${entry.householdCategory}` : entry.category}
+                      </p>
                       {entry.note && <p className="text-[10px] text-gray-500 line-clamp-1">{entry.note}</p>}
                       <p className="text-[10px] text-gray-400 font-mono">
                         {formatDateDMY(entry.date)}
@@ -1707,7 +1927,8 @@ export default function AdminApp() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1727,6 +1948,33 @@ export default function AdminApp() {
             setCustomers={setCustomers}
             soundOn={soundOn}
           />
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB: SALMA HOUSEHOLD & PERSONAL EXPENSE MANAGER                */}
+        {/* ============================================================== */}
+        {activeTab === 'household' && (
+          <div className="space-y-4">
+            {ledgerNotice && (
+              <div className={`p-3 rounded-2xl text-xs font-bold border flex items-center justify-between gap-2 ${
+                ledgerNotice.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  : 'bg-red-50 border-red-300 text-red-700'
+              }`}>
+                <span>{ledgerNotice.text}</span>
+                <button type="button" onClick={() => setLedgerNotice(null)} className="text-current opacity-70 hover:opacity-100 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+            <AdminHouseholdExpenseManager
+              todayStr={todayStr}
+              ledger={ledger}
+              onAddHousehold={handleOpenAddHousehold}
+              onEditHousehold={handleOpenEditHousehold}
+              onDeleteHousehold={handleDeleteHousehold}
+            />
+          </div>
         )}
 
         {/* ============================================================== */}
@@ -1905,12 +2153,17 @@ export default function AdminApp() {
                 <p className="text-xl font-black text-emerald-700">৳ {repIncome}</p>
               </div>
 
-              <div className="bg-red-50 border border-red-300 rounded-2xl p-4 flex justify-between items-center">
+              <div className="bg-red-50 border border-red-300 rounded-2xl p-4 flex justify-between items-center gap-2">
                 <div>
                   <span className="text-xs text-red-800 font-bold uppercase block">পিরিয়ডের মোট ব্যয়</span>
-                  <span className="text-[10px] text-red-900 font-medium">{periodReport.expenseCount} টি ব্যয় ভাউচার</span>
+                  <span className="text-[10px] text-red-900 font-medium block">{periodReport.expenseCount} টি ব্যয় ভাউচার</span>
+                  {repExpenseSplit.householdExpense > 0 && (
+                    <span className="text-[10px] text-rose-800 font-bold block mt-0.5 tabular-nums">
+                      দোকান: ৳{repExpenseSplit.businessExpense} · সালমার খরচ: ৳{repExpenseSplit.householdExpense}
+                    </span>
+                  )}
                 </div>
-                <p className="text-xl font-black text-red-600">৳ {repExpense}</p>
+                <p className="text-xl font-black text-red-600 shrink-0">৳ {repExpense}</p>
               </div>
 
               <div className={`border rounded-2xl p-4 flex justify-between items-center ${repProfit >= 0 ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-red-100 border-red-400 text-red-900'}`}>
@@ -2008,10 +2261,14 @@ export default function AdminApp() {
                 <p className="text-center py-8 text-xs text-gray-400">এই সময়ের কোনো হিসাব এন্ট্রি নেই।</p>
               ) : (
                 <div className="space-y-2">
-                  {reportEntries.map(entry => (
+                  {reportEntries.map(entry => {
+                    const isHH = isAdminHouseholdEntry(entry);
+                    return (
                     <div key={entry.id} className="flex justify-between items-center text-xs py-2 border-b border-gray-100 gap-2">
                       <div className="min-w-0 flex-1">
-                        <span className="font-bold text-gray-800 block truncate">{entry.category}</span>
+                        <span className="font-bold text-gray-800 block truncate">
+                          {isHH && entry.householdCategory ? `${entry.category} · ${entry.householdCategory}` : entry.category}
+                        </span>
                         <span className="text-[10px] text-gray-400 block font-mono">
                           {formatDateDMY(entry.date)}
                           {entry.time ? ` • ${entry.time}` : ''} • {entry.voucherNo}{' '}
@@ -2038,7 +2295,8 @@ export default function AdminApp() {
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -3171,6 +3429,146 @@ export default function AdminApp() {
                   className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-bold shadow transition active:scale-95 cursor-pointer"
                 >
                   আপডেট সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* MODAL: ADD / EDIT SALMA HOUSEHOLD EXPENSE MODAL                */}
+      {/* ============================================================== */}
+      {householdModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-4 border border-rose-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center border-b pb-3">
+              <h3 className="font-black text-gray-900 text-sm flex items-center gap-1.5">
+                <Wallet className="w-4 h-4 text-rose-600" />
+                <span>{editingHouseholdId ? '✏️ সালমার খরচ এডিট করুন' : '+ নতুন সালমার খরচ যোগ করুন'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setHouseholdModalOpen(false)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveHousehold} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">কার খরচ?</label>
+                  <select
+                    aria-label="ব্যক্তি নির্বাচন করুন"
+                    value={householdForm.person}
+                    onChange={(e) =>
+                      setHouseholdForm({ ...householdForm, person: e.target.value as 'Salma' | 'Tanvir' })
+                    }
+                    className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
+                  >
+                    <option value="Salma">সালমা (Salma)</option>
+                    <option value="Tanvir">তানভীর (Tanvir)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">খরচের খাত *</label>
+                  <select
+                    aria-label="খরচের খাত নির্বাচন করুন"
+                    value={householdForm.householdCategory}
+                    onChange={(e) =>
+                      setHouseholdForm({ ...householdForm, householdCategory: e.target.value })
+                    }
+                    className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
+                  >
+                    {ADMIN_HOUSEHOLD_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">টাকার পরিমাণ (৳) *</label>
+                  <AmountCalcInput
+                    min={1}
+                    required
+                    placeholder="যেমন: 500"
+                    value={householdForm.amount}
+                    onValueChange={(val) => setHouseholdForm({ ...householdForm, amount: val })}
+                    className="w-full border border-rose-300 rounded-xl p-2 text-xs font-black text-rose-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">পেমেন্ট মেথড</label>
+                  <select
+                    aria-label="পেমেন্ট মেথড"
+                    value={householdForm.paymentMethod}
+                    onChange={(e) =>
+                      setHouseholdForm({
+                        ...householdForm,
+                        paymentMethod: e.target.value as LedgerEntry['paymentMethod']
+                      })
+                    }
+                    className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
+                  >
+                    <option value="Cash">ক্যাশ (Cash)</option>
+                    <option value="bKash">বিকাশ (bKash)</option>
+                    <option value="Nagad">নগদ (Nagad)</option>
+                    <option value="Bank">ব্যাংক (Bank)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">তারিখ</label>
+                  <DateInputDMY
+                    value={householdForm.date}
+                    onValueChange={(val) => setHouseholdForm({ ...householdForm, date: val })}
+                    className="w-full border border-gray-300 rounded-xl p-2 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">বিবরণ / নোট</label>
+                  <input
+                    type="text"
+                    placeholder="যেমন: কাঁচা বাজার, মাছ..."
+                    value={householdForm.note}
+                    onChange={(e) => setHouseholdForm({ ...householdForm, note: e.target.value })}
+                    className="w-full border border-gray-300 rounded-xl p-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-800">
+                এই খরচ সংরক্ষণ করলে নিট ক্যাশ থেকে ৳{' '}
+                <span className="font-black tabular-nums">
+                  {parseAmountValue(householdForm.amount || '0').toLocaleString('en-US')}
+                </span>{' '}
+                সমন্বয় হবে।
+              </div>
+
+              <div className="flex gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setHouseholdModalOpen(false)}
+                  className="flex-1 border border-gray-300 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 cursor-pointer"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl text-xs font-bold shadow transition active:scale-95 cursor-pointer"
+                >
+                  {editingHouseholdId ? 'আপডেট করুন' : 'সংরক্ষণ করুন'}
                 </button>
               </div>
             </form>

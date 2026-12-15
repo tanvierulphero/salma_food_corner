@@ -481,28 +481,6 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`payment_id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `personal_sources` (
-      `id` varchar(64) NOT NULL,
-      `name` varchar(255) NOT NULL,
-      `kind` varchar(32) NOT NULL DEFAULT 'business',
-      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (`id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-
-    $conn->query("CREATE TABLE IF NOT EXISTS `personal_ledger` (
-      `id` varchar(64) NOT NULL,
-      `type` varchar(32) NOT NULL,
-      `source_id` varchar(64) NOT NULL,
-      `person` varchar(64) NOT NULL,
-      `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
-      `category` varchar(255) DEFAULT NULL,
-      `entry_date` varchar(32) NOT NULL,
-      `note` text,
-      `created_at_ms` bigint(20) DEFAULT NULL,
-      `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (`id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-
     $conn->query("CREATE TABLE IF NOT EXISTS `telecom_inventory` (
       `id` varchar(64) NOT NULL,
       `name` varchar(255) NOT NULL,
@@ -754,31 +732,6 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
 
             $execSql("REPLACE INTO `customers` (`phone`,`name`,`address`,`loyalty_points`,`registered_at`,`total_orders`,`total_spent`)
                 VALUES ('$phone','$name','$addr',$pts,'$reg',$tOrd,$tSpent)");
-        }
-    } elseif ($rawKey === 'salma_personal_sources') {
-        $execSql("DELETE FROM `personal_sources`");
-        foreach ($parsed as $src) {
-            if (!is_array($src)) continue;
-            $id = $conn->real_escape_string((string)($src['id'] ?? ('src-' . uniqid())));
-            $name = $conn->real_escape_string((string)($src['name'] ?? ''));
-            $kind = $conn->real_escape_string((string)($src['kind'] ?? 'business'));
-            $execSql("REPLACE INTO `personal_sources` (`id`,`name`,`kind`) VALUES ('$id','$name','$kind')");
-        }
-    } elseif ($rawKey === 'salma_personal_ledger') {
-        $execSql("DELETE FROM `personal_ledger`");
-        foreach ($parsed as $pe) {
-            if (!is_array($pe)) continue;
-            $id = $conn->real_escape_string((string)($pe['id'] ?? ('p-' . uniqid())));
-            $type = $conn->real_escape_string((string)($pe['type'] ?? 'income'));
-            $srcId = $conn->real_escape_string((string)($pe['source'] ?? 'business_1'));
-            $person = $conn->real_escape_string((string)($pe['person'] ?? 'Salma'));
-            $amt = floatval($pe['amount'] ?? 0);
-            $cat = $conn->real_escape_string((string)($pe['category'] ?? ''));
-            $eDate = $conn->real_escape_string((string)($pe['date'] ?? date('Y-m-d')));
-            $note = $conn->real_escape_string((string)($pe['note'] ?? ''));
-            $cMs = isset($pe['createdAt']) ? intval($pe['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `personal_ledger` (`id`,`type`,`source_id`,`person`,`amount`,`category`,`entry_date`,`note`,`created_at_ms`)
-                VALUES ('$id','$type','$srcId','$person',$amt,'$cat','$eDate','$note',$cMs)");
         }
     } elseif ($rawKey === 'tanvir_telecom_inventory') {
         $execSql("DELETE FROM `telecom_inventory`");
@@ -1096,8 +1049,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'load' || $action === '
             'salma_ledger'                => 'ledger_entries',
             'salma_due_ledger'            => 'due_entries',
             'salma_customers'             => 'customers',
-            'salma_personal_sources'      => 'personal_sources',
-            'salma_personal_ledger'       => 'personal_ledger',
             'tanvir_telecom_inventory'    => 'telecom_inventory',
             'tanvir_telecom_transactions' => 'telecom_transactions',
             'tanvir_telecom_baki'          => 'telecom_baki',

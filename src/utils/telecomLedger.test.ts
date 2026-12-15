@@ -36,6 +36,9 @@ import {
   deleteTelecomTool,
   normalizeTelecomTools,
   resolveTelecomTxTitle,
+  calculateHouseholdSummary,
+  filterHouseholdTransactions,
+  isHouseholdTx,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
@@ -1171,4 +1174,216 @@ test('savings deposit reduces cashInHand, regular withdraw does not add to cash,
   assert.equal(byFund[0].broughtToCash, 1500);
   assert.equal(byFund[0].balance, 1500);
 });
+
+test('household expense (সংসার খরচ) reduces cashInHand without skewing business dailyExpense or operatingProfit', () => {
+  const txs: TelecomTx[] = [
+    {
+      id: 'biz-inc',
+      kind: 'service_income',
+      title: 'ফটোকপি',
+      category: 'ফটোকপি',
+      serviceType: 'ফটোকপি',
+      amount: 3000,
+      date: '2026-12-10',
+      createdAt: 1,
+    },
+    {
+      id: 'biz-exp',
+      kind: 'expense',
+      title: 'দোকান বিদ্যুৎ বিল',
+      category: 'দৈনিক খরচ',
+      amount: 500,
+      date: '2026-12-10',
+      createdAt: 2,
+    },
+    {
+      id: 'hh-1',
+      kind: 'expense',
+      title: 'সংসার খরচ (তানভীর) - বাজার খরচ',
+      category: 'সংসার খরচ',
+      householdCategory: 'বাজার খরচ',
+      person: 'Tanvir',
+      isHousehold: true,
+      amount: 800,
+      date: '2026-12-10',
+      note: 'মাছ ও সবজি',
+      createdAt: 3,
+    },
+    {
+      id: 'hh-2',
+      kind: 'expense',
+      title: 'সংসার খরচ (তানভীর) - বাসা ভাড়া',
+      category: 'সংসার খরচ',
+      householdCategory: 'বাসা ভাড়া',
+      person: 'Tanvir',
+      isHousehold: true,
+      amount: 400,
+      date: '2026-12-01',
+      createdAt: 4,
+    },
+  ];
+
+  assert.equal(isHouseholdTx(txs[1]), false);
+  assert.equal(isHouseholdTx(txs[2]), true);
+
+  const summary = calculateTelecomSummary({
+    inventory: [],
+    transactions: txs,
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+  });
+
+  assert.equal(summary.dailyExpense, 500);
+  assert.equal(summary.householdExpense, 1200);
+  assert.equal(summary.totalBusinessExpense, 500);
+  assert.equal(summary.operatingProfit, 2500); // 3000 - 500 (excludes household expense)
+  assert.equal(summary.cashInHand, 1300); // 3000 - (500 + 800 + 400)
+
+  const report = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-10',
+    anchorMonth: '2026-12',
+    transactions: txs,
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+  });
+
+  assert.equal(report.dailyExpense, 500);
+  assert.equal(report.householdExpense, 1200);
+  assert.equal(report.totalExpense, 500);
+  assert.equal(report.netOperatingProfit, 2500);
+  assert.equal(
+    report.timelineRows.reduce((s, r) => s + r.expense, 0),
+    report.totalExpense
+  );
+
+  const csv = buildTelecomReportCsv(report);
+  assert.equal(csv.includes('সংসার খরচ (তানভীর)'), true);
+  assert.equal(csv.includes('1200'), true);
+});
+
+test('calculateHouseholdSummary and filterHouseholdTransactions compute period totals and search filters accurately', () => {
+  const txs: TelecomTx[] = [
+    {
+      id: 'hh-today',
+      kind: 'expense',
+      title: 'সংসার খরচ (তানভীর) - বাজার খরচ',
+      category: 'সংসার খরচ',
+      householdCategory: 'বাজার খরচ',
+      person: 'Tanvir',
+      isHousehold: true,
+      amount: 600,
+      date: '2026-12-15',
+      note: 'কাঁচা বাজার',
+      createdAt: 4,
+    },
+    {
+      id: 'hh-week',
+      kind: 'expense',
+      title: 'সংসার খরচ (তানভীর) - চিকিৎসা',
+      category: 'সংসার খরচ',
+      householdCategory: 'চিকিৎসা',
+      person: 'Tanvir',
+      isHousehold: true,
+      amount: 400,
+      date: '2026-12-10',
+      note: 'ওষুধ',
+      createdAt: 3,
+    },
+    {
+      id: 'hh-month',
+      kind: 'expense',
+      title: 'সংসার খরচ (তানভীর) - বাসা ভাড়া',
+      category: 'সংসার খরচ',
+      householdCategory: 'বাসা ভাড়া',
+      person: 'Tanvir',
+      isHousehold: true,
+      amount: 5000,
+      date: '2026-12-02',
+      createdAt: 2,
+    },
+    {
+      id: 'hh-prev-year',
+      kind: 'expense',
+      title: 'সংসার খরচ (সালমা) - যাতায়াত',
+      category: 'সংসার খরচ',
+      householdCategory: 'যাতায়াত',
+      person: 'Salma',
+      isHousehold: true,
+      amount: 300,
+      date: '2025-11-20',
+      createdAt: 1,
+    },
+    {
+      id: 'biz-only',
+      kind: 'expense',
+      title: 'দোকানের খরচ',
+      category: 'দৈনিক খরচ',
+      amount: 200,
+      date: '2026-12-15',
+      createdAt: 5,
+    },
+  ];
+
+  const hhSummary = calculateHouseholdSummary(txs, '2026-12-15');
+  assert.equal(hhSummary.todayExpense, 600);
+  assert.equal(hhSummary.todayCount, 1);
+  assert.equal(hhSummary.weeklyExpense, 1000); // 12-10 + 12-15
+  assert.equal(hhSummary.weeklyCount, 2);
+  assert.equal(hhSummary.monthExpense, 6000);
+  assert.equal(hhSummary.monthCount, 3);
+  assert.equal(hhSummary.yearExpense, 6000);
+  assert.equal(hhSummary.yearCount, 3);
+  assert.equal(hhSummary.totalExpense, 6300);
+  assert.equal(hhSummary.totalCount, 4);
+
+  assert.equal(filterHouseholdTransactions(txs, '', 'all').length, 4);
+  assert.equal(filterHouseholdTransactions(txs, '', 'চিকিৎসা').map((t) => t.id).join(','), 'hh-week');
+  assert.equal(filterHouseholdTransactions(txs, 'কাঁচা বাজার', 'all').map((t) => t.id).join(','), 'hh-today');
+  assert.equal(filterHouseholdTransactions(txs, 'সালমা', 'all').map((t) => t.id).join(','), 'hh-prev-year');
+});
+
+test('inventory cash sale credits full sellingPrice to cashInHand while counting profit as income', () => {
+  const txs: TelecomTx[] = [
+    // Purchased 2 items at 300 each = 600 expense
+    {
+      id: 'inv-buy',
+      kind: 'expense',
+      title: 'Charger স্টক ক্রয় (2 পিস)',
+      category: 'স্টক ক্রয়',
+      amount: 600,
+      date: '2026-12-15',
+      createdAt: 1,
+    },
+    // Sold 2 items at 450 each = 900 total sellingPrice, 600 purchase cost -> 300 profit
+    {
+      id: 'inv-sell',
+      kind: 'income',
+      title: 'Charger বিক্রি (2 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 300,
+      sellingPrice: 900,
+      quantity: 2,
+      unitCost: 600,
+      date: '2026-12-15',
+      createdAt: 2,
+    },
+  ];
+
+  const summary = calculateTelecomSummary({
+    inventory: [],
+    transactions: txs,
+    bakiRecords: [],
+    loans: [],
+    savings: [],
+  });
+
+  assert.equal(summary.dailyIncome, 300); // Profit counted as income
+  assert.equal(summary.dailyExpense, 600);
+  // cashInHand = 900 (cash received from sale) - 600 (purchase cost) = +300 net cash
+  assert.equal(summary.cashInHand, 300);
+});
+
 

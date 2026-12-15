@@ -155,33 +155,7 @@ CREATE TABLE IF NOT EXISTS `bazarpay_sessions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 8. Personal Panel - Sources & Entries (/personal - সালমা ও তানভীর হিসাব)
--- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `personal_sources` (
-  `id` varchar(64) NOT NULL,
-  `name` varchar(255) NOT NULL,
-  `kind` varchar(32) NOT NULL DEFAULT 'business',
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `personal_ledger` (
-  `id` varchar(64) NOT NULL,
-  `type` varchar(32) NOT NULL,
-  `source_id` varchar(64) NOT NULL,
-  `person` varchar(64) NOT NULL,
-  `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
-  `category` varchar(255) DEFAULT NULL,
-  `entry_date` varchar(32) NOT NULL,
-  `note` text,
-  `created_at_ms` bigint(20) DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_personal_date` (`entry_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ----------------------------------------------------------------------------
--- 9. Tanvir Telecom (/telecom - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
+-- 8. Tanvir Telecom (/telecom - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `telecom_inventory` (
   `id` varchar(64) NOT NULL,

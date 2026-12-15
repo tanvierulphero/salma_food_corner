@@ -16,9 +16,8 @@
   RewriteRule ^(?:.*/)?api\.php$ api.php [QSA,L]
   RewriteRule ^uploads/ - [L]
 
-  # /admin, /personal ও /telecom এ গেলে যথাক্রমে admin.html, personal.html ও telecom.html ওপেন হবে
+  # /admin ও /telecom এ গেলে যথাক্রমে admin.html ও telecom.html ওপেন হবে
   RewriteRule ^admin/?$ admin.html [L]
-  RewriteRule ^personal/?$ personal.html [L]
   RewriteRule ^telecom/?$ telecom.html [L]
 
   # আসল ফাইল বা ফোল্ডার থাকলে সরাসরি সার্ভ করবে
