@@ -3,7 +3,7 @@
  * Dedicated for admin.html (Mobile-first, WebView & App wrapping ready)
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import { 
   ChefHat, TrendingUp, Utensils, BarChart2, FileText, Truck, Users, 
   Smartphone, Plus, Edit3, Trash2, CheckCircle2, AlertCircle, RefreshCw, 
@@ -20,12 +20,15 @@ import {
 import { 
   playAddToCartSound, playOrderSuccessSound, isSoundEnabled, setSoundEnabled 
 } from './utils/audioFeedback';
-import SmsMarketingPanel from './components/SmsMarketingPanel';
-import ShopLocationManager from './components/ShopLocationManager';
-import DueLedgerManager from './components/DueLedgerManager';
-import CategoryManagerModal from './components/CategoryManagerModal';
-import BazarPaySettingsManager from './components/BazarPaySettingsManager';
-import { AdminHouseholdExpenseManager } from './components/AdminHouseholdExpenseManager';
+
+const SmsMarketingPanel = lazy(() => import('./components/SmsMarketingPanel'));
+const ShopLocationManager = lazy(() => import('./components/ShopLocationManager'));
+const DueLedgerManager = lazy(() => import('./components/DueLedgerManager'));
+const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModal'));
+const BazarPaySettingsManager = lazy(() => import('./components/BazarPaySettingsManager'));
+const AdminHouseholdExpenseManager = lazy(() =>
+  import('./components/AdminHouseholdExpenseManager').then((m) => ({ default: m.AdminHouseholdExpenseManager }))
+);
 import { formatDateDMY, formatMonthMY, getCurrentTime12h } from './utils/dateFormatter';
 import {
   ADMIN_HOUSEHOLD_CATEGORIES,
@@ -818,40 +821,91 @@ export default function AdminApp() {
     }
   };
 
-  // Calculations
-  const todayEntries = ledger.filter(l => l.date === todayStr);
-  const todayIncome = todayEntries.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
-  const todayExpense = todayEntries.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
-
-  const totalIncome = ledger.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
-  const totalExpense = ledger.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
-  const totalBusinessExpense = ledger
-    .filter(l => l.type === 'expense' && !isAdminHouseholdEntry(l))
-    .reduce((s, i) => s + i.amount, 0);
-  const totalHouseholdExpense = ledger
-    .filter(l => l.type === 'expense' && isAdminHouseholdEntry(l))
-    .reduce((s, i) => s + i.amount, 0);
-  const netBalance = totalIncome - totalExpense;
-
-  // 1 Month Data for Dashboard Marked Cards
+  // Calculations (single-pass memoized over ledger & orders)
   const currentMonthStr = todayStr.substring(0, 7); // 'YYYY-MM'
-  const monthEntries = ledger.filter(l => l.date && l.date.startsWith(currentMonthStr));
-  const monthIncome = monthEntries.filter(l => l.type === 'income').reduce((s, i) => s + i.amount, 0);
-  const monthExpense = monthEntries.filter(l => l.type === 'expense').reduce((s, i) => s + i.amount, 0);
-  const monthBusinessExpense = monthEntries
-    .filter(l => l.type === 'expense' && !isAdminHouseholdEntry(l))
-    .reduce((s, i) => s + i.amount, 0);
-  const monthHouseholdExpense = monthEntries
-    .filter(l => l.type === 'expense' && isAdminHouseholdEntry(l))
-    .reduce((s, i) => s + i.amount, 0);
-  const monthNetBalance = monthIncome - monthExpense;
-  const monthOrders = orders.filter(o => (o.date || '').startsWith(currentMonthStr));
-  const salmaSummary = calculateSalmaHouseholdSummary(ledger, todayStr);
-  const filteredLedger = ledger.filter(entry => {
-    if (ledgerFilter === 'business') return !isAdminHouseholdEntry(entry);
-    if (ledgerFilter === 'household') return isAdminHouseholdEntry(entry);
-    return true;
-  });
+  const ledgerMetrics = useMemo(() => {
+    let todayIncomeSum = 0;
+    let todayExpenseSum = 0;
+    let totalIncomeSum = 0;
+    let totalExpenseSum = 0;
+    let totalBusinessExpSum = 0;
+    let totalHouseholdExpSum = 0;
+    let monthIncomeSum = 0;
+    let monthExpenseSum = 0;
+    let monthBusinessExpSum = 0;
+    let monthHouseholdExpSum = 0;
+
+    for (let i = 0; i < ledger.length; i++) {
+      const l = ledger[i];
+      const amt = Number(l.amount) || 0;
+      const isToday = l.date === todayStr;
+      const isMonth = Boolean(l.date && l.date.startsWith(currentMonthStr));
+      if (l.type === 'income') {
+        totalIncomeSum += amt;
+        if (isToday) todayIncomeSum += amt;
+        if (isMonth) monthIncomeSum += amt;
+      } else {
+        const isHh = isAdminHouseholdEntry(l);
+        totalExpenseSum += amt;
+        if (isHh) totalHouseholdExpSum += amt;
+        else totalBusinessExpSum += amt;
+        if (isToday) todayExpenseSum += amt;
+        if (isMonth) {
+          monthExpenseSum += amt;
+          if (isHh) monthHouseholdExpSum += amt;
+          else monthBusinessExpSum += amt;
+        }
+      }
+    }
+
+    return {
+      todayIncome: todayIncomeSum,
+      todayExpense: todayExpenseSum,
+      totalIncome: totalIncomeSum,
+      totalExpense: totalExpenseSum,
+      totalBusinessExpense: totalBusinessExpSum,
+      totalHouseholdExpense: totalHouseholdExpSum,
+      netBalance: totalIncomeSum - totalExpenseSum,
+      monthIncome: monthIncomeSum,
+      monthExpense: monthExpenseSum,
+      monthBusinessExpense: monthBusinessExpSum,
+      monthHouseholdExpense: monthHouseholdExpSum,
+      monthNetBalance: monthIncomeSum - monthExpenseSum,
+    };
+  }, [ledger, todayStr, currentMonthStr]);
+
+  const {
+    todayIncome,
+    todayExpense,
+    totalIncome,
+    totalExpense,
+    totalBusinessExpense,
+    totalHouseholdExpense,
+    netBalance,
+    monthIncome,
+    monthExpense,
+    monthBusinessExpense,
+    monthHouseholdExpense,
+    monthNetBalance,
+  } = ledgerMetrics;
+
+  const monthOrders = useMemo(
+    () => orders.filter(o => (o.date || '').startsWith(currentMonthStr)),
+    [orders, currentMonthStr]
+  );
+  const salmaSummary = useMemo(
+    () => calculateSalmaHouseholdSummary(ledger, todayStr),
+    [ledger, todayStr]
+  );
+  const filteredLedger = useMemo(
+    () =>
+      ledger.filter(entry => {
+        if (ledgerFilter === 'business') return !isAdminHouseholdEntry(entry);
+        if (ledgerFilter === 'household') return isAdminHouseholdEntry(entry);
+        return true;
+      }),
+    [ledger, ledgerFilter]
+  );
 
   // -------------------------------------------------------------
   // ORDERS MANAGEMENT (স্ট্যাটাস, এডিট ও ডিলেট)
@@ -1011,7 +1065,10 @@ export default function AdminApp() {
     }
   };
 
-  const filteredOrders = orders.filter(o => orderFilter === 'All' || o.status === orderFilter);
+  const filteredOrders = useMemo(
+    () => orders.filter(o => orderFilter === 'All' || o.status === orderFilter),
+    [orders, orderFilter]
+  );
 
   // -------------------------------------------------------------
   // FINANCIAL REPORTS
@@ -1023,27 +1080,38 @@ export default function AdminApp() {
   const [reportMonth, setReportMonth] = useState<string>(currentMonth);
   const [reportYear, setReportYear] = useState<string>(currentYear);
 
-  const availableReportYears = Array.from(
-    new Set([
-      ...getAvailableReportYears(ledger, currentYear, 5, 1),
-      reportMonth.slice(0, 4),
-      reportYear
-    ])
-  ).sort((a, b) => b.localeCompare(a));
+  const availableReportYears = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...getAvailableReportYears(ledger, currentYear, 5, 1),
+          reportMonth.slice(0, 4),
+          reportYear
+        ])
+      ).sort((a, b) => b.localeCompare(a)),
+    [ledger, currentYear, reportMonth, reportYear]
+  );
 
-  const periodReport = buildAdminPeriodReport({
-    entries: ledger,
-    period: reportPeriod,
-    selectedDate: reportDate,
-    selectedMonth: reportMonth,
-    selectedYear: reportYear
-  });
+  const periodReport = useMemo(
+    () =>
+      buildAdminPeriodReport({
+        entries: ledger,
+        period: reportPeriod,
+        selectedDate: reportDate,
+        selectedMonth: reportMonth,
+        selectedYear: reportYear
+      }),
+    [ledger, reportPeriod, reportDate, reportMonth, reportYear]
+  );
 
   const reportEntries = periodReport.filteredEntries;
   const repIncome = periodReport.totalIncome;
   const repExpense = periodReport.totalExpense;
   const repProfit = periodReport.netProfit;
-  const repExpenseSplit = calculatePeriodExpenseSplit(reportEntries);
+  const repExpenseSplit = useMemo(
+    () => calculatePeriodExpenseSplit(reportEntries),
+    [reportEntries]
+  );
 
   // -------------------------------------------------------------
   // BULK SMS MARKETING
@@ -1068,15 +1136,17 @@ export default function AdminApp() {
   };
 
   // Filtered menu
-  const normalizedMenuSearch = String(menuSearch || '').toLowerCase();
-  const filteredMenu = (Array.isArray(menuItems) ? menuItems : []).filter(item => {
-    if (!item) return false;
-    const matchCat = menuCategoryFilter === 'all' || item.category === menuCategoryFilter;
-    const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
-    const en = String(item.nameEn || '').toLowerCase();
-    const matchSearch = bn.includes(normalizedMenuSearch) || en.includes(normalizedMenuSearch);
-    return matchCat && matchSearch;
-  });
+  const filteredMenu = useMemo(() => {
+    const normalizedMenuSearch = String(menuSearch || '').toLowerCase();
+    return (Array.isArray(menuItems) ? menuItems : []).filter(item => {
+      if (!item) return false;
+      const matchCat = menuCategoryFilter === 'all' || item.category === menuCategoryFilter;
+      const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
+      const en = String(item.nameEn || '').toLowerCase();
+      const matchSearch = bn.includes(normalizedMenuSearch) || en.includes(normalizedMenuSearch);
+      return matchCat && matchSearch;
+    });
+  }, [menuItems, menuCategoryFilter, menuSearch]);
 
   // -------------------------------------------------------------
   // PIN LOCK SCREEN (If not authenticated)
@@ -1939,15 +2009,17 @@ export default function AdminApp() {
         {/* TAB: DUE LEDGER (বাকি খাতা ও দেনা-পাওনা খতিয়ান)                 */}
         {/* ============================================================== */}
         {activeTab === 'due' && (
-          <DueLedgerManager
-            ledger={ledger}
-            setLedger={setLedger}
-            orders={orders}
-            setOrders={setOrders}
-            customers={customers}
-            setCustomers={setCustomers}
-            soundOn={soundOn}
-          />
+          <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+            <DueLedgerManager
+              ledger={ledger}
+              setLedger={setLedger}
+              orders={orders}
+              setOrders={setOrders}
+              customers={customers}
+              setCustomers={setCustomers}
+              soundOn={soundOn}
+            />
+          </Suspense>
         )}
 
         {/* ============================================================== */}
@@ -1967,13 +2039,15 @@ export default function AdminApp() {
                 </button>
               </div>
             )}
-            <AdminHouseholdExpenseManager
-              todayStr={todayStr}
-              ledger={ledger}
-              onAddHousehold={handleOpenAddHousehold}
-              onEditHousehold={handleOpenEditHousehold}
-              onDeleteHousehold={handleDeleteHousehold}
-            />
+            <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+              <AdminHouseholdExpenseManager
+                todayStr={todayStr}
+                ledger={ledger}
+                onAddHousehold={handleOpenAddHousehold}
+                onEditHousehold={handleOpenEditHousehold}
+                onDeleteHousehold={handleDeleteHousehold}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -2631,28 +2705,34 @@ export default function AdminApp() {
         {/* TAB 7: BULK SMS MARKETING                                      */}
         {/* ============================================================== */}
         {activeTab === 'marketing' && (
-          <SmsMarketingPanel 
-            customers={customers}
-            soundOn={soundOn}
-            activeOffer={activeOffer}
-            onOfferUpdate={setActiveOffer}
-          />
+          <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+            <SmsMarketingPanel 
+              customers={customers}
+              soundOn={soundOn}
+              activeOffer={activeOffer}
+              onOfferUpdate={setActiveOffer}
+            />
+          </Suspense>
         )}
 
         {/* ============================================================== */}
         {/* TAB 8: SHOP LOCATION & 1 KM FREE DELIVERY ZONE SETTINGS       */}
         {/* ============================================================== */}
         {activeTab === 'location' && (
-          <ShopLocationManager 
-            soundOn={soundOn}
-          />
+          <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+            <ShopLocationManager 
+              soundOn={soundOn}
+            />
+          </Suspense>
         )}
 
         {/* ============================================================== */}
         {/* TAB 9: BAZARPAY & OFFICIAL BANGLA QR SETTINGS                  */}
         {/* ============================================================== */}
         {activeTab === 'bazarpay' && (
-          <BazarPaySettingsManager />
+          <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+            <BazarPaySettingsManager />
+          </Suspense>
         )}
 
       </main>
@@ -2980,13 +3060,17 @@ export default function AdminApp() {
       {/* ============================================================== */}
       {/* MODAL: CATEGORY MANAGER (ADD, EDIT, DELETE CATEGORIES)         */}
       {/* ============================================================== */}
-      <CategoryManagerModal
-        isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
-        categories={menuCategories}
-        menuItems={menuItems}
-        onSaveCategories={handleSaveCategories}
-      />
+      {isCategoryModalOpen && (
+        <Suspense fallback={null}>
+          <CategoryManagerModal
+            isOpen={isCategoryModalOpen}
+            onClose={() => setIsCategoryModalOpen(false)}
+            categories={menuCategories}
+            menuItems={menuItems}
+            onSaveCategories={handleSaveCategories}
+          />
+        </Suspense>
+      )}
 
       {/* ============================================================== */}
       {/* MODAL: KOT / ORDER RECEIPT PRINT MODAL                          */}

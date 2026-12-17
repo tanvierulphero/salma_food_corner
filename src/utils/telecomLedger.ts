@@ -51,7 +51,6 @@ export interface TelecomTx {
   person?: 'Tanvir' | 'Salma';
   isHousehold?: boolean;
   householdCategory?: string;
-  personalEntryId?: string;
   quantity?: number;
   unitCost?: number;
   inventoryId?: string;

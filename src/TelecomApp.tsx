@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -68,14 +68,31 @@ import {
   type TelecomToolItem,
 } from './utils/telecomLedger';
 import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
-import { TelecomLedgerTab } from './components/telecom/TelecomLedgerTab';
-import { TelecomInventoryTab } from './components/telecom/TelecomInventoryTab';
-import { TelecomBakiLoanTab } from './components/telecom/TelecomBakiLoanTab';
-import { TelecomSavingsTab } from './components/telecom/TelecomSavingsTab';
-import { TelecomLossTab } from './components/telecom/TelecomLossTab';
-import { TelecomReportsTab } from './components/telecom/TelecomReportsTab';
-import { TelecomToolsTab } from './components/telecom/TelecomToolsTab';
-import { TelecomHouseholdTab } from './components/telecom/TelecomHouseholdTab';
+
+const TelecomLedgerTab = lazy(() =>
+  import('./components/telecom/TelecomLedgerTab').then((m) => ({ default: m.TelecomLedgerTab }))
+);
+const TelecomInventoryTab = lazy(() =>
+  import('./components/telecom/TelecomInventoryTab').then((m) => ({ default: m.TelecomInventoryTab }))
+);
+const TelecomBakiLoanTab = lazy(() =>
+  import('./components/telecom/TelecomBakiLoanTab').then((m) => ({ default: m.TelecomBakiLoanTab }))
+);
+const TelecomSavingsTab = lazy(() =>
+  import('./components/telecom/TelecomSavingsTab').then((m) => ({ default: m.TelecomSavingsTab }))
+);
+const TelecomLossTab = lazy(() =>
+  import('./components/telecom/TelecomLossTab').then((m) => ({ default: m.TelecomLossTab }))
+);
+const TelecomReportsTab = lazy(() =>
+  import('./components/telecom/TelecomReportsTab').then((m) => ({ default: m.TelecomReportsTab }))
+);
+const TelecomToolsTab = lazy(() =>
+  import('./components/telecom/TelecomToolsTab').then((m) => ({ default: m.TelecomToolsTab }))
+);
+const TelecomHouseholdTab = lazy(() =>
+  import('./components/telecom/TelecomHouseholdTab').then((m) => ({ default: m.TelecomHouseholdTab }))
+);
 
 const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
 const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
@@ -166,7 +183,6 @@ export default function TelecomApp() {
 
   useEffect(() => {
     localStorage.setItem(TELECOM_TOOLS_KEY, JSON.stringify(tools));
-    saveToCpanelDb(TELECOM_TOOLS_KEY, tools);
   }, [tools]);
 
   useEffect(() => {
@@ -184,37 +200,30 @@ export default function TelecomApp() {
 
   useEffect(() => {
     localStorage.setItem(TELECOM_INVENTORY_KEY, JSON.stringify(inventory));
-    saveToCpanelDb(TELECOM_INVENTORY_KEY, inventory);
   }, [inventory]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_TX_KEY, JSON.stringify(transactions));
-    saveToCpanelDb(TELECOM_TX_KEY, transactions);
   }, [transactions]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_BAKI_KEY, JSON.stringify(bakiRecords));
-    saveToCpanelDb(TELECOM_BAKI_KEY, bakiRecords);
   }, [bakiRecords]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_LOANS_KEY, JSON.stringify(loans));
-    saveToCpanelDb(TELECOM_LOANS_KEY, loans);
   }, [loans]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_SAVINGS_KEY, JSON.stringify(savings));
-    saveToCpanelDb(TELECOM_SAVINGS_KEY, savings);
   }, [savings]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_SAVINGS_FUNDS_KEY, JSON.stringify(savingsFunds));
-    saveToCpanelDb(TELECOM_SAVINGS_FUNDS_KEY, savingsFunds);
   }, [savingsFunds]);
 
   useEffect(() => {
     localStorage.setItem(TELECOM_LOSSES_KEY, JSON.stringify(losses));
-    saveToCpanelDb(TELECOM_LOSSES_KEY, losses);
   }, [losses]);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
@@ -1483,135 +1492,143 @@ export default function TelecomApp() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 py-5">
-        {activeTab === 'dashboard' && (
-          <TelecomDashboardTab
-            summary={summary}
-            monthlySummary={monthlySummary}
-            todaySummary={todaySummary}
-            currentMonthPrefix={currentMonthPrefix}
-            recentTransactions={currentMonthTransactions}
-            onQuickAction={handleQuickAction}
-            onNavigateTab={setActiveTab}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-500">
+              লোড হচ্ছে...
+            </div>
+          }
+        >
+          {activeTab === 'dashboard' && (
+            <TelecomDashboardTab
+              summary={summary}
+              monthlySummary={monthlySummary}
+              todaySummary={todaySummary}
+              currentMonthPrefix={currentMonthPrefix}
+              recentTransactions={currentMonthTransactions}
+              onQuickAction={handleQuickAction}
+              onNavigateTab={setActiveTab}
+            />
+          )}
 
-        {activeTab === 'ledger' && (
-          <TelecomLedgerTab
-            transactions={transactions}
-            onAddNew={(kind) => openTxModal(kind)}
-            onEdit={(tx) => (isHouseholdTx(tx) ? openHouseholdModal(tx) : openTxModal(tx.kind, tx))}
-            onDelete={(id) => {
-              setTransactions((prev) => prev.filter((t) => t.id !== id));
-              showToast('লেনদেন মুছে ফেলা হয়েছে।');
-            }}
-          />
-        )}
+          {activeTab === 'ledger' && (
+            <TelecomLedgerTab
+              transactions={transactions}
+              onAddNew={(kind) => openTxModal(kind)}
+              onEdit={(tx) => (isHouseholdTx(tx) ? openHouseholdModal(tx) : openTxModal(tx.kind, tx))}
+              onDelete={(id) => {
+                setTransactions((prev) => prev.filter((t) => t.id !== id));
+                showToast('লেনদেন মুছে ফেলা হয়েছে।');
+              }}
+            />
+          )}
 
-        {activeTab === 'inventory' && (
-          <TelecomInventoryTab
-            inventory={inventory}
-            soldProductIds={soldProductIds}
-            onAddProduct={() => openProductModal()}
-            onEditProduct={(item) => openProductModal(item)}
-            onDeleteProduct={(id) => {
-              const target = inventory.find((i) => i.id === id);
-              const check = canDeleteInventoryItem(target, transactions, bakiRecords);
-              if (!check.ok) {
-                showToast(
-                  check.error || 'বিক্রয় হওয়া পণ্য ডিলিট করা যাবে না।',
-                  'error'
-                );
-                return;
-              }
-              setInventory((prev) => prev.filter((i) => i.id !== id));
-              showToast('পণ্য মুছে ফেলা হয়েছে।');
-            }}
-            onRestockProduct={handleRestockProduct}
-            onSellProduct={openSellModal}
-          />
-        )}
+          {activeTab === 'inventory' && (
+            <TelecomInventoryTab
+              inventory={inventory}
+              soldProductIds={soldProductIds}
+              onAddProduct={() => openProductModal()}
+              onEditProduct={(item) => openProductModal(item)}
+              onDeleteProduct={(id) => {
+                const target = inventory.find((i) => i.id === id);
+                const check = canDeleteInventoryItem(target, transactions, bakiRecords);
+                if (!check.ok) {
+                  showToast(
+                    check.error || 'বিক্রয় হওয়া পণ্য ডিলিট করা যাবে না।',
+                    'error'
+                  );
+                  return;
+                }
+                setInventory((prev) => prev.filter((i) => i.id !== id));
+                showToast('পণ্য মুছে ফেলা হয়েছে।');
+              }}
+              onRestockProduct={handleRestockProduct}
+              onSellProduct={openSellModal}
+            />
+          )}
 
-        {activeTab === 'baki_loan' && (
-          <TelecomBakiLoanTab
-            todayStr={todayStr}
-            bakiRecords={bakiRecords}
-            loans={loans}
-            selectedCustomerId={selectedCustomerId}
-            onSelectCustomer={setSelectedCustomerId}
-            onOpenCreateCustomer={() => setBakiModalOpen(true)}
-            onUpdateCustomer={handleUpdateCustomer}
-            onDeleteCustomer={handleDeleteCustomer}
-            onAddCustomerEntry={handleAddCustomerEntry}
-            onUpdateCustomerEntry={handleUpdateCustomerEntry}
-            onDeleteCustomerEntry={handleDeleteCustomerEntry}
-            onAddLoan={() => setLoanModalOpen(true)}
-            onRepayLoan={handleRepayLoan}
-            onUpdateLoanDueDate={handleUpdateLoanDueDate}
-            onDeleteLoan={(id) => {
-              setLoans((prev) => prev.filter((l) => l.id !== id));
-              showToast('লোন রেকর্ড মুছে ফেলা হয়েছে।');
-            }}
-          />
-        )}
+          {activeTab === 'baki_loan' && (
+            <TelecomBakiLoanTab
+              todayStr={todayStr}
+              bakiRecords={bakiRecords}
+              loans={loans}
+              selectedCustomerId={selectedCustomerId}
+              onSelectCustomer={setSelectedCustomerId}
+              onOpenCreateCustomer={() => setBakiModalOpen(true)}
+              onUpdateCustomer={handleUpdateCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
+              onAddCustomerEntry={handleAddCustomerEntry}
+              onUpdateCustomerEntry={handleUpdateCustomerEntry}
+              onDeleteCustomerEntry={handleDeleteCustomerEntry}
+              onAddLoan={() => setLoanModalOpen(true)}
+              onRepayLoan={handleRepayLoan}
+              onUpdateLoanDueDate={handleUpdateLoanDueDate}
+              onDeleteLoan={(id) => {
+                setLoans((prev) => prev.filter((l) => l.id !== id));
+                showToast('লোন রেকর্ড মুছে ফেলা হয়েছে।');
+              }}
+            />
+          )}
 
-        {activeTab === 'savings' && (
-          <TelecomSavingsTab
-            savings={savings}
-            savingsFunds={savingsFunds}
-            onAddSavings={(action, defaultFundName) => openSavingsModal(action, defaultFundName)}
-            onCreateFund={handleCreateSavingsFund}
-            onDeleteFund={handleDeleteSavingsFund}
-            onDeleteSavings={(id) => {
-              setSavings((prev) => prev.filter((s) => s.id !== id));
-              showToast('সঞ্চয় রেকর্ড মুছে ফেলা হয়েছে।');
-            }}
-          />
-        )}
+          {activeTab === 'savings' && (
+            <TelecomSavingsTab
+              savings={savings}
+              savingsFunds={savingsFunds}
+              onAddSavings={(action, defaultFundName) => openSavingsModal(action, defaultFundName)}
+              onCreateFund={handleCreateSavingsFund}
+              onDeleteFund={handleDeleteSavingsFund}
+              onDeleteSavings={(id) => {
+                setSavings((prev) => prev.filter((s) => s.id !== id));
+                showToast('সঞ্চয় রেকর্ড মুছে ফেলা হয়েছে।');
+              }}
+            />
+          )}
 
-        {activeTab === 'loss' && (
-          <TelecomLossTab
-            todayStr={todayStr}
-            losses={losses}
-            onAddLoss={() => openLossModal()}
-            onEditLoss={(item) => openLossModal(item)}
-            onDeleteLoss={(id) => {
-              setLosses((prev) => prev.filter((l) => l.id !== id));
-              showToast('আর্থিক ক্ষতির এন্ট্রি মুছে ফেলা হয়েছে।');
-            }}
-          />
-        )}
+          {activeTab === 'loss' && (
+            <TelecomLossTab
+              todayStr={todayStr}
+              losses={losses}
+              onAddLoss={() => openLossModal()}
+              onEditLoss={(item) => openLossModal(item)}
+              onDeleteLoss={(id) => {
+                setLosses((prev) => prev.filter((l) => l.id !== id));
+                showToast('আর্থিক ক্ষতির এন্ট্রি মুছে ফেলা হয়েছে।');
+              }}
+            />
+          )}
 
-        {activeTab === 'reports' && (
-          <TelecomReportsTab
-            todayStr={todayStr}
-            transactions={transactions}
-            bakiRecords={bakiRecords}
-            loans={loans}
-            savings={savings}
-            losses={losses}
-          />
-        )}
+          {activeTab === 'reports' && (
+            <TelecomReportsTab
+              todayStr={todayStr}
+              transactions={transactions}
+              bakiRecords={bakiRecords}
+              loans={loans}
+              savings={savings}
+              losses={losses}
+            />
+          )}
 
-        {activeTab === 'tools' && (
-          <TelecomToolsTab
-            todayStr={todayStr}
-            tools={tools}
-            transactions={transactions}
-            onOpenAddTool={handleOpenAddTool}
-            onQuickToolIncome={(toolName) => openTxModal('tools_income', undefined, toolName)}
-            onDeleteTool={handleDeleteTool}
-          />
-        )}
+          {activeTab === 'tools' && (
+            <TelecomToolsTab
+              todayStr={todayStr}
+              tools={tools}
+              transactions={transactions}
+              onOpenAddTool={handleOpenAddTool}
+              onQuickToolIncome={(toolName) => openTxModal('tools_income', undefined, toolName)}
+              onDeleteTool={handleDeleteTool}
+            />
+          )}
 
-        {activeTab === 'household' && (
-          <TelecomHouseholdTab
-            todayStr={todayStr}
-            transactions={transactions}
-            onAddHousehold={() => openHouseholdModal()}
-            onEditHousehold={(tx) => openHouseholdModal(tx)}
-            onDeleteHousehold={handleDeleteHousehold}
-          />
-        )}
+          {activeTab === 'household' && (
+            <TelecomHouseholdTab
+              todayStr={todayStr}
+              transactions={transactions}
+              onAddHousehold={() => openHouseholdModal()}
+              onEditHousehold={(tx) => openHouseholdModal(tx)}
+              onDeleteHousehold={handleDeleteHousehold}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Mobile Fixed Bottom Navigation (Thumb Zone <= 64px height) */}

@@ -537,7 +537,8 @@ async function setupServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(appRoot, 'dist');
-    app.use(express.static(distPath));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '365d', immutable: true }));
+    app.use(express.static(distPath, { maxAge: 0 }));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

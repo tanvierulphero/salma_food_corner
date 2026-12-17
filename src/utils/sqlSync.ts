@@ -60,6 +60,8 @@ const inFlightSaves = new Map<string, number>();
 const lastLocalSaveTime = new Map<string, number>();
 const lastSentPayload = new Map<string, string>();
 let lastGlobalSaveTime = 0;
+let pullInFlight: Promise<void> | null = null;
+let lastPullAt = 0;
 
 function readNativeRaw(key: string): string | null {
   try {
@@ -250,6 +252,8 @@ export async function saveToCpanelDb(key: string, value: any): Promise<void> {
 
   if (prevValue !== strValue) {
     dispatchLocalSyncEvent(key, strValue);
+  } else if (lastSentPayload.get(key) === strValue) {
+    return;
   }
 
   await sendSaveRequest(key, strValue, true);
@@ -571,6 +575,9 @@ export async function setupMysqlDatabase(config: {
 }
 
 export async function pullFromServer(isInitialBoot = false): Promise<void> {
+  if (pullInFlight) {
+    return pullInFlight;
+  }
   // Do not pull while any save request is in flight or within 6 seconds of a local save
   if (!isInitialBoot) {
     if (inFlightSaves.size > 0 || Date.now() - lastGlobalSaveTime < 6000) {
@@ -578,35 +585,51 @@ export async function pullFromServer(isInitialBoot = false): Promise<void> {
     }
   }
 
-  const pullStartedAt = Date.now();
+  const runPull = async () => {
+    const pullStartedAt = Date.now();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), isInitialBoot ? 2000 : 5000)
+      : null;
 
-  try {
-    const res = await fetch(getApiUrl('load'), {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-        'Cache-Control': 'no-cache'
-      },
-      cache: 'no-store'
-    });
+    try {
+      const res = await fetch(getApiUrl('load'), {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Cache-Control': 'no-cache'
+        },
+        cache: 'no-store',
+        signal: controller?.signal
+      });
+      if (timeoutId) clearTimeout(timeoutId);
 
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/json')) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) return;
 
-    const result = await res.json();
-    if (!result) return;
+      const result = await res.json();
+      if (!result) return;
 
-    // If a save occurred while this load request was in flight, abort applying stale server data
-    if (!isInitialBoot && (inFlightSaves.size > 0 || lastGlobalSaveTime >= pullStartedAt)) {
-      return;
-    }
+      // If a save occurred while this load request was in flight, abort applying stale server data
+      if (!isInitialBoot && (inFlightSaves.size > 0 || lastGlobalSaveTime >= pullStartedAt)) {
+        return;
+      }
 
-    dbStatusInfo = {
-      mysqlConnected: Boolean(result.mysqlConnected),
-      dbName: result.dbName || null,
-      mysqlError: result.mysqlError || null
-    };
-    notifyStatusListeners();
+      const nextConnected = Boolean(result.mysqlConnected);
+      const nextDbName = result.dbName || null;
+      const nextError = result.mysqlError || null;
+      if (
+        dbStatusInfo.mysqlConnected !== nextConnected ||
+        dbStatusInfo.dbName !== nextDbName ||
+        dbStatusInfo.mysqlError !== nextError
+      ) {
+        dbStatusInfo = {
+          mysqlConnected: nextConnected,
+          dbName: nextDbName,
+          mysqlError: nextError
+        };
+        notifyStatusListeners();
+      }
 
     const serverData: Record<string, any> =
       result.data && typeof result.data === 'object' ? result.data : {};
@@ -682,12 +705,21 @@ export async function pullFromServer(isInitialBoot = false): Promise<void> {
       isRemoteApplying = false;
     }
 
-    for (const item of keysToPush) {
-      await sendSaveRequest(item.key, item.val, true);
+      for (const item of keysToPush) {
+        await sendSaveRequest(item.key, item.val, true);
+      }
+      lastPullAt = Date.now();
+    } catch {
+      // Ignore transient network errors or boot timeout
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-  } catch {
-    // Ignore transient network errors
-  }
+  };
+
+  pullInFlight = runPull().finally(() => {
+    pullInFlight = null;
+  });
+  return pullInFlight;
 }
 
 /**
@@ -1017,11 +1049,14 @@ export async function initSqlDatabaseSync(): Promise<void> {
     pullFromServer(false);
   }, 1500);
 
-  // Keep all tabs/devices synced with cPanel server (guarded against overwriting recent saves)
+  // Keep all tabs/devices synced with cPanel server (skip background polls when tab is hidden)
   window.addEventListener('focus', () => {
-    pullFromServer(false);
+    if (Date.now() - lastPullAt > 4000) {
+      pullFromServer(false);
+    }
   });
   setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     pullFromServer(false);
-  }, 6000);
+  }, 10000);
 }

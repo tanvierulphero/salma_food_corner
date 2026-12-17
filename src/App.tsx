@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Utensils, ShoppingBag, Truck, Award, DollarSign, Settings, 
   MessageSquare, Search, Star, Plus, Minus, Trash2, CheckCircle2, 
@@ -14,7 +14,6 @@ import {
   Receipt, Edit3, Save, MapPin, Hash, CreditCard, Navigation, Compass, Crosshair, Info,
   Volume2, VolumeX, Upload, Copy
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { 
   playAddToCartSound, 
   playOrderSuccessSound, 
@@ -22,13 +21,14 @@ import {
   isSoundEnabled, 
   setSoundEnabled 
 } from './utils/audioFeedback';
-import SmsMarketingPanel from './components/SmsMarketingPanel';
-import ShopLocationManager from './components/ShopLocationManager';
-import BazarPayCheckoutPage from './components/BazarPayCheckoutPage';
-import BazarPayAutoCheckoutModal from './components/BazarPayAutoCheckoutModal';
-import BanglaQrCard from './components/BanglaQrCard';
 import { ShopLocationConfig, DEFAULT_SHOP_LOCATION, MenuCategory, DEFAULT_MENU_CATEGORIES } from './types';
-import CategoryManagerModal from './components/CategoryManagerModal';
+
+const SmsMarketingPanel = lazy(() => import('./components/SmsMarketingPanel'));
+const ShopLocationManager = lazy(() => import('./components/ShopLocationManager'));
+const BazarPayCheckoutPage = lazy(() => import('./components/BazarPayCheckoutPage'));
+const BazarPayAutoCheckoutModal = lazy(() => import('./components/BazarPayAutoCheckoutModal'));
+const BanglaQrCard = lazy(() => import('./components/BanglaQrCard'));
+const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModal'));
 import { uploadFoodImageToCpanel, saveToCpanelDb, normalizeBdPhone, findCustomerByPhone, pullFromServer, getCustomerDueOrAdvanceBalance, getCustomerTransactions } from './utils/sqlSync';
 import { formatDateDMY, getCurrentTime12h } from './utils/dateFormatter';
 import { buildAdminPeriodReport, getAvailableReportYears, getBengaliMonthName, MONTH_OPTIONS_BN } from './utils/adminReports';
@@ -1100,8 +1100,8 @@ export default function App() {
     setCart(prev => removeCartItem(prev, id));
   };
 
-  const subtotal = calculateCartSubtotal(cart);
-  const totalCartQuantity = countCartItems(cart);
+  const subtotal = useMemo(() => calculateCartSubtotal(cart), [cart]);
+  const totalCartQuantity = useMemo(() => countCartItems(cart), [cart]);
   // 1km Local Service Area Check (No delivery charge anywhere)
   const safeCheckoutAddress = String(checkoutForm.address || '').toLowerCase();
   const isAddressInFreeZone = (shopLocation.nearbyAreas || []).some(area => 
@@ -1604,70 +1604,100 @@ export default function App() {
     }
   };
 
-  // Calculations for Reports
-  const totalIncome = ledger.filter(l => l.type === 'income').reduce((sum, l) => sum + l.amount, 0);
-  const totalExpense = ledger.filter(l => l.type === 'expense').reduce((sum, l) => sum + l.amount, 0);
-
-  const todayIncome = ledger.filter(l => l.type === 'income' && l.date === todayStr).reduce((sum, l) => sum + l.amount, 0);
-  const todayExpense = ledger.filter(l => l.type === 'expense' && l.date === todayStr).reduce((sum, l) => sum + l.amount, 0);
+  // Calculations for Reports (single-pass + memoized)
+  const { totalIncome, totalExpense, todayIncome, todayExpense } = useMemo(() => {
+    let tInc = 0;
+    let tExp = 0;
+    let dInc = 0;
+    let dExp = 0;
+    for (let i = 0; i < ledger.length; i++) {
+      const l = ledger[i];
+      const amt = Number(l.amount) || 0;
+      if (l.type === 'income') {
+        tInc += amt;
+        if (l.date === todayStr) dInc += amt;
+      } else {
+        tExp += amt;
+        if (l.date === todayStr) dExp += amt;
+      }
+    }
+    return { totalIncome: tInc, totalExpense: tExp, todayIncome: dInc, todayExpense: dExp };
+  }, [ledger, todayStr]);
 
   const currentMonthPrefix = todayStr.substring(0, 7);
   const currentYearPrefix = todayStr.substring(0, 4);
   const [selectedAppReportMonth, setSelectedAppReportMonth] = useState<string>(currentMonthPrefix);
   const [selectedAppReportYear, setSelectedAppReportYear] = useState<string>(currentYearPrefix);
 
-  const appReportYears = Array.from(
-    new Set([
-      ...getAvailableReportYears(ledger, currentYearPrefix, 5, 1),
-      selectedAppReportMonth.slice(0, 4),
-      selectedAppReportYear
-    ])
-  ).sort((a, b) => b.localeCompare(a));
+  const appReportYears = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...getAvailableReportYears(ledger, currentYearPrefix, 5, 1),
+          selectedAppReportMonth.slice(0, 4),
+          selectedAppReportYear
+        ])
+      ).sort((a, b) => b.localeCompare(a)),
+    [ledger, currentYearPrefix, selectedAppReportMonth, selectedAppReportYear]
+  );
 
-  const appMonthlyReport = buildAdminPeriodReport({
-    entries: ledger,
-    period: 'monthly',
-    selectedDate: todayStr,
-    selectedMonth: selectedAppReportMonth,
-    selectedYear: selectedAppReportYear,
-  });
+  const appMonthlyReport = useMemo(
+    () =>
+      buildAdminPeriodReport({
+        entries: ledger,
+        period: 'monthly',
+        selectedDate: todayStr,
+        selectedMonth: selectedAppReportMonth,
+        selectedYear: selectedAppReportYear,
+      }),
+    [ledger, todayStr, selectedAppReportMonth, selectedAppReportYear]
+  );
   const monthlyIncome = appMonthlyReport.totalIncome;
   const monthlyExpense = appMonthlyReport.totalExpense;
 
-  const appYearlyReport = buildAdminPeriodReport({
-    entries: ledger,
-    period: 'yearly',
-    selectedDate: todayStr,
-    selectedMonth: selectedAppReportMonth,
-    selectedYear: selectedAppReportYear,
-  });
+  const appYearlyReport = useMemo(
+    () =>
+      buildAdminPeriodReport({
+        entries: ledger,
+        period: 'yearly',
+        selectedDate: todayStr,
+        selectedMonth: selectedAppReportMonth,
+        selectedYear: selectedAppReportYear,
+      }),
+    [ledger, todayStr, selectedAppReportMonth, selectedAppReportYear]
+  );
   const yearlyIncome = appYearlyReport.totalIncome;
   const yearlyExpense = appYearlyReport.totalExpense;
 
-  const normalizedSearchQuery = String(searchQuery || '').toLowerCase();
-  const filteredMenu = (Array.isArray(menuItems) ? menuItems : []).filter(item => {
-    if (!item) return false;
-    const matchesCategory = categoryFilter === 'all' || item.category === categoryFilter;
-    const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
-    const en = String(item.nameEn || '').toLowerCase();
-    const matchesSearch = bn.includes(normalizedSearchQuery) || en.includes(normalizedSearchQuery);
-    return matchesCategory && matchesSearch;
-  });
+  const filteredMenu = useMemo(() => {
+    const normalizedSearchQuery = String(searchQuery || '').toLowerCase();
+    return (Array.isArray(menuItems) ? menuItems : []).filter(item => {
+      if (!item) return false;
+      const matchesCategory = categoryFilter === 'all' || item.category === categoryFilter;
+      const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
+      const en = String(item.nameEn || '').toLowerCase();
+      const matchesSearch = bn.includes(normalizedSearchQuery) || en.includes(normalizedSearchQuery);
+      return matchesCategory && matchesSearch;
+    });
+  }, [menuItems, categoryFilter, searchQuery]);
 
-  const normalizedAdminFoodSearch = String(adminFoodSearch || '').toLowerCase();
-  const adminFilteredMenu = (Array.isArray(menuItems) ? menuItems : []).filter(item => {
-    if (!item) return false;
-    const matchesCategory = adminFoodCategory === 'all' || item.category === adminFoodCategory;
-    const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
-    const en = String(item.nameEn || '').toLowerCase();
-    const matchesSearch = bn.includes(normalizedAdminFoodSearch) || en.includes(normalizedAdminFoodSearch);
-    return matchesCategory && matchesSearch;
-  });
+  const adminFilteredMenu = useMemo(() => {
+    const normalizedAdminFoodSearch = String(adminFoodSearch || '').toLowerCase();
+    return (Array.isArray(menuItems) ? menuItems : []).filter(item => {
+      if (!item) return false;
+      const matchesCategory = adminFoodCategory === 'all' || item.category === adminFoodCategory;
+      const bn = String(item.nameBn || (item as any).name || '').toLowerCase();
+      const en = String(item.nameEn || '').toLowerCase();
+      const matchesSearch = bn.includes(normalizedAdminFoodSearch) || en.includes(normalizedAdminFoodSearch);
+      return matchesCategory && matchesSearch;
+    });
+  }, [menuItems, adminFoodCategory, adminFoodSearch]);
 
   // Customer's own orders if logged in
-  const customerOrders = currentCustomer 
-    ? orders.filter(o => o.phone === currentCustomer.phone)
-    : orders;
+  const customerOrders = useMemo(
+    () => (currentCustomer ? orders.filter(o => o.phone === currentCustomer.phone) : orders),
+    [currentCustomer, orders]
+  );
 
   // Self-hosted BazarPay Checkout Page route (/bazarpay/checkout/:paymentId)
   const bazarPayRouteMatch =
@@ -1675,61 +1705,59 @@ export default function App() {
       ? window.location.pathname.match(/^\/bazarpay\/checkout\/([^/?#]+)\/?$/)
       : null;
   if (bazarPayRouteMatch && bazarPayRouteMatch[1]) {
-    return <BazarPayCheckoutPage paymentId={decodeURIComponent(bazarPayRouteMatch[1])} />;
+    return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm font-bold text-gray-600">লোড হচ্ছে...</div>}>
+        <BazarPayCheckoutPage paymentId={decodeURIComponent(bazarPayRouteMatch[1])} />
+      </Suspense>
+    );
   }
 
   return (
     <div className="max-w-[430px] w-full mx-auto min-h-screen bg-[#fffdf9] flex flex-col font-sans text-gray-800 pb-36 shadow-[0_0_60px_rgba(0,0,0,0.55)] relative border-x border-amber-200/70 overflow-x-hidden">
       
       {/* Visual Toast Notification: 'Preparing' -> 'Out for Delivery' */}
-      <AnimatePresence>
-        {deliveryToast && (
-          <motion.div
-            initial={{ opacity: 0, y: -40, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -30, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 25 }}
-            className="fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[400px] bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-700 text-white rounded-2xl p-3.5 shadow-2xl border-2 border-amber-300/90 flex items-start gap-3"
-            role="status"
-            aria-live="polite"
+      {deliveryToast && (
+        <div
+          className="fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[400px] bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-700 text-white rounded-2xl p-3.5 shadow-2xl border-2 border-amber-300/90 flex items-start gap-3 transition-all duration-200"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="w-10 h-10 rounded-xl bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0 shadow-md animate-bounce">
+            <Truck className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="bg-amber-300 text-emerald-950 text-[10px] font-black px-2 py-0.5 rounded-full">
+                {deliveryToast.id}
+              </span>
+              <span className="text-xs font-extrabold text-amber-200 truncate">
+                অর্ডার ডেলিভারির পথে! 🛵
+              </span>
+            </div>
+            <p className="text-xs font-semibold text-white mt-1 leading-snug">
+              প্রিয় {deliveryToast.customerName}, আপনার খাবার রান্না শেষ হয়ে এখন ডেলিভারির জন্য রওনা হয়েছে (Out for Delivery)!
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setPublicTab('tracker');
+                  setDeliveryToast(null);
+                }}
+                className="bg-white text-emerald-800 hover:bg-amber-100 text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-2xs transition cursor-pointer"
+              >
+                লাইভ ট্র্যাক করুন →
+              </button>
+            </div>
+          </div>
+          <button
+            onClick={() => setDeliveryToast(null)}
+            className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-black/10 transition cursor-pointer shrink-0"
+            aria-label="Close notification"
           >
-            <div className="w-10 h-10 rounded-xl bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0 shadow-md animate-bounce">
-              <Truck className="w-5 h-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="bg-amber-300 text-emerald-950 text-[10px] font-black px-2 py-0.5 rounded-full">
-                  {deliveryToast.id}
-                </span>
-                <span className="text-xs font-extrabold text-amber-200 truncate">
-                  অর্ডার ডেলিভারির পথে! 🛵
-                </span>
-              </div>
-              <p className="text-xs font-semibold text-white mt-1 leading-snug">
-                প্রিয় {deliveryToast.customerName}, আপনার খাবার রান্না শেষ হয়ে এখন ডেলিভারির জন্য রওনা হয়েছে (Out for Delivery)!
-              </p>
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    setPublicTab('tracker');
-                    setDeliveryToast(null);
-                  }}
-                  className="bg-white text-emerald-800 hover:bg-amber-100 text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-2xs transition cursor-pointer"
-                >
-                  লাইভ ট্র্যাক করুন →
-                </button>
-              </div>
-            </div>
-            <button
-              onClick={() => setDeliveryToast(null)}
-              className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-black/10 transition cursor-pointer shrink-0"
-              aria-label="Close notification"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Top Notification Bar */}
       {showOfferBanner && (
@@ -3316,20 +3344,24 @@ export default function App() {
 
             {/* ================= ADMIN TAB 7: MARKETING ================= */}
             {adminTab === 'marketing' && (
-              <SmsMarketingPanel 
-                customers={customers}
-                soundOn={isSoundEnabled()}
-                activeOffer={activeOffer}
-                onOfferUpdate={setActiveOffer}
-              />
+              <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+                <SmsMarketingPanel 
+                  customers={customers}
+                  soundOn={isSoundEnabled()}
+                  activeOffer={activeOffer}
+                  onOfferUpdate={setActiveOffer}
+                />
+              </Suspense>
             )}
 
             {/* ================= ADMIN TAB 8: SHOP LOCATION ================= */}
             {adminTab === 'location' && (
-              <ShopLocationManager 
-                soundOn={isSoundEnabled()}
-                onLocationUpdate={(newLoc: ShopLocationConfig) => setShopLocation(newLoc)}
-              />
+              <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
+                <ShopLocationManager 
+                  soundOn={isSoundEnabled()}
+                  onLocationUpdate={(newLoc: ShopLocationConfig) => setShopLocation(newLoc)}
+                />
+              </Suspense>
             )}
 
           </div>
@@ -3338,17 +3370,12 @@ export default function App() {
       </main>
 
       {/* ================= CART & CHECKOUT MOBILE BOTTOM SHEET DRAWER ================= */}
-      <AnimatePresence>
-        {isCartOpen && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden">
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-xs" onClick={closeCartDrawer} />
-            <motion.div 
-              initial={{ y: '100%' }} 
-              animate={{ y: 0 }} 
-              exit={{ y: '100%' }} 
-              transition={{ type: 'spring', damping: 26, stiffness: 260 }}
-              className="relative z-10 w-full max-w-[430px] max-h-[90dvh] bg-white rounded-t-3xl shadow-2xl flex flex-col overflow-hidden"
-            >
+      {isCartOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-xs" onClick={closeCartDrawer} />
+          <div
+            className="relative z-10 w-full max-w-[430px] max-h-[90dvh] bg-white rounded-t-3xl shadow-2xl flex flex-col overflow-hidden transition-transform duration-200"
+          >
               <div className="p-3.5 bg-gradient-to-r from-red-600 to-amber-500 text-white flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2">
                   {cartStep === 'checkout' && cart.length > 0 && (
@@ -3816,18 +3843,20 @@ export default function App() {
                               👆 পেমেন্ট করতে উপরের যেকোনো একটি মাধ্যম ক্লিক করুন
                             </div>
                           ) : bazarPayGateway === 'BANGLA_QR' ? (
-                            <BanglaQrCard
-                              receiverNumber={
-                                bazarPaySettings.receiverNumbers.BANGLA_QR ||
-                                bazarPayReceiverNumbers.BANGLA_QR ||
-                                DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BANGLA_QR
-                              }
-                              amountBdt={advanceAmount}
-                              orderId={bazarPaySession?.orderId}
-                              qrImageUrl={bazarPaySettings.banglaQrImageUrl}
-                              qrPayloadOverride={bazarPaySettings.banglaQrPayload}
-                              compact
-                            />
+                            <Suspense fallback={<div className="p-4 text-center text-xs text-gray-500">QR লোড হচ্ছে...</div>}>
+                              <BanglaQrCard
+                                receiverNumber={
+                                  bazarPaySettings.receiverNumbers.BANGLA_QR ||
+                                  bazarPayReceiverNumbers.BANGLA_QR ||
+                                  DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BANGLA_QR
+                                }
+                                amountBdt={advanceAmount}
+                                orderId={bazarPaySession?.orderId}
+                                qrImageUrl={bazarPaySettings.banglaQrImageUrl}
+                                qrPayloadOverride={bazarPaySettings.banglaQrPayload}
+                                compact
+                              />
+                            </Suspense>
                           ) : (
                             (() => {
                               const gwMeta = {
@@ -3974,10 +4003,9 @@ export default function App() {
                     )}
                   </div>
                 )}
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {/* ================= ORDER SUCCESS MODAL (Mobile Bottom Sheet) ================= */}
       {orderSuccessModal && (
@@ -4432,13 +4460,17 @@ export default function App() {
       )}
 
       {/* ================= CATEGORY MANAGER MODAL ================= */}
-      <CategoryManagerModal
-        isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
-        categories={menuCategories}
-        menuItems={menuItems}
-        onSaveCategories={handleSaveCategories}
-      />
+      {isCategoryModalOpen && (
+        <Suspense fallback={null}>
+          <CategoryManagerModal
+            isOpen={isCategoryModalOpen}
+            onClose={() => setIsCategoryModalOpen(false)}
+            categories={menuCategories}
+            menuItems={menuItems}
+            onSaveCategories={handleSaveCategories}
+          />
+        </Suspense>
+      )}
 
       {/* ================= SUPPORT CHAT MOBILE BOTTOM SHEET ================= */}
       {isChatOpen && (
@@ -4618,19 +4650,23 @@ export default function App() {
       )}
 
       {/* BazarPay Drop-In Auto-Verify Checkout Modal (Also accessible via window.BazarPay.openCheckout) */}
-      <BazarPayAutoCheckoutModal
-        isOpen={Boolean(bazarPayAutoModal)}
-        orderId={bazarPayAutoModal?.orderId || ''}
-        amountBdt={bazarPayAutoModal?.amountBdt || 0}
-        customerName={bazarPayAutoModal?.customerName || 'Customer'}
-        existingPaymentId={bazarPayAutoModal?.existingPaymentId}
-        banglaQrImageUrl={bazarPaySettings.banglaQrImageUrl}
-        receiverNumbers={{ ...bazarPayReceiverNumbers, ...bazarPaySettings.receiverNumbers }}
-        onClose={() => setBazarPayAutoModal(null)}
-        onSuccess={(session) => {
-          bazarPayAutoModal?.onSuccess?.(session);
-        }}
-      />
+      {bazarPayAutoModal && (
+        <Suspense fallback={null}>
+          <BazarPayAutoCheckoutModal
+            isOpen={Boolean(bazarPayAutoModal)}
+            orderId={bazarPayAutoModal?.orderId || ''}
+            amountBdt={bazarPayAutoModal?.amountBdt || 0}
+            customerName={bazarPayAutoModal?.customerName || 'Customer'}
+            existingPaymentId={bazarPayAutoModal?.existingPaymentId}
+            banglaQrImageUrl={bazarPaySettings.banglaQrImageUrl}
+            receiverNumbers={{ ...bazarPayReceiverNumbers, ...bazarPaySettings.receiverNumbers }}
+            onClose={() => setBazarPayAutoModal(null)}
+            onSuccess={(session) => {
+              bazarPayAutoModal?.onSuccess?.(session);
+            }}
+          />
+        </Suspense>
+      )}
 
     </div>
   );
