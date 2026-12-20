@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
-import { isHouseholdTx, type TelecomTx, type TelecomTxKind } from '../../utils/telecomLedger';
+import { type TelecomTx, type TelecomTxKind } from '../../utils/telecomLedger';
 
 interface Props {
   transactions: TelecomTx[];
@@ -34,23 +34,20 @@ export const TelecomLedgerTab: React.FC<Props> = ({
   onEdit,
   onDelete,
 }) => {
-  const [filterKind, setFilterKind] = useState<'all' | 'household' | TelecomTxKind>('all');
+  const [filterKind, setFilterKind] = useState<'all' | TelecomTxKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return transactions.filter((tx) => {
-      if (filterKind === 'household') {
-        if (!isHouseholdTx(tx)) return false;
-      } else if (filterKind !== 'all' && tx.kind !== filterKind) {
+      if (filterKind !== 'all' && tx.kind !== filterKind) {
         return false;
       }
       if (!q) return true;
       return (
         tx.title.toLowerCase().includes(q) ||
         (tx.category || '').toLowerCase().includes(q) ||
-        (tx.householdCategory || '').toLowerCase().includes(q) ||
         (tx.serviceType || '').toLowerCase().includes(q) ||
         (tx.commissionType || '').toLowerCase().includes(q) ||
         (tx.operatorName || '').toLowerCase().includes(q) ||
@@ -135,7 +132,6 @@ export const TelecomLedgerTab: React.FC<Props> = ({
               ['service_income', 'সার্ভিস আয়'],
               ['recharge_income', 'রিচার্জ আয়'],
               ['expense', 'দৈনিক খরচ'],
-              ['household', 'সংসার খরচ'],
               ['tools_income', 'টুলস আয়'],
               ['tools_expense', 'টুলস খরচ'],
             ] as const
@@ -205,8 +201,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900">{tx.title}</p>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {isHouseholdTx(tx) ? 'সংসার খরচ' : KIND_LABELS[tx.kind]}
-                        {tx.householdCategory ? ` · ${tx.householdCategory}` : ''}
+                        {KIND_LABELS[tx.kind]}
                         {tx.serviceType ? ` · ${tx.serviceType}` : ''}
                         {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                         {tx.operatorName ? ` (${tx.operatorName})` : ''}

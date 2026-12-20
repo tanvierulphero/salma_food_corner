@@ -1,13 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePeriodExpenseSplit } from './adminHousehold';
 import {
   buildAdminPeriodReport,
-  calculateSalmaHouseholdSummary,
-  filterAdminHouseholdEntries,
   getAvailableReportYears,
   getBengaliMonthName,
-  isAdminHouseholdEntry,
   shiftYearMonth,
   shiftYMD,
   type AdminLedgerLike,
@@ -105,8 +101,6 @@ test('buildAdminPeriodReport filters any selected month accurately including leg
   });
   assert.equal(mar2025Report.totalIncome, 12000);
   assert.equal(mar2025Report.totalExpense, 4500);
-  assert.equal(mar2025Report.businessExpense, 4500);
-  assert.equal(mar2025Report.householdExpense, 0);
   assert.equal(mar2025Report.netProfit, 7500);
 });
 
@@ -152,95 +146,4 @@ test('getAvailableReportYears includes entry years plus range sorted descending'
   assert.ok(years.includes('2026'));
   assert.ok(years.includes('2027'));
   assert.equal(years[0], '2027');
-});
-
-test('Salma household expense helpers calculate summaries, filter entries, and separate business vs household expenses in reports', () => {
-  const mixedEntries: AdminLedgerLike[] = [
-    ...SAMPLE_ENTRIES,
-    {
-      id: 'hh-1',
-      voucherNo: 'SAL-101',
-      type: 'expense',
-      category: 'সালমার খরচ',
-      householdCategory: 'বাজার খরচ',
-      person: 'Salma',
-      isHousehold: true,
-      amount: 1200,
-      date: '2026-12-15',
-      paymentMethod: 'Cash',
-      note: 'কাঁচা বাজার ও মাছ',
-    },
-    {
-      id: 'hh-2',
-      voucherNo: 'SAL-102',
-      type: 'expense',
-      category: 'সালমার খরচ',
-      householdCategory: 'ইউটিলিটি বিল',
-      person: 'Salma',
-      isHousehold: true,
-      amount: 800,
-      date: '2026-12-10',
-      paymentMethod: 'bKash',
-      note: 'বিদ্যুৎ বিল',
-    },
-    {
-      id: 'hh-3',
-      voucherNo: 'SAL-103',
-      type: 'expense',
-      category: 'সংসার খরচ',
-      householdCategory: 'চিকিৎসা',
-      person: 'Tanvir',
-      isHousehold: true,
-      amount: 500,
-      date: '2026-11-20',
-      paymentMethod: 'Cash',
-      note: 'ওষুধ কেনা',
-    },
-  ];
-
-  assert.equal(isAdminHouseholdEntry(mixedEntries[0]), false);
-  assert.equal(isAdminHouseholdEntry(mixedEntries[5]), true);
-
-  const summary = calculateSalmaHouseholdSummary(mixedEntries, '2026-12-15');
-  assert.equal(summary.todayExpense, 1200);
-  assert.equal(summary.todayCount, 1);
-  assert.equal(summary.weeklyExpense, 2000); // Dec 15 + Dec 10 (within 7 days)
-  assert.equal(summary.weeklyCount, 2);
-  assert.equal(summary.monthExpense, 2000);
-  assert.equal(summary.monthCount, 2);
-  assert.equal(summary.salmaMonthExpense, 2000);
-  assert.equal(summary.yearExpense, 2500);
-  assert.equal(summary.totalExpense, 2500);
-  assert.equal(summary.salmaTotalExpense, 2000);
-  assert.equal(summary.tanvirTotalExpense, 500);
-
-  const byCat = filterAdminHouseholdEntries(mixedEntries, '', 'ইউটিলিটি বিল');
-  assert.equal(byCat.length, 1);
-  assert.equal(byCat[0].id, 'hh-2');
-
-  const byQuery = filterAdminHouseholdEntries(mixedEntries, 'মাছ', 'all', 'Salma');
-  assert.equal(byQuery.length, 1);
-  assert.equal(byQuery[0].id, 'hh-1');
-
-  const byDateQuery = filterAdminHouseholdEntries(mixedEntries, '15-12-2026');
-  assert.equal(byDateQuery.length, 1);
-  assert.equal(byDateQuery[0].id, 'hh-1');
-
-  const decReport = buildAdminPeriodReport({
-    entries: mixedEntries,
-    period: 'monthly',
-    selectedDate: '2026-12-15',
-    selectedMonth: '2026-12',
-    selectedYear: '2026',
-  });
-  assert.equal(decReport.businessExpense, 1800);
-  assert.equal(decReport.householdExpense, 2000);
-  assert.equal(decReport.totalExpense, 3800);
-  assert.equal(decReport.netProfit, 5000 - 3800);
-  assert.equal(decReport.monthlyBreakdown[11].businessExpense, 1800);
-  assert.equal(decReport.monthlyBreakdown[11].householdExpense, 2000);
-  assert.deepEqual(calculatePeriodExpenseSplit(decReport.filteredEntries), {
-    businessExpense: 1800,
-    householdExpense: 2000,
-  });
 });

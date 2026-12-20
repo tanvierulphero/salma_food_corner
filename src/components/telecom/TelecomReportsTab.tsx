@@ -383,12 +383,6 @@ export const TelecomReportsTab: React.FC<Props> = ({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 py-2.5">
-              <span className="text-slate-600">সংসার খরচ (তানভীর)</span>
-              <span className="shrink-0 whitespace-nowrap font-semibold text-rose-700 tabular-nums">
-                - ৳ {report.householdExpense.toLocaleString('en-US')}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 py-2.5">
               <span className="text-slate-600">টুলস ক্রেডিট / খরচ</span>
               <span className="shrink-0 whitespace-nowrap font-semibold text-rose-700 tabular-nums">
                 - ৳ {report.toolsExpense.toLocaleString('en-US')}

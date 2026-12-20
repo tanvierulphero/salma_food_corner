@@ -12,7 +12,6 @@ import {
   PiggyBank,
   Receipt,
   Unlock,
-  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -28,7 +27,6 @@ import {
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
   TELECOM_OPERATORS,
-  HOUSEHOLD_CATEGORIES,
   addCustomerBakiEntry,
   applyLoanRepayment,
   calculateSavingsByFund,
@@ -49,7 +47,6 @@ import {
   deleteTelecomTool,
   normalizeTelecomTools,
   resolveTelecomTxTitle,
-  isHouseholdTx,
   type BakiRecord,
   type BakiTxType,
   type InventoryCategory,
@@ -90,9 +87,6 @@ const TelecomReportsTab = lazy(() =>
 const TelecomToolsTab = lazy(() =>
   import('./components/telecom/TelecomToolsTab').then((m) => ({ default: m.TelecomToolsTab }))
 );
-const TelecomHouseholdTab = lazy(() =>
-  import('./components/telecom/TelecomHouseholdTab').then((m) => ({ default: m.TelecomHouseholdTab }))
-);
 
 const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
 const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
@@ -105,7 +99,7 @@ const TELECOM_LOSSES_KEY = 'tanvir_telecom_losses';
 const TELECOM_TOOLS_KEY = 'tanvir_telecom_tools';
 const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
 
-type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports' | 'tools' | 'household';
+type TelecomTab = 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports' | 'tools';
 
 function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
   const raw = localStorage.getItem(key);
@@ -371,104 +365,6 @@ export default function TelecomApp() {
     note: '',
     recordExpense: true,
   });
-
-  const [householdModalOpen, setHouseholdModalOpen] = useState(false);
-  const [editingHouseholdId, setEditingHouseholdId] = useState<string | null>(null);
-  const [householdForm, setHouseholdForm] = useState<{
-    person: 'Tanvir' | 'Salma';
-    amount: string;
-    category: string;
-    date: string;
-    note: string;
-  }>({
-    person: 'Tanvir',
-    amount: '',
-    category: HOUSEHOLD_CATEGORIES[0],
-    date: todayStr,
-    note: '',
-  });
-
-  const openHouseholdModal = (existingTx?: TelecomTx) => {
-    if (existingTx && isHouseholdTx(existingTx)) {
-      setEditingHouseholdId(existingTx.id);
-      const existingSubCat = existingTx.householdCategory || existingTx.category;
-      const catMatch = HOUSEHOLD_CATEGORIES.includes(existingSubCat)
-        ? existingSubCat
-        : HOUSEHOLD_CATEGORIES[0];
-      setHouseholdForm({
-        person: existingTx.person || 'Tanvir',
-        amount: String(existingTx.amount),
-        category: catMatch,
-        date: existingTx.date,
-        note: existingTx.note || '',
-      });
-    } else {
-      setEditingHouseholdId(null);
-      setHouseholdForm({
-        person: 'Tanvir',
-        amount: '',
-        category: HOUSEHOLD_CATEGORIES[0],
-        date: todayStr,
-        note: '',
-      });
-    }
-    setHouseholdModalOpen(true);
-  };
-
-  const handleSaveHousehold = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amount = parseAmountValue(householdForm.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      showToast('সঠিক টাকার পরিমাণ দিন।', 'error');
-      return;
-    }
-
-    const titleStr = `সংসার খরচ (${householdForm.person === 'Tanvir' ? 'তানভীর' : 'সালমা'}) - ${householdForm.category}`;
-
-    if (editingHouseholdId) {
-      setTransactions((prev) =>
-        prev.map((tx) =>
-          tx.id === editingHouseholdId
-            ? {
-                ...tx,
-                title: titleStr,
-                category: 'সংসার খরচ',
-                householdCategory: householdForm.category,
-                amount,
-                person: householdForm.person,
-                isHousehold: true,
-                date: householdForm.date,
-                note: householdForm.note.trim() || householdForm.category,
-              }
-            : tx
-        )
-      );
-      showToast('সংসার খরচের হিসাব আপডেট হয়েছে।');
-    } else {
-      const newTx: TelecomTx = {
-        id: `hh-${Date.now()}`,
-        kind: 'expense',
-        title: titleStr,
-        category: 'সংসার খরচ',
-        householdCategory: householdForm.category,
-        amount,
-        person: householdForm.person,
-        isHousehold: true,
-        date: householdForm.date,
-        time: getCurrentTime12h(),
-        note: householdForm.note.trim() || householdForm.category,
-        createdAt: Date.now(),
-      };
-      setTransactions((prev) => [newTx, ...prev]);
-      showToast(`সংসার খরচ (${householdForm.person === 'Tanvir' ? 'তানভীর' : 'সালমা'}) সফলভাবে যুক্ত হয়েছে।`);
-    }
-    setHouseholdModalOpen(false);
-  };
-
-  const handleDeleteHousehold = (id: string) => {
-    setTransactions((prev) => prev.filter((tx) => tx.id !== id));
-    showToast('সংসার খরচের এন্ট্রি মুছে ফেলা হয়েছে।');
-  };
 
   const summary = useMemo(
     () =>
@@ -1288,14 +1184,12 @@ export default function TelecomApp() {
   };
 
   const handleQuickAction = (
-    action: TelecomTxKind | 'savings_deposit' | 'baki_add' | 'household_expense'
+    action: TelecomTxKind | 'savings_deposit' | 'baki_add'
   ) => {
     if (action === 'savings_deposit') {
       openSavingsModal('deposit');
     } else if (action === 'baki_add') {
       setBakiModalOpen(true);
-    } else if (action === 'household_expense') {
-      openHouseholdModal();
     } else {
       openTxModal(action);
     }
@@ -1425,7 +1319,6 @@ export default function TelecomApp() {
     { id: 'loss', label: 'আর্থিক ক্ষতি', mobileLabel: 'ক্ষতি', icon: AlertTriangle },
     { id: 'reports', label: 'রিপোর্ট', icon: BarChart3 },
     { id: 'tools', label: 'টুলস', icon: Wrench },
-    { id: 'household', label: 'সংসার খরচ', mobileLabel: 'সংসার', icon: Users },
   ];
 
   return (
@@ -1515,7 +1408,7 @@ export default function TelecomApp() {
             <TelecomLedgerTab
               transactions={transactions}
               onAddNew={(kind) => openTxModal(kind)}
-              onEdit={(tx) => (isHouseholdTx(tx) ? openHouseholdModal(tx) : openTxModal(tx.kind, tx))}
+              onEdit={(tx) => openTxModal(tx.kind, tx)}
               onDelete={(id) => {
                 setTransactions((prev) => prev.filter((t) => t.id !== id));
                 showToast('লেনদেন মুছে ফেলা হয়েছে।');
@@ -1616,16 +1509,6 @@ export default function TelecomApp() {
               onOpenAddTool={handleOpenAddTool}
               onQuickToolIncome={(toolName) => openTxModal('tools_income', undefined, toolName)}
               onDeleteTool={handleDeleteTool}
-            />
-          )}
-
-          {activeTab === 'household' && (
-            <TelecomHouseholdTab
-              todayStr={todayStr}
-              transactions={transactions}
-              onAddHousehold={() => openHouseholdModal()}
-              onEditHousehold={(tx) => openHouseholdModal(tx)}
-              onDeleteHousehold={handleDeleteHousehold}
             />
           )}
         </Suspense>
@@ -3063,140 +2946,6 @@ export default function TelecomApp() {
                   className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
                 >
                   টুলস সংরক্ষণ করুন
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 9) Add / Edit Household Expense Modal (Tanvir সংসার খরচ) */}
-      {householdModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-950">
-                {editingHouseholdId ? 'সংসার খরচ এডিট করুন' : 'নতুন সংসার খরচ এন্ট্রি করুন'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setHouseholdModalOpen(false)}
-                aria-label="মডাল বন্ধ করুন"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveHousehold} className="mt-4 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="hh-person" className="block text-xs font-semibold text-slate-700">
-                    ব্যক্তি
-                  </label>
-                  <select
-                    id="hh-person"
-                    value={householdForm.person}
-                    onChange={(e) =>
-                      setHouseholdForm((prev) => ({
-                        ...prev,
-                        person: e.target.value as 'Tanvir' | 'Salma',
-                      }))
-                    }
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
-                  >
-                    <option value="Tanvir">তানভীর</option>
-                    <option value="Salma">সালমা</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="hh-category" className="block text-xs font-semibold text-slate-700">
-                    সংসার খরচের খাত
-                  </label>
-                  <select
-                    id="hh-category"
-                    value={householdForm.category}
-                    onChange={(e) =>
-                      setHouseholdForm((prev) => ({ ...prev, category: e.target.value }))
-                    }
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
-                  >
-                    {HOUSEHOLD_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="hh-amount" className="block text-xs font-semibold text-slate-700">
-                    টাকার পরিমাণ (৳)
-                  </label>
-                  <AmountCalcInput
-                    id="hh-amount"
-                    required
-                    min={1}
-                    value={householdForm.amount}
-                    onValueChange={(val) => setHouseholdForm((prev) => ({ ...prev, amount: val }))}
-                    placeholder="যেমন: 500 বা 200+150"
-                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="hh-date" className="block text-xs font-semibold text-slate-700">
-                    তারিখ
-                  </label>
-                  <DateInputDMY
-                    id="hh-date"
-                    required
-                    value={householdForm.date}
-                    onValueChange={(val) => setHouseholdForm((prev) => ({ ...prev, date: val }))}
-                    wrapperClassName="mt-1"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="hh-note" className="block text-xs font-semibold text-slate-700">
-                  নোট / বিবরণ (ঐচ্ছিক)
-                </label>
-                <input
-                  id="hh-note"
-                  type="text"
-                  value={householdForm.note}
-                  onChange={(e) => setHouseholdForm((prev) => ({ ...prev, note: e.target.value }))}
-                  placeholder="যেমন: কাঁচা বাজার, মাছ, বিদ্যুৎ বিল..."
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
-                />
-              </div>
-
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                এই সংসার খরচ সংরক্ষণ করলে হাতে থাকা নিট ক্যাশ থেকে ৳{' '}
-                <span className="font-bold tabular-nums">
-                  {parseAmountValue(householdForm.amount || '0').toLocaleString('en-US')}
-                </span>{' '}
-                সমন্বয় হবে।
-              </div>
-
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setHouseholdModalOpen(false)}
-                  className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700"
-                >
-                  বাতিল
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] flex-1 rounded-xl bg-rose-600 text-sm font-semibold text-white hover:bg-rose-500"
-                >
-                  {editingHouseholdId ? 'আপডেট করুন' : 'সংরক্ষণ করুন'}
                 </button>
               </div>
             </form>

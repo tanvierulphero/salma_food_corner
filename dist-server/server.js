@@ -467,15 +467,6 @@ async function setupServer() {
             res.sendFile(path.join(distPath, 'admin.html'));
         }
     });
-    app.get(['/personal', '/personal.html'], (_req, res) => {
-        if (process.env.NODE_ENV !== 'production') {
-            res.sendFile(path.resolve(appRoot, 'personal.html'));
-        }
-        else {
-            const distPath = path.resolve(appRoot, 'dist');
-            res.sendFile(path.join(distPath, 'personal.html'));
-        }
-    });
     app.get(['/telecom', '/telecom.html'], (_req, res) => {
         if (process.env.NODE_ENV !== 'production') {
             res.sendFile(path.resolve(appRoot, 'telecom.html'));
@@ -496,7 +487,8 @@ async function setupServer() {
     }
     else {
         const distPath = path.resolve(appRoot, 'dist');
-        app.use(express.static(distPath));
+        app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '365d', immutable: true }));
+        app.use(express.static(distPath, { maxAge: 0 }));
         app.get('*', (_req, res) => {
             res.sendFile(path.join(distPath, 'index.html'));
         });
