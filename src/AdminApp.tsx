@@ -3541,39 +3541,22 @@ export default function AdminApp() {
             </div>
 
             <form onSubmit={handleSaveHousehold} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">কার খরচ?</label>
-                  <select
-                    aria-label="ব্যক্তি নির্বাচন করুন"
-                    value={householdForm.person}
-                    onChange={(e) =>
-                      setHouseholdForm({ ...householdForm, person: e.target.value as 'Salma' | 'Tanvir' })
-                    }
-                    className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
-                  >
-                    <option value="Salma">সালমা (Salma)</option>
-                    <option value="Tanvir">তানভীর (Tanvir)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">খরচের খাত *</label>
-                  <select
-                    aria-label="খরচের খাত নির্বাচন করুন"
-                    value={householdForm.householdCategory}
-                    onChange={(e) =>
-                      setHouseholdForm({ ...householdForm, householdCategory: e.target.value })
-                    }
-                    className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
-                  >
-                    {ADMIN_HOUSEHOLD_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">খরচের খাত *</label>
+                <select
+                  aria-label="খরচের খাত নির্বাচন করুন"
+                  value={householdForm.householdCategory}
+                  onChange={(e) =>
+                    setHouseholdForm({ ...householdForm, householdCategory: e.target.value })
+                  }
+                  className="w-full border border-gray-300 rounded-xl p-2 text-xs bg-white font-bold"
+                >
+                  {ADMIN_HOUSEHOLD_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
