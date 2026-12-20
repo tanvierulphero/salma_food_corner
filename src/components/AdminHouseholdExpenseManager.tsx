@@ -62,10 +62,10 @@ export const AdminHouseholdExpenseManager: React.FC<Props> = ({
           <div>
             <h2 className="text-base font-black text-gray-900 flex items-center gap-2">
               <Wallet className="w-4 h-4 text-rose-600" />
-              <span>সালমার খরচ (সংসার ও ব্যক্তিগত হিসাব)</span>
+              <span>সংসার খরচ (সংসার ও ব্যক্তিগত হিসাব)</span>
             </h2>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              সালমার খরচ এন্ট্রি করলে POS লেজারে আলাদাভাবে সংরক্ষিত হবে এবং নিট ক্যাশ থেকে সমন্বয় হবে।
+              সংসার খরচ এন্ট্রি করলে POS লেজারে আলাদাভাবে সংরক্ষিত হবে এবং নিট ক্যাশ থেকে সমন্বয় হবে।
             </p>
           </div>
           <button
@@ -74,7 +74,7 @@ export const AdminHouseholdExpenseManager: React.FC<Props> = ({
             className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>নতুন সালমার খরচ যোগ করুন</span>
+            <span>নতুন সংসার খরচ যোগ করুন</span>
           </button>
         </div>
       </div>
@@ -184,7 +184,7 @@ export const AdminHouseholdExpenseManager: React.FC<Props> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="খাত, বিবরণ, ভাউচার বা তারিখ খুঁজুন..."
-            aria-label="সালমার খরচ খুঁজুন"
+            aria-label="সংসার খরচ খুঁজুন"
             className="w-full border border-gray-200 rounded-xl py-2 pl-9 pr-3 text-xs outline-none focus:border-rose-400"
           />
         </div>
@@ -201,7 +201,7 @@ export const AdminHouseholdExpenseManager: React.FC<Props> = ({
 
         {filtered.length === 0 ? (
           <div className="p-8 text-center text-xs text-gray-500">
-            কোনো খরচের হিসাব পাওয়া যায়নি। &quot;নতুন সালমার খরচ যোগ করুন&quot; বাটনে ক্লিক করে এন্ট্রি দিন।
+            কোনো খরচের হিসাব পাওয়া যায়নি। &quot;নতুন সংসার খরচ যোগ করুন&quot; বাটনে ক্লিক করে এন্ট্রি দিন।
           </div>
         ) : (
           <div className="divide-y divide-gray-100">

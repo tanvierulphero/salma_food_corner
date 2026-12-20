@@ -669,7 +669,7 @@ export default function AdminApp() {
           ? {
               ...item,
               type: 'expense' as const,
-              category: 'সালমার খরচ',
+              category: 'সংসার খরচ',
               isHousehold: true,
               person: householdForm.person,
               householdCategory: cleanCat,
@@ -685,13 +685,13 @@ export default function AdminApp() {
       setHouseholdModalOpen(false);
       setEditingHouseholdId(null);
       if (soundOn) playAddToCartSound();
-      showLedgerNotice('ok', 'সালমার খরচ সফলভাবে আপডেট করা হয়েছে!');
+      showLedgerNotice('ok', 'সংসার খরচ সফলভাবে আপডেট করা হয়েছে!');
     } else {
       const entry: LedgerEntry = {
         id: 'sal-' + Date.now(),
         voucherNo: 'SAL-' + Math.floor(100 + Math.random() * 900),
         type: 'expense',
-        category: 'সালমার খরচ',
+        category: 'সংসার খরচ',
         isHousehold: true,
         person: householdForm.person,
         householdCategory: cleanCat,
@@ -706,7 +706,7 @@ export default function AdminApp() {
       setLedger(updated);
       setHouseholdModalOpen(false);
       if (soundOn) playAddToCartSound();
-      showLedgerNotice('ok', `৳${entry.amount} সালমার খরচ সফলভাবে যোগ হয়েছে!`);
+      showLedgerNotice('ok', `৳${entry.amount} সংসার খরচ সফলভাবে যোগ হয়েছে!`);
     }
   };
 
@@ -1271,7 +1271,7 @@ export default function AdminApp() {
             { id: 'menu', label: 'খাবার মেনু', icon: Utensils, badge: menuItems.length },
             { id: 'ledger', label: 'POS লেজার', icon: BarChart2 },
             { id: 'due', label: 'বাকি খাতা', icon: BookOpen },
-            { id: 'household', label: 'সালমার খরচ', icon: Wallet },
+            { id: 'household', label: 'সংসার খরচ', icon: Wallet },
             { id: 'reports', label: 'রিপোর্টস', icon: FileText },
             { id: 'orders', label: 'লাইভ অর্ডার', icon: Truck, badge: countActiveOrders(orders) },
             { id: 'customers', label: 'গ্রাহক', icon: Users, badge: Object.keys(customers).length },
@@ -1335,7 +1335,7 @@ export default function AdminApp() {
                 </p>
                 {monthHouseholdExpense > 0 && (
                   <p className="text-[9px] text-gray-500 mt-0.5 tabular-nums">
-                    দোকান: ৳{monthBusinessExpense} · সালমা: ৳{monthHouseholdExpense}
+                    দোকান: ৳{monthBusinessExpense} · সংসার খরচ: ৳{monthHouseholdExpense}
                   </p>
                 )}
               </div>
@@ -1399,7 +1399,7 @@ export default function AdminApp() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                     <span className="font-black text-gray-900">
-                      সালমার খরচ ({formatMonthMY(currentMonthStr)}):
+                      সংসার খরচ ({formatMonthMY(currentMonthStr)}):
                     </span>
                     <span className="font-black text-rose-700 tabular-nums">
                       ৳ {salmaSummary.monthExpense.toLocaleString('en-US')}
@@ -1620,7 +1620,7 @@ export default function AdminApp() {
                   className="bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1 transition cursor-pointer"
                 >
                   <Wallet className="w-3.5 h-3.5" />
-                  <span>সালমার খরচ</span>
+                  <span>সংসার খরচ</span>
                 </button>
                 <button 
                   onClick={() => setActiveTab('reports')}
@@ -1901,7 +1901,7 @@ export default function AdminApp() {
                     <span>৳{totalBusinessExpense}</span>
                   </div>
                   <div className="bg-pink-50 text-rose-800 px-3 py-1.5 rounded-xl border border-pink-200 flex justify-between">
-                    <span>সালমার খরচ:</span>
+                    <span>সংসার খরচ:</span>
                     <span>৳{totalHouseholdExpense}</span>
                   </div>
                 </div>
@@ -1912,7 +1912,7 @@ export default function AdminApp() {
                   {([
                     { id: 'all', label: 'সব' },
                     { id: 'business', label: 'দোকান' },
-                    { id: 'household', label: 'সালমার খরচ' },
+                    { id: 'household', label: 'সংসার খরচ' },
                   ] as const).map(f => (
                     <button
                       key={f.id}
@@ -1959,13 +1959,13 @@ export default function AdminApp() {
                               : 'bg-red-100 text-red-800'
                         }`}>
                           {entry.type === 'income' ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                          <span>{entry.type === 'income' ? 'আয়' : isHH ? 'সালমার খরচ' : 'ব্যয়'}</span>
+                          <span>{entry.type === 'income' ? 'আয়' : isHH ? 'সংসার খরচ' : 'ব্যয়'}</span>
                         </span>
                         <span className="font-mono text-[10px] font-bold text-gray-500">{entry.voucherNo}</span>
                         <span className="bg-gray-100 text-gray-700 px-1.5 py-0.2 rounded font-mono text-[10px]">{entry.paymentMethod}</span>
                       </div>
                       <p className="text-xs font-bold text-gray-900 truncate">
-                        {isHH && entry.householdCategory ? `${entry.category} · ${entry.householdCategory}` : entry.category}
+                        {isHH && entry.householdCategory ? `সংসার খরচ · ${entry.householdCategory}` : isHH ? 'সংসার খরচ' : entry.category}
                       </p>
                       {entry.note && <p className="text-[10px] text-gray-500 line-clamp-1">{entry.note}</p>}
                       <p className="text-[10px] text-gray-400 font-mono">
@@ -2233,7 +2233,7 @@ export default function AdminApp() {
                   <span className="text-[10px] text-red-900 font-medium block">{periodReport.expenseCount} টি ব্যয় ভাউচার</span>
                   {repExpenseSplit.householdExpense > 0 && (
                     <span className="text-[10px] text-rose-800 font-bold block mt-0.5 tabular-nums">
-                      দোকান: ৳{repExpenseSplit.businessExpense} · সালমার খরচ: ৳{repExpenseSplit.householdExpense}
+                      দোকান: ৳{repExpenseSplit.businessExpense} · সংসার খরচ: ৳{repExpenseSplit.householdExpense}
                     </span>
                   )}
                 </div>
@@ -3529,7 +3529,7 @@ export default function AdminApp() {
             <div className="flex justify-between items-center border-b pb-3">
               <h3 className="font-black text-gray-900 text-sm flex items-center gap-1.5">
                 <Wallet className="w-4 h-4 text-rose-600" />
-                <span>{editingHouseholdId ? '✏️ সালমার খরচ এডিট করুন' : '+ নতুন সালমার খরচ যোগ করুন'}</span>
+                <span>{editingHouseholdId ? '✏️ সংসার খরচ এডিট করুন' : '+ নতুন সংসার খরচ যোগ করুন'}</span>
               </h3>
               <button
                 type="button"
