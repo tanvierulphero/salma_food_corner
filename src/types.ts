@@ -71,6 +71,9 @@ export interface LedgerEntry {
   time?: string;
   paymentMethod: 'Cash' | 'BazarPay' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
   note: string;
+  person?: 'Salma' | 'Tanvir';
+  isHousehold?: boolean;
+  householdCategory?: string;
 }
 
 export interface CustomerProfile {

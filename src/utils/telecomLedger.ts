@@ -48,6 +48,9 @@ export interface TelecomTx {
   category: string;
   amount: number;
   sellingPrice?: number;
+  person?: 'Tanvir' | 'Salma';
+  isHousehold?: boolean;
+  householdCategory?: string;
   quantity?: number;
   unitCost?: number;
   inventoryId?: string;
@@ -59,6 +62,23 @@ export interface TelecomTx {
   time?: string;
   note?: string;
   createdAt: number;
+}
+
+export const HOUSEHOLD_CATEGORIES = [
+  'বাজার খরচ',
+  'বাসা ভাড়া',
+  'ইউটিলিটি বিল',
+  'চিকিৎসা ও ওষুধ',
+  'শিক্ষা ও সন্তানের খরচ',
+  'যাতায়াত',
+  'ব্যক্তিগত ও পোশাক',
+  'সংসারের অন্যান্য',
+] as const;
+
+export function isHouseholdTx(
+  tx: Pick<TelecomTx, 'isHousehold' | 'category'>
+): boolean {
+  return Boolean(tx.isHousehold) || tx.category === 'সংসার খরচ';
 }
 
 export interface BakiPayment {
@@ -177,6 +197,7 @@ export interface TelecomSummary {
   serviceOther: number;
   totalSalesAndToolsIncome: number;
   dailyExpense: number;
+  householdExpense: number;
   totalBusinessExpense: number;
   inventoryCostValue: number;
   inventoryRetailValue: number;
@@ -538,6 +559,7 @@ export function calculateTelecomSummary(params: {
   let toolsIncome = 0;
   let toolsExpense = 0;
   let dailyExpense = 0;
+  let householdExpense = 0;
   let rechargeIncome = 0;
   let rechargeOfferCommission = 0;
   let rechargeCompanyCommission = 0;
@@ -560,7 +582,11 @@ export function calculateTelecomSummary(params: {
     } else if (tx.kind === 'tools_expense') {
       toolsExpense += amt;
     } else if (tx.kind === 'expense') {
-      dailyExpense += amt;
+      if (isHouseholdTx(tx)) {
+        householdExpense += amt;
+      } else {
+        dailyExpense += amt;
+      }
     } else if (tx.kind === 'recharge_income') {
       rechargeIncome += amt;
       if (tx.commissionType === 'অফার বিক্রয়ের কমিশন') {
@@ -717,6 +743,7 @@ export function calculateTelecomSummary(params: {
     serviceOther,
     totalSalesAndToolsIncome,
     dailyExpense,
+    householdExpense,
     totalBusinessExpense,
     inventoryCostValue,
     inventoryRetailValue,
@@ -1590,6 +1617,7 @@ export interface TelecomPeriodReport {
   toolsIncome: number;
   totalIncome: number;
   dailyExpense: number;
+  householdExpense: number;
   toolsExpense: number;
   totalExpense: number;
   netOperatingProfit: number;
@@ -1722,6 +1750,7 @@ export function buildTelecomPeriodReport(params: {
   let rechargeRegularCommission = 0;
   let toolsIncome = 0;
   let dailyExpense = 0;
+  let householdExpense = 0;
   let toolsExpense = 0;
 
   for (const tx of periodTransactions) {
@@ -1733,7 +1762,11 @@ export function buildTelecomPeriodReport(params: {
     } else if (tx.kind === 'tools_expense') {
       toolsExpense += amt;
     } else if (tx.kind === 'expense') {
-      dailyExpense += amt;
+      if (isHouseholdTx(tx)) {
+        householdExpense += amt;
+      } else {
+        dailyExpense += amt;
+      }
     } else if (tx.kind === 'recharge_income') {
       rechargeIncome += amt;
       if (tx.commissionType === 'অফার বিক্রয়ের কমিশন') rechargeOfferCommission += amt;
@@ -1827,7 +1860,7 @@ export function buildTelecomPeriodReport(params: {
         if (tx.date !== day) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else exp += amt;
+        else if (!isHouseholdTx(tx)) exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date === day && s.action === 'deposit') {
@@ -1866,7 +1899,7 @@ export function buildTelecomPeriodReport(params: {
         if (tx.date < wStart || tx.date > wEnd) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else exp += amt;
+        else if (!isHouseholdTx(tx)) exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date >= wStart && s.date <= wEnd && s.action === 'deposit') {
@@ -1893,7 +1926,7 @@ export function buildTelecomPeriodReport(params: {
         if (!tx.date.startsWith(ym)) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else exp += amt;
+        else if (!isHouseholdTx(tx)) exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date.startsWith(ym) && s.action === 'deposit') {
@@ -1935,6 +1968,7 @@ export function buildTelecomPeriodReport(params: {
     toolsIncome,
     totalIncome,
     dailyExpense,
+    householdExpense,
     toolsExpense,
     totalExpense,
     netOperatingProfit: totalIncome - totalExpense,
@@ -1965,6 +1999,7 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
     ['রিচার্জ ও কমিশন আয়', report.rechargeIncome].map(esc).join(','),
     ['টুলস ও সফটওয়্যার আয়', report.toolsIncome].map(esc).join(','),
     ['মোট ব্যবসা খরচ', report.totalExpense].map(esc).join(','),
+    ['সংসার খরচ (তানভীর)', report.householdExpense].map(esc).join(','),
     ['নিট পরিচালন লাভ', report.netOperatingProfit].map(esc).join(','),
     ['নতুন বাকি', report.bakiBilledInPeriod].map(esc).join(','),
     ['বাকি আদায়', report.bakiCollectedInPeriod].map(esc).join(','),
@@ -2219,3 +2254,105 @@ export function resolveTelecomTxTitle(input: {
   }
   return existing || noteText || 'দৈনিক আয়';
 }
+
+export interface HouseholdExpenseSummary {
+  todayExpense: number;
+  todayCount: number;
+  weeklyExpense: number;
+  weeklyCount: number;
+  monthExpense: number;
+  monthCount: number;
+  yearExpense: number;
+  yearCount: number;
+  totalExpense: number;
+  totalCount: number;
+}
+
+export function calculateHouseholdSummary(
+  transactions: TelecomTx[],
+  todayStr: string
+): HouseholdExpenseSummary {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(todayStr)
+    ? todayStr
+    : new Date().toISOString().split('T')[0];
+  const weekStart = shiftYmd(cleanToday, -6);
+  const monthPrefix = cleanToday.slice(0, 7);
+  const yearPrefix = cleanToday.slice(0, 4);
+
+  let todayExpense = 0;
+  let todayCount = 0;
+  let weeklyExpense = 0;
+  let weeklyCount = 0;
+  let monthExpense = 0;
+  let monthCount = 0;
+  let yearExpense = 0;
+  let yearCount = 0;
+  let totalExpense = 0;
+  let totalCount = 0;
+
+  for (const tx of transactions) {
+    if (tx.kind !== 'expense' || !isHouseholdTx(tx)) continue;
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    const d = tx.date || '';
+
+    totalExpense += amt;
+    totalCount += 1;
+
+    if (d === cleanToday) {
+      todayExpense += amt;
+      todayCount += 1;
+    }
+    if (d >= weekStart && d <= cleanToday) {
+      weeklyExpense += amt;
+      weeklyCount += 1;
+    }
+    if (d.startsWith(monthPrefix)) {
+      monthExpense += amt;
+      monthCount += 1;
+    }
+    if (d.startsWith(yearPrefix)) {
+      yearExpense += amt;
+      yearCount += 1;
+    }
+  }
+
+  return {
+    todayExpense,
+    todayCount,
+    weeklyExpense,
+    weeklyCount,
+    monthExpense,
+    monthCount,
+    yearExpense,
+    yearCount,
+    totalExpense,
+    totalCount,
+  };
+}
+
+export function filterHouseholdTransactions(
+  transactions: TelecomTx[],
+  searchQuery = '',
+  categoryFilter = 'all'
+): TelecomTx[] {
+  const q = searchQuery.trim().toLowerCase();
+  const cat = categoryFilter.trim();
+
+  return transactions
+    .filter((tx) => {
+      if (tx.kind !== 'expense' || !isHouseholdTx(tx)) return false;
+      if (cat && cat !== 'all' && (tx.householdCategory || 'সংসার খরচ') !== cat) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (tx.title || '').toLowerCase().includes(q) ||
+        (tx.householdCategory || '').toLowerCase().includes(q) ||
+        (tx.note || '').toLowerCase().includes(q) ||
+        (tx.date || '').includes(q) ||
+        formatDisplayYmd(tx.date || '').includes(q)
+      );
+    })
+    .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
+}
+

@@ -13,7 +13,12 @@ import {
   Printer,
 } from 'lucide-react';
 import { formatDateDMY, formatMonthMY, resolveTxTime } from '../../utils/dateFormatter';
-import { type TelecomSummary, type TelecomTx, type TelecomTxKind } from '../../utils/telecomLedger';
+import {
+  isHouseholdTx,
+  type TelecomSummary,
+  type TelecomTx,
+  type TelecomTxKind,
+} from '../../utils/telecomLedger';
 
 interface Props {
   summary: TelecomSummary;
@@ -21,8 +26,8 @@ interface Props {
   todaySummary: TelecomSummary;
   currentMonthPrefix: string;
   recentTransactions: TelecomTx[];
-  onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add') => void;
-  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'loss' | 'reports' | 'tools') => void;
+  onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add' | 'household_expense') => void;
+  onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'household' | 'loss' | 'reports' | 'tools') => void;
 }
 
 const KIND_LABELS: Record<TelecomTxKind, string> = {
@@ -95,7 +100,8 @@ export const TelecomDashboardTab: React.FC<Props> = ({
             ৳ {monthlySummary.totalBusinessExpense.toLocaleString('en-US')}
           </span>
           <span className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            ব্যবসা লাভ: ৳ {monthlySummary.operatingProfit.toLocaleString('en-US')}
+            ব্যবসা লাভ: ৳ {monthlySummary.operatingProfit.toLocaleString('en-US')} · সংসার: ৳{' '}
+            {monthlySummary.householdExpense.toLocaleString('en-US')}
           </span>
         </button>
 
@@ -190,6 +196,21 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           </span>
         </button>
       )}
+
+      {/* Household Expense Quick Strip */}
+      <button
+        type="button"
+        onClick={() => onNavigateTab('household')}
+        className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-left transition-colors hover:bg-sky-50"
+      >
+        <span className="flex items-center gap-2 text-xs font-semibold text-sky-900 sm:text-sm">
+          <Users className="h-4 w-4 shrink-0 text-sky-600" />
+          <span>তানভীরের সংসার খরচ (চলতি মাস: {monthDisplay})</span>
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-sm font-bold text-rose-700 tabular-nums sm:text-base">
+          ৳ {monthlySummary.householdExpense.toLocaleString('en-US')} →
+        </span>
+      </button>
 
       {/* Two-column summary on Desktop: Service, Recharge & Tools Breakdown + Recent Ledger */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -403,7 +424,8 @@ export const TelecomDashboardTab: React.FC<Props> = ({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-900">{tx.title}</p>
                         <p className="truncate text-xs text-slate-500">
-                          {KIND_LABELS[tx.kind]}
+                          {isHouseholdTx(tx) ? 'সংসার খরচ' : KIND_LABELS[tx.kind]}
+                          {tx.householdCategory ? ` · ${tx.householdCategory}` : ''}
                           {tx.serviceType ? ` · ${tx.serviceType}` : ''}
                           {tx.commissionType ? ` · ${tx.commissionType}` : ''}
                           {tx.operatorName ? ` (${tx.operatorName})` : ''}
