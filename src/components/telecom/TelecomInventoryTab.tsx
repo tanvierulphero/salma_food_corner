@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BellRing,
   Edit3,
+  Flame,
   Lock,
   Package,
   Plus,
@@ -13,11 +15,14 @@ import {
   INVENTORY_CATEGORIES,
   type InventoryCategory,
   type InventoryItem,
+  type TopSellerStockReminderItem,
+  type TopSellerStockReminderReport,
 } from '../../utils/telecomLedger';
 
 interface Props {
   inventory: InventoryItem[];
   soldProductIds: Set<string>;
+  topSellerReminders?: TopSellerStockReminderReport;
   onAddProduct: () => void;
   onEditProduct: (item: InventoryItem) => void;
   onDeleteProduct: (id: string) => void;
@@ -28,27 +33,42 @@ interface Props {
 export const TelecomInventoryTab: React.FC<Props> = ({
   inventory,
   soldProductIds,
+  topSellerReminders,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
   onRestockProduct,
   onSellProduct,
 }) => {
-  const [categoryFilter, setCategoryFilter] = useState<'all' | InventoryCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'reminders' | InventoryCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('5');
   const [restockAsExpense, setRestockAsExpense] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const reminderMap = useMemo(() => {
+    const map = new Map<string, TopSellerStockReminderItem>();
+    if (topSellerReminders) {
+      for (const item of topSellerReminders.items) {
+        map.set(item.inventoryId, item);
+      }
+    }
+    return map;
+  }, [topSellerReminders]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return inventory.filter((item) => {
-      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      if (categoryFilter === 'reminders') {
+        if (!reminderMap.has(item.id)) return false;
+      } else if (categoryFilter !== 'all' && item.category !== categoryFilter) {
+        return false;
+      }
       if (!q) return true;
       return item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
     });
-  }, [inventory, categoryFilter, searchQuery]);
+  }, [inventory, categoryFilter, searchQuery, reminderMap]);
 
   const totals = useMemo(() => {
     let costValue = 0;
@@ -112,6 +132,20 @@ export const TelecomInventoryTab: React.FC<Props> = ({
               {cat}
             </button>
           ))}
+          {topSellerReminders && topSellerReminders.totalCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('reminders')}
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                categoryFilter === 'reminders'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-amber-800 hover:bg-amber-50'
+              }`}
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              <span>স্টক রিমাইন্ডার ({topSellerReminders.totalCount})</span>
+            </button>
+          )}
         </div>
 
         <div className="relative sm:w-64">
@@ -138,6 +172,8 @@ export const TelecomInventoryTab: React.FC<Props> = ({
             const isLow = item.stock <= item.lowStockAlert;
             const profitPerUnit = item.sellingPrice - item.purchasePrice;
             const isSold = soldProductIds.has(item.id);
+            const reminder = reminderMap.get(item.id);
+            const salesRank = topSellerReminders?.topSellerRankById[item.id];
             return (
               <div
                 key={item.id}
@@ -150,6 +186,36 @@ export const TelecomInventoryTab: React.FC<Props> = ({
                       <p className="mt-0.5 text-xs text-slate-500">
                         {item.category} · লাভ/পিস: ৳ {profitPerUnit.toLocaleString('en-US')}
                       </p>
+                      {(reminder || (salesRank && salesRank <= 5)) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {reminder ? (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                reminder.severity === 'out_of_stock'
+                                  ? 'border border-rose-200 bg-rose-50 text-rose-700'
+                                  : reminder.severity === 'low_stock'
+                                    ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                                    : 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+                              }`}
+                            >
+                              <BellRing className="h-3 w-3" />
+                              <span>
+                                সর্বোচ্চ বিক্রি #{reminder.salesRank} ·{' '}
+                                {reminder.severity === 'out_of_stock'
+                                  ? 'স্টক শেষ'
+                                  : reminder.severity === 'low_stock'
+                                    ? 'দ্রুত স্টক নিন'
+                                    : `৭ দিনে বিক্রি ${reminder.sold7Days}`}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <Flame className="h-3 w-3" />
+                              <span>সর্বোচ্চ বিক্রি #{salesRank}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1">

@@ -4,13 +4,19 @@ import {
   addCustomerBakiEntry,
   applyBakiPayment,
   applyLoanRepayment,
+  buildLowStockCsv,
+  buildLowStockReport,
   buildTelecomPeriodReport,
   buildTelecomReportCsv,
+  buildTopSellerStockReminders,
+  buildTopSellingProductsCsv,
+  buildTopSellingProductsReport,
   calculateLossSummary,
   calculateHouseholdSummary,
   calculateSavingsByFund,
   calculateTelecomSummary,
   canDeleteInventoryItem,
+  computeCustomerBakiAllocations,
   computeCustomerLedgerRows,
   createBakiCustomer,
   createSeedBaki,
@@ -27,10 +33,13 @@ import {
   hasInventoryItemSales,
   isHouseholdTx,
   normalizeCustomerBakiRecords,
+  previewBakiPaymentIncome,
   recordBakiSaleForCustomer,
+  removeCustomerBakiIncomeTransactions,
   shiftYearMonth,
   shiftYmd,
   stripTelecomDemoData,
+  syncCustomerBakiIncomeTransactions,
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
@@ -969,6 +978,10 @@ test('calculateTelecomSummary scopes income, expense, breakdowns, and losses to 
   assert.equal(monthly.operatingProfit, 1000);
   assert.equal(monthly.totalLoss, 200);
   assert.equal(monthly.lossCount, 1);
+  // Monthly cash flow for 2026-12 only: (500 + 250 + 400) inflow - 150 outflow = 1000
+  assert.equal(monthly.periodCashInflows, 1150);
+  assert.equal(monthly.periodCashOutflows, 150);
+  assert.equal(monthly.periodNetCash, 1000);
   // cashInHand reflects all-time real wallet balance: (1200 - 300) + (1150 - 150) = 1900
   assert.equal(monthly.cashInHand, 1900);
 });
@@ -1371,5 +1384,773 @@ test('inventory cash sale credits full sellingPrice to cashInHand while counting
   // cashInHand = 900 (cash received from sale) - 600 (purchase cost) = +300 net cash
   assert.equal(summary.cashInHand, 300);
 });
+
+test('buildTopSellingProductsReport ranks products across cash and baki sales for 7 days and current month', () => {
+  const inventory: InventoryItem[] = [
+    {
+      id: 'inv-usb',
+      name: 'Type-C Cable',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 80,
+      sellingPrice: 150,
+      stock: 2,
+      lowStockAlert: 5,
+      soldCount: 8,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-sim',
+      name: 'GP Sim Card',
+      category: 'সিম কার্ড',
+      purchasePrice: 150,
+      sellingPrice: 250,
+      stock: 15,
+      lowStockAlert: 5,
+      soldCount: 4,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-earphone',
+      name: 'Wired Earphone',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 120,
+      sellingPrice: 200,
+      stock: 0,
+      lowStockAlert: 3,
+      soldCount: 5,
+      updatedAt: 1,
+    },
+  ];
+
+  const txs: TelecomTx[] = [
+    // Cash sale inside last 7 days (2026-12-18 .. 2026-12-24)
+    {
+      id: 'tx-usb-1',
+      kind: 'income',
+      title: 'Type-C Cable বিক্রি (5 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 350, // profit
+      sellingPrice: 750,
+      quantity: 5,
+      unitCost: 400,
+      inventoryId: 'inv-usb',
+      date: '2026-12-22',
+      createdAt: 2,
+    },
+    // Legacy quick-income sale inside 7 days (no sellingPrice field)
+    {
+      id: 'tx-sim-1',
+      kind: 'income',
+      title: 'GP Sim Card বিক্রি (4 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 1000,
+      quantity: 4,
+      unitCost: 600,
+      inventoryId: 'inv-sim',
+      date: '2026-12-20',
+      createdAt: 3,
+    },
+    // Early month sale (outside last 7 days, inside 2026-12)
+    {
+      id: 'tx-ear-1',
+      kind: 'income',
+      title: 'Wired Earphone বিক্রি (5 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 400,
+      sellingPrice: 1000,
+      quantity: 5,
+      unitCost: 600,
+      inventoryId: 'inv-earphone',
+      date: '2026-12-03',
+      createdAt: 1,
+    },
+  ];
+
+  // Baki sale inside last 7 days for Type-C Cable (3 pcs)
+  let bakiRecords: BakiRecord[] = [];
+  const bakiSale = recordBakiSaleForCustomer(bakiRecords, {
+    customerName: 'রাশেদ',
+    phone: '01711000001',
+    productName: 'Type-C Cable',
+    quantity: 3,
+    totalAmount: 450,
+    paidNow: 150,
+    inventoryId: 'inv-usb',
+    date: '2026-12-23',
+  });
+  assert.equal(bakiSale.ok, true);
+  bakiRecords = bakiSale.updatedRecords;
+
+  // 7-day report: Type-C Cable (5 cash + 3 baki = 8 pcs) > GP Sim Card (4 pcs)
+  const sevenDayReport = buildTopSellingProductsReport({
+    startDate: '2026-12-18',
+    endDate: '2026-12-24',
+    inventory,
+    transactions: txs,
+    bakiRecords,
+  });
+  assert.equal(sevenDayReport.items.length, 2);
+  assert.equal(sevenDayReport.items[0].inventoryId, 'inv-usb');
+  assert.equal(sevenDayReport.items[0].totalQuantity, 8);
+  assert.equal(sevenDayReport.items[0].cashQuantity, 5);
+  assert.equal(sevenDayReport.items[0].bakiQuantity, 3);
+  assert.equal(sevenDayReport.items[0].totalRevenue, 1200);
+  assert.equal(sevenDayReport.items[0].totalProfit, 560);
+  assert.equal(sevenDayReport.items[1].inventoryId, 'inv-sim');
+  assert.equal(sevenDayReport.items[1].totalQuantity, 4);
+  assert.equal(sevenDayReport.items[1].totalRevenue, 1000);
+  assert.equal(sevenDayReport.items[1].totalProfit, 400);
+  assert.equal(sevenDayReport.totalUnitsSold, 12);
+
+  // Monthly report (2026-12): includes Wired Earphone (5 pcs) as #2
+  const monthReport = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-24',
+    anchorMonth: '2026-12',
+    transactions: txs,
+    bakiRecords,
+    loans: [],
+    savings: [],
+    inventory,
+  });
+  assert.equal(monthReport.topSellingProducts.items.length, 3);
+  assert.equal(monthReport.topSellingProducts.items[0].inventoryId, 'inv-usb');
+  assert.equal(monthReport.topSellingProducts.items[1].inventoryId, 'inv-earphone');
+  assert.equal(monthReport.topSellingProducts.items[2].inventoryId, 'inv-sim');
+
+  // Low stock report: out-of-stock (inv-earphone, 0) comes first, then low-stock (inv-usb, 2 <= 5); inv-sim (15 > 5) excluded
+  const lowReport = buildLowStockReport(inventory);
+  assert.equal(lowReport.totalLowCount, 2);
+  assert.equal(lowReport.outOfStockCount, 1);
+  assert.equal(lowReport.lowStockOnlyCount, 1);
+  assert.equal(lowReport.items[0].id, 'inv-earphone');
+  assert.equal(lowReport.items[0].status, 'out_of_stock');
+  assert.equal(lowReport.items[1].id, 'inv-usb');
+  assert.equal(lowReport.items[1].status, 'low_stock');
+
+  // CSV builders include product & low-stock details
+  const topCsv = buildTopSellingProductsCsv(sevenDayReport, 'গত ৭ দিন');
+  assert.equal(topCsv.includes('Type-C Cable'), true);
+  const lowCsv = buildLowStockCsv(lowReport);
+  assert.equal(lowCsv.includes('Wired Earphone'), true);
+  assert.equal(lowCsv.includes('স্টক শেষ'), true);
+  const fullCsv = buildTelecomReportCsv(monthReport);
+  assert.equal(fullCsv.includes('সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের তালিকা'), true);
+  assert.equal(fullCsv.includes('লো স্টক তালিকা'), true);
+});
+
+test('buildTopSellerStockReminders prioritizes out-of-stock, low-stock, and fast-moving top sellers while ignoring healthy or unsold items', () => {
+  const inventory: InventoryItem[] = [
+    {
+      id: 'inv-fast',
+      name: 'Type-C ফাস্ট চার্জার',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 250,
+      sellingPrice: 400,
+      stock: 7, // Above lowStockAlert (4), but sold 9 in last 7 days -> fast_moving!
+      lowStockAlert: 4,
+      soldCount: 9,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-out',
+      name: 'অরিজিনাল নেকব্যান্ড',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 500,
+      sellingPrice: 800,
+      stock: 0, // out_of_stock + sold in month
+      lowStockAlert: 3,
+      soldCount: 6,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-low',
+      name: 'গ্লাস প্রটেক্টর',
+      category: 'সার্ভিস পার্টস',
+      purchasePrice: 50,
+      sellingPrice: 120,
+      stock: 3, // <= lowStockAlert (5) + sold in 7 days
+      lowStockAlert: 5,
+      soldCount: 4,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-healthy',
+      name: 'সিম প্যাক',
+      category: 'সিম কার্ড',
+      purchasePrice: 150,
+      sellingPrice: 250,
+      stock: 25, // Healthy (> lowStockAlert 5 and > sold7Days 3)
+      lowStockAlert: 5,
+      soldCount: 3,
+      updatedAt: 1,
+    },
+    {
+      id: 'inv-unsold-low',
+      name: 'পুরনো পাওয়ার ব্যাংক',
+      category: 'মোবাইল ও গ্যাজেট',
+      purchasePrice: 800,
+      sellingPrice: 1200,
+      stock: 1, // Low stock, but ZERO recent sales -> excluded from top-seller reminders
+      lowStockAlert: 5,
+      soldCount: 0,
+      updatedAt: 1,
+    },
+  ];
+
+  const txs: TelecomTx[] = [
+    {
+      id: 'tx-fast',
+      kind: 'income',
+      title: 'Type-C ফাস্ট চার্জার বিক্রি (6 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 900,
+      sellingPrice: 2400,
+      quantity: 6,
+      unitCost: 1500,
+      inventoryId: 'inv-fast',
+      date: '2026-12-22',
+      createdAt: 4,
+    },
+    {
+      id: 'tx-low',
+      kind: 'income',
+      title: 'গ্লাস প্রটেক্টর বিক্রি (4 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 280,
+      sellingPrice: 480,
+      quantity: 4,
+      unitCost: 200,
+      inventoryId: 'inv-low',
+      date: '2026-12-23',
+      createdAt: 3,
+    },
+    {
+      id: 'tx-out-month',
+      kind: 'income',
+      title: 'অরিজিনাল নেকব্যান্ড বিক্রি (6 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 1800,
+      sellingPrice: 4800,
+      quantity: 6,
+      unitCost: 3000,
+      inventoryId: 'inv-out',
+      date: '2026-12-05', // Earlier this month (outside 7d window)
+      createdAt: 2,
+    },
+    {
+      id: 'tx-healthy',
+      kind: 'income',
+      title: 'সিম প্যাক বিক্রি (3 পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 300,
+      sellingPrice: 750,
+      quantity: 3,
+      unitCost: 450,
+      inventoryId: 'inv-healthy',
+      date: '2026-12-21',
+      createdAt: 1,
+    },
+  ];
+
+  // Add baki sale of 3 pcs for inv-fast so sold7Days = 9 >= stock 7
+  const bakiRes = recordBakiSaleForCustomer([], {
+    customerName: 'সজীব',
+    phone: '01722001100',
+    productName: 'Type-C ফাস্ট চার্জার',
+    quantity: 3,
+    totalAmount: 1200,
+    paidNow: 0,
+    inventoryId: 'inv-fast',
+    date: '2026-12-24',
+  });
+  assert.equal(bakiRes.ok, true);
+
+  const report = buildTopSellerStockReminders({
+    todayStr: '2026-12-24',
+    inventory,
+    transactions: txs,
+    bakiRecords: bakiRes.updatedRecords,
+  });
+
+  // 3 reminders total: inv-out (out_of_stock), inv-low (low_stock), inv-fast (fast_moving)
+  assert.equal(report.totalCount, 3);
+  assert.equal(report.outOfStockCount, 1);
+  assert.equal(report.lowStockCount, 1);
+  assert.equal(report.fastMovingCount, 1);
+
+  assert.equal(report.items[0].inventoryId, 'inv-out');
+  assert.equal(report.items[0].severity, 'out_of_stock');
+  assert.equal(report.items[0].soldMonth, 6);
+
+  assert.equal(report.items[1].inventoryId, 'inv-low');
+  assert.equal(report.items[1].severity, 'low_stock');
+  assert.equal(report.items[1].sold7Days, 4);
+
+  assert.equal(report.items[2].inventoryId, 'inv-fast');
+  assert.equal(report.items[2].severity, 'fast_moving');
+  assert.equal(report.items[2].salesRank, 1); // Highest 7-day unit volume (9 pcs)
+  assert.equal(report.items[2].sold7Days, 9);
+  assert.equal(report.items[2].estimatedDaysLeft, 5); // floor((7/9)*7) = 5 days
+  assert.equal(report.items[2].suggestedRestockQty, 11); // max(8, 18, 5) - 7 = 11
+
+  // Healthy top seller keeps rank #3 but does NOT trigger reminder; unsold low-stock excluded
+  assert.equal(report.topSellerRankById['inv-healthy'], 3);
+  assert.equal(report.items.some((r) => r.inventoryId === 'inv-healthy'), false);
+  assert.equal(report.items.some((r) => r.inventoryId === 'inv-unsold-low'), false);
+});
+
+test('service baki collection adds 100% collected amount to serviceIncome without double-counting cashInHand', () => {
+  const created = createBakiCustomer([], {
+    customerName: 'আরিফুল ইসলাম',
+    phone: '01711000011',
+    date: '2026-12-20',
+  });
+  assert.equal(created.ok, true);
+  const cid = created.customer!.id;
+
+  // Record 1000 service baki (mobile service)
+  const dueRes = addCustomerBakiEntry(created.updatedRecords, cid, {
+    type: 'due',
+    amount: 1000,
+    date: '2026-12-20',
+    description: 'ফোন সফটওয়্যার ও সার্ভিস',
+    dueSource: 'service',
+    serviceType: 'মোবাইল সার্ভিস',
+  });
+  assert.equal(dueRes.ok, true);
+
+  // Before collection: serviceIncome = 0, cashInHand = 0
+  const beforeSummary = calculateTelecomSummary({
+    inventory: [],
+    transactions: [],
+    bakiRecords: dueRes.updatedRecords,
+    loans: [],
+    savings: [],
+    monthFilter: '2026-12',
+  });
+  assert.equal(beforeSummary.serviceIncome, 0);
+  assert.equal(beforeSummary.cashInHand, 0);
+  assert.equal(beforeSummary.totalBakiRemaining, 1000);
+
+  // Partial payment 600
+  const payRes = addCustomerBakiEntry(dueRes.updatedRecords, cid, {
+    type: 'payment',
+    amount: 600,
+    date: '2026-12-21',
+    description: 'আংশিক জমা',
+    syncIncome: true,
+  });
+  assert.equal(payRes.ok, true);
+
+  const synced = syncCustomerBakiIncomeTransactions({
+    transactions: [],
+    customer: payRes.updatedRecords[0],
+    inventory: [],
+  });
+  assert.equal(synced.updatedTransactions.length, 1);
+  assert.equal(synced.updatedTransactions[0].kind, 'service_income');
+  assert.equal(synced.updatedTransactions[0].serviceType, 'মোবাইল সার্ভিস');
+  assert.equal(synced.updatedTransactions[0].amount, 600);
+
+  const afterSummary = calculateTelecomSummary({
+    inventory: [],
+    transactions: synced.updatedTransactions,
+    bakiRecords: payRes.updatedRecords,
+    loans: [],
+    savings: [],
+    monthFilter: '2026-12',
+  });
+  // Service income + totalSalesAndToolsIncome increase by 600; cashInHand & periodNetCash = 600 (NOT 1200!)
+  assert.equal(afterSummary.serviceIncome, 600);
+  assert.equal(afterSummary.serviceMobileService, 600);
+  assert.equal(afterSummary.totalSalesAndToolsIncome, 600);
+  assert.equal(afterSummary.operatingProfit, 600);
+  assert.equal(afterSummary.cashInHand, 600);
+  assert.equal(afterSummary.periodCashInflows, 600);
+  assert.equal(afterSummary.periodNetCash, 600);
+  assert.equal(afterSummary.totalBakiCollected, 600);
+  assert.equal(afterSummary.totalBakiRemaining, 400);
+
+  // Period report counts 600 in serviceIncome & totalIncome
+  const report = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-21',
+    anchorMonth: '2026-12',
+    transactions: synced.updatedTransactions,
+    bakiRecords: payRes.updatedRecords,
+    loans: [],
+    savings: [],
+  });
+  assert.equal(report.serviceIncome, 600);
+  assert.equal(report.totalIncome, 600);
+});
+
+test('product baki sale & collection adds exact proportional profit to dailyIncome without double-counting cash or unit sales', () => {
+  const inventory: InventoryItem[] = [
+    {
+      id: 'inv-disp',
+      name: 'ডিসপ্লে প্রো',
+      category: 'সার্ভিস পার্টস',
+      purchasePrice: 700,
+      sellingPrice: 1200, // Profit = 500
+      stock: 5,
+      lowStockAlert: 2,
+      updatedAt: 1,
+    },
+  ];
+
+  // Record product baki sale: selling 1200, cost 700, profit 500, upfront paidNow = 300
+  const saleRes = recordBakiSaleForCustomer([], {
+    customerName: 'করিম মিয়া',
+    phone: '01811223344',
+    productName: 'ডিসপ্লে প্রো',
+    quantity: 1,
+    totalAmount: 1200,
+    costAmount: 700,
+    totalProfit: 500,
+    paidNow: 300,
+    inventoryId: 'inv-disp',
+    date: '2026-12-20',
+  });
+  assert.equal(saleRes.ok, true);
+
+  let txs = syncCustomerBakiIncomeTransactions({
+    transactions: [],
+    customer: saleRes.updatedRecords[0],
+    inventory,
+  }).updatedTransactions;
+
+  // 300 / 1200 * 500 = 125 upfront profit
+  const step1Summary = calculateTelecomSummary({
+    inventory,
+    transactions: txs,
+    bakiRecords: saleRes.updatedRecords,
+    loans: [],
+    savings: [],
+    monthFilter: '2026-12',
+  });
+  assert.equal(step1Summary.dailyIncome, 125);
+  assert.equal(step1Summary.totalSalesAndToolsIncome, 125);
+  assert.equal(step1Summary.cashInHand, 300); // Only actual cash received, NOT 300+125!
+  assert.equal(step1Summary.periodNetCash, 300);
+  assert.equal(step1Summary.totalBakiRemaining, 900);
+
+  // Collect remaining 900 in two partial payments: 400 and 500
+  const pay2Res = addCustomerBakiEntry(saleRes.updatedRecords, saleRes.customerId, {
+    type: 'payment',
+    amount: 400,
+    date: '2026-12-21',
+    description: '২য় কিস্তি',
+    syncIncome: true,
+  });
+  assert.equal(pay2Res.ok, true);
+
+  const pay3Res = addCustomerBakiEntry(pay2Res.updatedRecords, saleRes.customerId, {
+    type: 'payment',
+    amount: 500,
+    date: '2026-12-22',
+    description: 'শেষ কিস্তি',
+    syncIncome: true,
+  });
+  assert.equal(pay3Res.ok, true);
+
+  txs = syncCustomerBakiIncomeTransactions({
+    transactions: txs,
+    customer: pay3Res.updatedRecords[0],
+    inventory,
+  }).updatedTransactions;
+
+  const finalSummary = calculateTelecomSummary({
+    inventory,
+    transactions: txs,
+    bakiRecords: pay3Res.updatedRecords,
+    loans: [],
+    savings: [],
+    monthFilter: '2026-12',
+  });
+  // Exact total profit = 500 (125 + 167 + 208), exact cash collected = 1200!
+  assert.equal(finalSummary.dailyIncome, 500);
+  assert.equal(finalSummary.totalSalesAndToolsIncome, 500);
+  assert.equal(finalSummary.cashInHand, 1200);
+  assert.equal(finalSummary.periodCashInflows, 1200);
+  assert.equal(finalSummary.totalBakiRemaining, 0);
+
+  // Top selling products report still counts 1 unit sold and 1200 revenue (no double counting!)
+  const topReport = buildTopSellingProductsReport({
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    inventory,
+    transactions: txs,
+    bakiRecords: pay3Res.updatedRecords,
+  });
+  assert.equal(topReport.totalUnitsSold, 1);
+  assert.equal(topReport.totalRevenue, 1200);
+});
+
+test('mixed service and product dues allocate FIFO and sync cleanly on payment edit or delete', () => {
+  const custCreated = createBakiCustomer([], {
+    customerName: 'জামাল',
+    phone: '01611223344',
+    date: '2026-12-10',
+    initialDueAmount: 200,
+    initialDueDescription: 'ফটোকপি বাকি',
+    initialDueSource: 'service',
+    initialServiceType: 'ফটোকপি',
+  });
+  assert.equal(custCreated.ok, true);
+  const cid = custCreated.customer!.id;
+
+  const addProd = addCustomerBakiEntry(custCreated.updatedRecords, cid, {
+    type: 'due',
+    amount: 1000,
+    date: '2026-12-11',
+    description: 'চার্জার + কেবল',
+    dueSource: 'product',
+    totalProfit: 300,
+  });
+  assert.equal(addProd.ok, true);
+
+  // Preview paying 700 -> covers 200 service (200 income) + 500/1000 product (150 profit) = 350 income
+  const preview = previewBakiPaymentIncome({
+    customer: addProd.updatedRecords[0],
+    paymentAmount: 700,
+    paymentDate: '2026-12-12',
+  });
+  assert.equal(preview.serviceIncome, 200);
+  assert.equal(preview.productCollected, 500);
+  assert.equal(preview.productProfit, 150);
+  assert.equal(preview.totalIncomeToAdd, 350);
+
+  const payRes = addCustomerBakiEntry(addProd.updatedRecords, cid, {
+    type: 'payment',
+    amount: 700,
+    date: '2026-12-12',
+    description: 'নগদ জমা',
+    syncIncome: true,
+  });
+  assert.equal(payRes.ok, true);
+  const payId = payRes.entry!.id;
+
+  let txs = syncCustomerBakiIncomeTransactions({
+    transactions: [],
+    customer: payRes.updatedRecords[0],
+  }).updatedTransactions;
+  assert.equal(txs.length, 2); // 1 service_income (200) + 1 income product profit (150)
+
+  // Edit payment down to 400 -> 200 service + 200/1000*300 = 60 product profit -> total 260
+  const updRes = updateCustomerBakiEntry(payRes.updatedRecords, cid, payId, {
+    type: 'payment',
+    amount: 400,
+    date: '2026-12-12',
+    description: 'সংশোধিত জমা',
+    syncIncome: true,
+  });
+  assert.equal(updRes.ok, true);
+
+  txs = syncCustomerBakiIncomeTransactions({
+    transactions: txs,
+    customer: updRes.updatedRecords[0],
+  }).updatedTransactions;
+
+  const allocAfterEdit = computeCustomerBakiAllocations(updRes.updatedRecords[0]).byEntryId[payId];
+  assert.equal(allocAfterEdit.serviceIncome, 200);
+  assert.equal(allocAfterEdit.productProfit, 60);
+  assert.equal(allocAfterEdit.totalIncomeToAdd, 260);
+
+  // Delete payment -> generated income transactions removed cleanly
+  const delRes = deleteCustomerBakiEntry(updRes.updatedRecords, cid, payId);
+  assert.equal(delRes.ok, true);
+  txs = syncCustomerBakiIncomeTransactions({
+    transactions: txs,
+    customer: delRes.updatedRecords[0],
+  }).updatedTransactions;
+  assert.equal(txs.length, 0);
+
+  // Delete customer helper removes all customer income txs
+  assert.deepEqual(
+    removeCustomerBakiIncomeTransactions(
+      [{ id: 'x', kind: 'income', title: 't', category: 'c', amount: 10, date: '2026-12-01', createdAt: 1, bakiCustomerId: cid }],
+      cid
+    ),
+    []
+  );
+});
+
+test('untagged legacy due supports collectionSourceOverride when collecting payment', () => {
+  const legacyCustomer: BakiRecord = {
+    id: 'legacy-1',
+    customerName: 'পুরনো কাস্টমার',
+    phone: '01700000000',
+    description: 'পূর্বের হিসাব',
+    totalAmount: 500,
+    paidAmount: 0,
+    date: '2026-11-01',
+    payments: [],
+    createdAt: 1,
+  };
+
+  const previewUntagged = previewBakiPaymentIncome({
+    customer: legacyCustomer,
+    paymentAmount: 500,
+  });
+  assert.equal(previewUntagged.hasUntaggedOrAdvance, true);
+  assert.equal(previewUntagged.untaggedOrAdvanceAmount, 500);
+  assert.equal(previewUntagged.totalIncomeToAdd, 0);
+
+  const previewWithOverride = previewBakiPaymentIncome({
+    customer: legacyCustomer,
+    paymentAmount: 500,
+    collectionSourceOverride: 'product',
+    collectionProfitOverride: 180,
+  });
+  assert.equal(previewWithOverride.productProfit, 180);
+  assert.equal(previewWithOverride.totalIncomeToAdd, 180);
+});
+
+test('calculateTelecomSummary and buildTelecomPeriodReport calculate current month and period sales volume accurately without double-counting', () => {
+  const inventory: InventoryItem[] = [
+    {
+      id: 'inv-c1',
+      name: 'ফাস্ট কেবল',
+      category: 'এক্সেসরিজ',
+      purchasePrice: 120,
+      sellingPrice: 250,
+      stock: 10,
+      lowStockAlert: 3,
+      updatedAt: 1,
+    },
+  ];
+
+  const txs: TelecomTx[] = [
+    // Previous month sale (should be ignored for 2026-12)
+    {
+      id: 'sale-nov',
+      kind: 'income',
+      title: 'ফাস্ট কেবল বিক্রি (২ পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 260,
+      sellingPrice: 500,
+      quantity: 2,
+      inventoryId: 'inv-c1',
+      date: '2026-11-28',
+      createdAt: 1,
+    },
+    // Current month cash sale: sellingPrice 750, profit 390, qty 3
+    {
+      id: 'sale-dec-cash',
+      kind: 'income',
+      title: 'ফাস্ট কেবল বিক্রি (৩ পিস)',
+      category: 'পণ্য বিক্রি',
+      amount: 390,
+      sellingPrice: 750,
+      quantity: 3,
+      inventoryId: 'inv-c1',
+      date: '2026-12-18',
+      createdAt: 2,
+    },
+    // Baki profit collection tx synced from baki payment (MUST NOT double-count as new sale)
+    {
+      id: 'sale-dec-baki-profit-sync',
+      kind: 'income',
+      title: 'বাকি আদায়ের লভ্যাংশ',
+      category: 'পণ্য বাকি আদায় (লভ্যাংশ)',
+      amount: 260,
+      inventoryId: 'inv-c1',
+      bakiCustomerId: 'cust-s1',
+      bakiEntryId: 'pay-s1',
+      bakiCollectionSource: 'product',
+      date: '2026-12-22',
+      createdAt: 3,
+    },
+  ];
+
+  const bakiRecords: BakiRecord[] = [
+    {
+      id: 'cust-s1',
+      customerName: 'সাজিদ হাসান',
+      phone: '01722334455',
+      description: 'বাকি খাতা',
+      totalAmount: 1300,
+      paidAmount: 500,
+      date: '2026-12-20',
+      payments: [{ id: 'pay-s1', amount: 500, date: '2026-12-22', note: 'আংশিক জমা' }],
+      entries: [
+        // Product baki sale in 2026-12: 500 (2 pcs)
+        {
+          id: 'due-prod-1',
+          type: 'due',
+          amount: 500,
+          date: '2026-12-20',
+          description: 'ফাস্ট কেবল (২ পিস)',
+          inventoryId: 'inv-c1',
+          quantity: 2,
+          dueSource: 'product',
+          totalProfit: 260,
+          createdAt: 10,
+        },
+        // Service baki due in 2026-12: 800 (should NOT count as product sale)
+        {
+          id: 'due-svc-1',
+          type: 'due',
+          amount: 800,
+          date: '2026-12-21',
+          description: 'ডিসপ্লে সার্ভিসিং',
+          dueSource: 'service',
+          serviceType: 'মোবাইল সার্ভিস',
+          createdAt: 11,
+        },
+        {
+          id: 'pay-s1',
+          type: 'payment',
+          amount: 500,
+          date: '2026-12-22',
+          description: 'আংশিক জমা',
+          createdAt: 12,
+        },
+      ],
+      createdAt: 10,
+    },
+  ];
+
+  const decSummary = calculateTelecomSummary({
+    inventory,
+    transactions: txs,
+    bakiRecords,
+    loans: [],
+    savings: [],
+    monthFilter: '2026-12',
+  });
+
+  // Cash sale 750 + Product baki 500 = 1250; total units = 3 + 2 = 5
+  assert.equal(decSummary.cashProductSalesAmount, 750);
+  assert.equal(decSummary.bakiProductSalesAmount, 500);
+  assert.equal(decSummary.productSalesAmount, 1250);
+  assert.equal(decSummary.productSalesUnits, 5);
+
+  const decReport = buildTelecomPeriodReport({
+    period: 'monthly',
+    anchorDate: '2026-12-24',
+    anchorMonth: '2026-12',
+    transactions: txs,
+    bakiRecords,
+    loans: [],
+    savings: [],
+    inventory,
+  });
+
+  assert.equal(decReport.cashSalesInPeriod, 750);
+  assert.equal(decReport.bakiSalesInPeriod, 500);
+  assert.equal(decReport.totalSalesInPeriod, 1250);
+  assert.equal(decReport.unitsSoldInPeriod, 5);
+
+  const csv = buildTelecomReportCsv(decReport);
+  assert.ok(csv.includes('মোট পণ্য বিক্রয় (নগদ + বাকি)'));
+  assert.ok(csv.includes('"1250"'));
+});
+
+
+
+
 
 

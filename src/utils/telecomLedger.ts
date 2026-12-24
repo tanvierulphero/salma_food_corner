@@ -41,6 +41,8 @@ export type ShopServiceType =
   | 'মোবাইল সার্ভিস'
   | 'অন্যান্য সার্ভিস';
 
+export type BakiDueSource = 'service' | 'product' | 'general';
+
 export interface TelecomTx {
   id: string;
   kind: TelecomTxKind;
@@ -58,6 +60,9 @@ export interface TelecomTx {
   commissionType?: RechargeCommissionType;
   operatorName?: string;
   serviceType?: ShopServiceType;
+  bakiCustomerId?: string;
+  bakiEntryId?: string;
+  bakiCollectionSource?: 'service' | 'product';
   date: string; // YYYY-MM-DD
   time?: string;
   note?: string;
@@ -98,7 +103,15 @@ export interface BakiLedgerEntry {
   date: string; // YYYY-MM-DD
   time?: string;
   description: string;
+  quantity?: number;
   inventoryId?: string;
+  dueSource?: BakiDueSource;
+  serviceType?: ShopServiceType;
+  costAmount?: number;
+  totalProfit?: number;
+  collectionSourceOverride?: BakiDueSource;
+  collectionProfitOverride?: number;
+  syncIncome?: boolean;
   note?: string;
   createdAt: number;
 }
@@ -217,7 +230,14 @@ export interface TelecomSummary {
   totalLoss: number;
   lossCount: number;
   cashInHand: number;
+  periodCashInflows: number;
+  periodCashOutflows: number;
+  periodNetCash: number;
   operatingProfit: number;
+  productSalesAmount: number;
+  cashProductSalesAmount: number;
+  bakiProductSalesAmount: number;
+  productSalesUnits: number;
 }
 
 export interface SavingsFundSummary {
@@ -635,10 +655,11 @@ export function calculateTelecomSummary(params: {
     else if (tx.kind === 'expense') allTimeExpense += amt;
 
     if (
-      tx.kind === 'income' ||
-      tx.kind === 'tools_income' ||
-      tx.kind === 'recharge_income' ||
-      tx.kind === 'service_income'
+      (tx.kind === 'income' ||
+        tx.kind === 'tools_income' ||
+        tx.kind === 'recharge_income' ||
+        tx.kind === 'service_income') &&
+      !tx.bakiEntryId
     ) {
       allTimeCashIncomeAdditions += cashAdd;
     }
@@ -708,6 +729,92 @@ export function calculateTelecomSummary(params: {
 
   const cashInHand = cashInflows - cashOutflows;
 
+  const inDateScope = (d?: string) =>
+    dateFilter
+      ? d === dateFilter
+      : monthFilter
+        ? (d || '').startsWith(monthFilter)
+        : true;
+
+  let scopedCashIncomeAdditions = 0;
+  let scopedCashExpenses = 0;
+  for (const tx of scopedTxs) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    const cashAdd = Math.max(0, Number(tx.sellingPrice ?? tx.amount) || 0);
+    if (
+      (tx.kind === 'income' ||
+        tx.kind === 'tools_income' ||
+        tx.kind === 'recharge_income' ||
+        tx.kind === 'service_income') &&
+      !tx.bakiEntryId
+    ) {
+      scopedCashIncomeAdditions += cashAdd;
+    } else if (tx.kind === 'expense' || tx.kind === 'tools_expense') {
+      scopedCashExpenses += amt;
+    }
+  }
+
+  let scopedBakiCollected = 0;
+  for (const b of bakiRecords) {
+    if (Array.isArray(b.entries)) {
+      for (const e of b.entries) {
+        if (e.type === 'payment' && inDateScope(e.date)) {
+          scopedBakiCollected += Math.max(0, Number(e.amount) || 0);
+        }
+      }
+    } else if (Array.isArray(b.payments) && b.payments.length > 0) {
+      for (const p of b.payments) {
+        if (inDateScope(p.date || b.date)) {
+          scopedBakiCollected += Math.max(0, Number(p.amount) || 0);
+        }
+      }
+    } else if (inDateScope(b.date) && (Number(b.paidAmount) || 0) > 0) {
+      scopedBakiCollected += Math.max(0, Number(b.paidAmount) || 0);
+    }
+  }
+
+  let scopedLoanTaken = 0;
+  let scopedLoanRepaid = 0;
+  for (const l of loans) {
+    if (inDateScope(l.startDate)) {
+      scopedLoanTaken += Math.max(0, Number(l.principalAmount) || 0);
+    }
+    if (Array.isArray(l.repayments) && l.repayments.length > 0) {
+      for (const r of l.repayments) {
+        if (inDateScope(r.date || l.startDate)) {
+          scopedLoanRepaid += Math.max(0, Number(r.amount) || 0);
+        }
+      }
+    } else if (inDateScope(l.startDate) && (Number(l.paidAmount) || 0) > 0) {
+      scopedLoanRepaid += Math.max(0, Number(l.paidAmount) || 0);
+    }
+  }
+
+  let scopedSavingsDeposited = 0;
+  let scopedSavingsBroughtToCash = 0;
+  for (const s of savings) {
+    if (!inDateScope(s.date)) continue;
+    const amt = Math.max(0, Number(s.amount) || 0);
+    if (s.action === 'deposit') {
+      scopedSavingsDeposited += amt;
+    } else if (s.action === 'to_cash') {
+      scopedSavingsBroughtToCash += amt;
+    }
+  }
+
+  const periodCashInflows =
+    scopedCashIncomeAdditions +
+    scopedBakiCollected +
+    scopedLoanTaken +
+    scopedSavingsBroughtToCash;
+
+  const periodCashOutflows =
+    scopedCashExpenses +
+    scopedLoanRepaid +
+    scopedSavingsDeposited;
+
+  const periodNetCash = periodCashInflows - periodCashOutflows;
+
   const totalSalesAndToolsIncome =
     dailyIncome + toolsIncome + rechargeIncome + serviceIncome;
   const totalBusinessExpense = dailyExpense + toolsExpense;
@@ -723,6 +830,36 @@ export function calculateTelecomSummary(params: {
   for (const l of scopedLosses) {
     totalLoss += Math.max(0, Number(l.amount) || 0);
   }
+
+  let cashProductSalesAmount = 0;
+  let bakiProductSalesAmount = 0;
+  let productSalesUnits = 0;
+
+  for (const tx of scopedTxs) {
+    if (tx.kind === 'income' && !tx.bakiEntryId) {
+      cashProductSalesAmount += Math.max(0, Number(tx.sellingPrice ?? tx.amount) || 0);
+      if (tx.inventoryId || (Number(tx.quantity) || 0) > 0) {
+        productSalesUnits += Math.max(1, Math.floor(Number(tx.quantity) || 1));
+      }
+    }
+  }
+
+  for (const b of bakiRecords) {
+    const entries = getCustomerBakiEntries(b);
+    for (const e of entries) {
+      if (e.type !== 'due' || !inDateScope(e.date)) continue;
+      if (e.dueSource === 'product' || Boolean(e.inventoryId)) {
+        bakiProductSalesAmount += Math.max(0, Number(e.amount) || 0);
+        if (e.quantity && Number(e.quantity) > 0) {
+          productSalesUnits += Math.floor(Number(e.quantity));
+        } else if (e.inventoryId) {
+          productSalesUnits += parseQuantityFromDescription(e.description);
+        }
+      }
+    }
+  }
+
+  const productSalesAmount = cashProductSalesAmount + bakiProductSalesAmount;
 
   return {
     dailyIncome,
@@ -763,7 +900,14 @@ export function calculateTelecomSummary(params: {
     totalLoss,
     lossCount: scopedLosses.length,
     cashInHand,
+    periodCashInflows,
+    periodCashOutflows,
+    periodNetCash,
     operatingProfit,
+    productSalesAmount,
+    cashProductSalesAmount,
+    bakiProductSalesAmount,
+    productSalesUnits,
   };
 }
 
@@ -1098,6 +1242,9 @@ export function createBakiCustomer(
     note?: string;
     initialDueAmount?: number;
     initialDueDescription?: string;
+    initialDueSource?: BakiDueSource;
+    initialServiceType?: ShopServiceType;
+    initialProductProfit?: number;
     initialPaidAmount?: number;
   }
 ): { ok: boolean; updatedRecords: BakiRecord[]; customer?: BakiRecord; error?: string } {
@@ -1130,6 +1277,11 @@ export function createBakiCustomer(
   const entries: BakiLedgerEntry[] = [];
   const initDue = Math.max(0, Number(input.initialDueAmount) || 0);
   const initPaid = Math.max(0, Number(input.initialPaidAmount) || 0);
+  const initSource: BakiDueSource = input.initialDueSource || 'general';
+  const initProfit =
+    initSource === 'product'
+      ? Math.max(0, Math.min(initDue, Number(input.initialProductProfit) || 0))
+      : undefined;
 
   if (initDue > 0) {
     entries.push({
@@ -1138,6 +1290,9 @@ export function createBakiCustomer(
       amount: initDue,
       date: input.date,
       description: (input.initialDueDescription || '').trim() || 'শুরুর বাকি / দিলাম',
+      dueSource: initSource,
+      serviceType: initSource === 'service' ? input.initialServiceType : undefined,
+      totalProfit: initProfit,
       note: cleanNote || undefined,
       createdAt: now,
     });
@@ -1149,6 +1304,7 @@ export function createBakiCustomer(
       amount: initPaid,
       date: input.date,
       description: 'প্রাথমিক জমা / পেলাম',
+      syncIncome: initDue > 0 ? initSource === 'service' || initSource === 'product' : false,
       createdAt: now + 1,
     });
   }
@@ -1233,6 +1389,13 @@ export function addCustomerBakiEntry(
     description: string;
     note?: string;
     inventoryId?: string;
+    dueSource?: BakiDueSource;
+    serviceType?: ShopServiceType;
+    costAmount?: number;
+    totalProfit?: number;
+    collectionSourceOverride?: BakiDueSource;
+    collectionProfitOverride?: number;
+    syncIncome?: boolean;
   }
 ): { ok: boolean; updatedRecords: BakiRecord[]; entry?: BakiLedgerEntry; error?: string } {
   const target = records.find((r) => r.id === customerId);
@@ -1248,6 +1411,16 @@ export function addCustomerBakiEntry(
   }
 
   const defaultDesc = input.type === 'due' ? 'বাকি / দিলাম' : 'নগদ জমা / পেলাম';
+  const resolvedSource = input.type === 'due' ? input.dueSource : undefined;
+  const resolvedProfit =
+    input.type === 'due' && resolvedSource === 'product' && input.totalProfit !== undefined
+      ? Math.max(0, Math.min(amt, Number(input.totalProfit) || 0))
+      : undefined;
+  const resolvedCost =
+    input.type === 'due' && resolvedSource === 'product' && input.costAmount !== undefined
+      ? Math.max(0, Number(input.costAmount) || 0)
+      : undefined;
+
   const entry: BakiLedgerEntry = {
     id: `be-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     type: input.type,
@@ -1256,6 +1429,24 @@ export function addCustomerBakiEntry(
     time: getCurrentTime12h(),
     description: (input.description || '').trim() || defaultDesc,
     inventoryId: input.inventoryId,
+    dueSource: resolvedSource,
+    serviceType:
+      input.type === 'due' && resolvedSource === 'service'
+        ? input.serviceType
+        : input.type === 'payment' && input.collectionSourceOverride === 'service'
+          ? input.serviceType
+          : undefined,
+    costAmount: resolvedCost,
+    totalProfit: resolvedProfit,
+    collectionSourceOverride:
+      input.type === 'payment' ? input.collectionSourceOverride : undefined,
+    collectionProfitOverride:
+      input.type === 'payment' &&
+      input.collectionSourceOverride === 'product' &&
+      input.collectionProfitOverride !== undefined
+        ? Math.max(0, Math.min(amt, Number(input.collectionProfitOverride) || 0))
+        : undefined,
+    syncIncome: input.type === 'payment' ? input.syncIncome !== false : undefined,
     note: (input.note || '').trim() || undefined,
     createdAt: Date.now(),
   };
@@ -1279,6 +1470,13 @@ export function updateCustomerBakiEntry(
     date: string;
     description: string;
     note?: string;
+    dueSource?: BakiDueSource;
+    serviceType?: ShopServiceType;
+    costAmount?: number;
+    totalProfit?: number;
+    collectionSourceOverride?: BakiDueSource;
+    collectionProfitOverride?: number;
+    syncIncome?: boolean;
   }
 ): { ok: boolean; updatedRecords: BakiRecord[]; error?: string } {
   const target = records.find((r) => r.id === customerId);
@@ -1298,20 +1496,51 @@ export function updateCustomerBakiEntry(
     return { ok: false, updatedRecords: records, error: 'লেনদেনটি খুঁজে পাওয়া যায়নি।' };
   }
 
-  const nextEntries = prevEntries.map((e) =>
-    e.id === entryId
-      ? {
-          ...e,
-          type: input.type,
-          amount: amt,
-          date: input.date,
-          description:
-            (input.description || '').trim() ||
-            (input.type === 'due' ? 'বাকি / দিলাম' : 'নগদ জমা / পেলাম'),
-          note: (input.note || '').trim() || undefined,
-        }
-      : e
-  );
+  const nextEntries = prevEntries.map((e) => {
+    if (e.id !== entryId) return e;
+    const resolvedSource =
+      input.type === 'due' ? input.dueSource ?? e.dueSource : undefined;
+    const resolvedProfit =
+      input.type === 'due' && resolvedSource === 'product'
+        ? input.totalProfit !== undefined
+          ? Math.max(0, Math.min(amt, Number(input.totalProfit) || 0))
+          : e.totalProfit !== undefined
+            ? Math.max(0, Math.min(amt, e.totalProfit))
+            : undefined
+        : undefined;
+
+    return {
+      ...e,
+      type: input.type,
+      amount: amt,
+      date: input.date,
+      description:
+        (input.description || '').trim() ||
+        (input.type === 'due' ? 'বাকি / দিলাম' : 'নগদ জমা / পেলাম'),
+      dueSource: resolvedSource,
+      serviceType:
+        input.type === 'due' && resolvedSource === 'service'
+          ? input.serviceType ?? e.serviceType
+          : input.type === 'payment' && input.collectionSourceOverride === 'service'
+            ? input.serviceType ?? e.serviceType
+            : undefined,
+      costAmount:
+        input.type === 'due' && resolvedSource === 'product'
+          ? input.costAmount ?? e.costAmount
+          : undefined,
+      totalProfit: resolvedProfit,
+      collectionSourceOverride:
+        input.type === 'payment' ? input.collectionSourceOverride : undefined,
+      collectionProfitOverride:
+        input.type === 'payment' &&
+        input.collectionSourceOverride === 'product' &&
+        input.collectionProfitOverride !== undefined
+          ? Math.max(0, Math.min(amt, Number(input.collectionProfitOverride) || 0))
+          : undefined,
+      syncIncome: input.type === 'payment' ? input.syncIncome !== false : undefined,
+      note: (input.note || '').trim() || undefined,
+    };
+  });
 
   const updatedRecords = records.map((r) =>
     r.id === customerId ? recomputeCustomerBakiRecord(r, nextEntries) : r
@@ -1344,12 +1573,20 @@ export function recordBakiSaleForCustomer(
     productName: string;
     quantity: number;
     totalAmount: number;
+    costAmount?: number;
+    totalProfit?: number;
     paidNow: number;
     inventoryId: string;
     date: string;
     note?: string;
   }
-): { ok: boolean; updatedRecords: BakiRecord[]; customerId: string; error?: string } {
+): {
+  ok: boolean;
+  updatedRecords: BakiRecord[];
+  customerId: string;
+  paymentEntryId?: string;
+  error?: string;
+} {
   const cleanName = (params.customerName || '').trim();
   const cleanPhone = (params.phone || '').trim();
   if (!params.customerId && !cleanName) {
@@ -1365,6 +1602,14 @@ export function recordBakiSaleForCustomer(
     return { ok: false, updatedRecords: records, customerId: '', error: 'সঠিক টাকার পরিমাণ দিন।' };
   }
   const paidAmt = Math.max(0, Math.min(totalAmt, Number(params.paidNow) || 0));
+  const cleanCost =
+    params.costAmount !== undefined ? Math.max(0, Number(params.costAmount) || 0) : undefined;
+  const cleanProfit =
+    params.totalProfit !== undefined
+      ? Math.max(0, Math.min(totalAmt, Number(params.totalProfit) || 0))
+      : cleanCost !== undefined
+        ? Math.max(0, totalAmt - cleanCost)
+        : undefined;
 
   const normPhone = cleanPhone.replace(/\D/g, '');
   let target = params.customerId
@@ -1403,20 +1648,27 @@ export function recordBakiSaleForCustomer(
     date: params.date,
     time: nowTime,
     description: `${params.productName} (${params.quantity} পিস)`,
+    quantity: Math.max(1, Math.floor(Number(params.quantity) || 1)),
     inventoryId: params.inventoryId,
+    dueSource: 'product',
+    costAmount: cleanCost,
+    totalProfit: cleanProfit,
     note: (params.note || '').trim() || undefined,
     createdAt: now,
   };
 
   const newEntries: BakiLedgerEntry[] = [dueEntry];
+  let paymentEntryId: string | undefined;
   if (paidAmt > 0) {
+    paymentEntryId = `be-${now}-pay`;
     newEntries.unshift({
-      id: `be-${now}-pay`,
+      id: paymentEntryId,
       type: 'payment',
       amount: paidAmt,
       date: params.date,
       time: nowTime,
       description: `বিক্রির সময় আংশিক/অগ্রিম জমা (${params.productName})`,
+      syncIncome: true,
       createdAt: now + 1,
     });
   }
@@ -1427,7 +1679,7 @@ export function recordBakiSaleForCustomer(
     return recomputeCustomerBakiRecord(r, [...newEntries, ...prevEntries]);
   });
 
-  return { ok: true, updatedRecords, customerId: target.id };
+  return { ok: true, updatedRecords, customerId: target.id, paymentEntryId };
 }
 
 export function computeCustomerLedgerRows(
@@ -1631,8 +1883,432 @@ export interface TelecomPeriodReport {
   totalLossInPeriod: number;
   lossCountInPeriod: number;
   transactionCount: number;
+  totalSalesInPeriod: number;
+  cashSalesInPeriod: number;
+  bakiSalesInPeriod: number;
+  unitsSoldInPeriod: number;
   periodTransactions: TelecomTx[];
   timelineRows: TelecomPeriodBreakdownRow[];
+  topSellingProducts: TopSellingProductsReport;
+  lowStockReport: LowStockReport;
+}
+
+export interface TopSellingProductRow {
+  inventoryId: string;
+  name: string;
+  category: string;
+  currentStock: number;
+  lowStockAlert: number;
+  totalQuantity: number;
+  cashQuantity: number;
+  bakiQuantity: number;
+  totalRevenue: number;
+  totalProfit: number;
+  saleCount: number;
+}
+
+export interface TopSellingProductsReport {
+  startDate: string;
+  endDate: string;
+  items: TopSellingProductRow[];
+  totalUnitsSold: number;
+  totalRevenue: number;
+  totalProfit: number;
+}
+
+export interface LowStockProductRow {
+  id: string;
+  name: string;
+  category: InventoryCategory;
+  stock: number;
+  lowStockAlert: number;
+  deficit: number;
+  purchasePrice: number;
+  sellingPrice: number;
+  soldCount: number;
+  status: 'out_of_stock' | 'low_stock';
+}
+
+export interface LowStockReport {
+  items: LowStockProductRow[];
+  outOfStockCount: number;
+  lowStockOnlyCount: number;
+  totalLowCount: number;
+}
+
+function parseQuantityFromDescription(description?: string): number {
+  if (!description) return 1;
+  const match = description.match(/\((\d+)\s*পিস\)/);
+  if (match && match[1]) {
+    const n = Math.floor(Number(match[1]));
+    if (n > 0) return n;
+  }
+  return 1;
+}
+
+function extractProductNameFromTitle(raw?: string): string {
+  if (!raw) return 'অজানা পণ্য';
+  const cleaned = raw
+    .replace(/\s*বিক্রি\s*\(\d+\s*পিস\)\s*$/, '')
+    .replace(/\s*\(\d+\s*পিস\)\s*$/, '')
+    .trim();
+  return cleaned || raw.trim() || 'অজানা পণ্য';
+}
+
+export function buildTopSellingProductsReport(params: {
+  startDate: string;
+  endDate: string;
+  inventory: InventoryItem[];
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+}): TopSellingProductsReport {
+  const { startDate, endDate, inventory, transactions, bakiRecords } = params;
+  const inRange = (d?: string) => Boolean(d && d >= startDate && d <= endDate);
+
+  const invById = new Map<string, InventoryItem>();
+  for (const item of inventory) {
+    invById.set(item.id, item);
+  }
+
+  const acc = new Map<string, TopSellingProductRow>();
+
+  const ensureRow = (inventoryId: string, fallbackName: string): TopSellingProductRow => {
+    const existing = acc.get(inventoryId);
+    if (existing) return existing;
+    const inv = invById.get(inventoryId);
+    const created: TopSellingProductRow = {
+      inventoryId,
+      name: inv?.name || fallbackName,
+      category: inv?.category || 'অন্যান্য',
+      currentStock: inv ? Math.max(0, Number(inv.stock) || 0) : 0,
+      lowStockAlert: inv ? Math.max(0, Number(inv.lowStockAlert) || 0) : 0,
+      totalQuantity: 0,
+      cashQuantity: 0,
+      bakiQuantity: 0,
+      totalRevenue: 0,
+      totalProfit: 0,
+      saleCount: 0,
+    };
+    acc.set(inventoryId, created);
+    return created;
+  };
+
+  for (const tx of transactions) {
+    if (tx.kind !== 'income' || !tx.inventoryId || Boolean(tx.bakiEntryId) || !inRange(tx.date)) {
+      continue;
+    }
+    const inv = invById.get(tx.inventoryId);
+    const qty = Math.max(1, Math.floor(Number(tx.quantity) || 1));
+    const revenue =
+      tx.sellingPrice !== undefined
+        ? Math.max(0, Number(tx.sellingPrice) || 0)
+        : Math.max(0, Number(tx.amount) || 0);
+    const cost =
+      tx.unitCost !== undefined
+        ? Math.max(0, Number(tx.unitCost) || 0)
+        : inv
+          ? Math.max(0, Number(inv.purchasePrice) || 0) * qty
+          : 0;
+    const profit =
+      tx.sellingPrice !== undefined
+        ? Math.max(0, Number(tx.amount) || 0)
+        : Math.max(0, revenue - cost);
+
+    const row = ensureRow(tx.inventoryId, extractProductNameFromTitle(tx.title));
+    row.cashQuantity += qty;
+    row.totalQuantity += qty;
+    row.totalRevenue += revenue;
+    row.totalProfit += profit;
+    row.saleCount += 1;
+  }
+
+  for (const b of bakiRecords) {
+    const entries = getCustomerBakiEntries(b);
+    for (const e of entries) {
+      if (e.type !== 'due' || !e.inventoryId || !inRange(e.date)) continue;
+      const inv = invById.get(e.inventoryId);
+      const qty =
+        e.quantity && Number(e.quantity) > 0
+          ? Math.floor(Number(e.quantity))
+          : parseQuantityFromDescription(e.description);
+      const revenue = Math.max(0, Number(e.amount) || 0);
+      const cost = inv ? Math.max(0, Number(inv.purchasePrice) || 0) * qty : 0;
+      const profit = Math.max(0, revenue - cost);
+
+      const row = ensureRow(e.inventoryId, extractProductNameFromTitle(e.description));
+      row.bakiQuantity += qty;
+      row.totalQuantity += qty;
+      row.totalRevenue += revenue;
+      row.totalProfit += profit;
+      row.saleCount += 1;
+    }
+  }
+
+  const items = Array.from(acc.values()).sort((a, b) => {
+    if (b.totalQuantity !== a.totalQuantity) return b.totalQuantity - a.totalQuantity;
+    if (b.totalRevenue !== a.totalRevenue) return b.totalRevenue - a.totalRevenue;
+    if (b.totalProfit !== a.totalProfit) return b.totalProfit - a.totalProfit;
+    return a.name.localeCompare(b.name, 'bn');
+  });
+
+  let totalUnitsSold = 0;
+  let totalRevenue = 0;
+  let totalProfit = 0;
+  for (const item of items) {
+    totalUnitsSold += item.totalQuantity;
+    totalRevenue += item.totalRevenue;
+    totalProfit += item.totalProfit;
+  }
+
+  return {
+    startDate,
+    endDate,
+    items,
+    totalUnitsSold,
+    totalRevenue,
+    totalProfit,
+  };
+}
+
+export function buildLowStockReport(inventory: InventoryItem[]): LowStockReport {
+  const rows: LowStockProductRow[] = [];
+  let outOfStockCount = 0;
+  let lowStockOnlyCount = 0;
+
+  for (const item of inventory) {
+    const stock = Math.max(0, Number(item.stock) || 0);
+    const lowStockAlert = Math.max(0, Number(item.lowStockAlert) || 0);
+    if (stock > lowStockAlert) continue;
+
+    const status: LowStockProductRow['status'] = stock <= 0 ? 'out_of_stock' : 'low_stock';
+    if (status === 'out_of_stock') outOfStockCount += 1;
+    else lowStockOnlyCount += 1;
+
+    rows.push({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      stock,
+      lowStockAlert,
+      deficit: Math.max(0, lowStockAlert - stock),
+      purchasePrice: Math.max(0, Number(item.purchasePrice) || 0),
+      sellingPrice: Math.max(0, Number(item.sellingPrice) || 0),
+      soldCount: Math.max(0, Number(item.soldCount) || 0),
+      status,
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'out_of_stock' ? -1 : 1;
+    if (a.stock !== b.stock) return a.stock - b.stock;
+    if (b.deficit !== a.deficit) return b.deficit - a.deficit;
+    return a.name.localeCompare(b.name, 'bn');
+  });
+
+  return {
+    items: rows,
+    outOfStockCount,
+    lowStockOnlyCount,
+    totalLowCount: rows.length,
+  };
+}
+
+export type TopSellerReminderSeverity = 'out_of_stock' | 'low_stock' | 'fast_moving';
+
+export interface TopSellerStockReminderItem {
+  inventoryId: string;
+  name: string;
+  category: string;
+  salesRank: number;
+  stock: number;
+  lowStockAlert: number;
+  sold7Days: number;
+  soldMonth: number;
+  revenue7Days: number;
+  revenueMonth: number;
+  estimatedDaysLeft: number | null;
+  suggestedRestockQty: number;
+  purchasePrice: number;
+  sellingPrice: number;
+  severity: TopSellerReminderSeverity;
+}
+
+export interface TopSellerStockReminderReport {
+  items: TopSellerStockReminderItem[];
+  topSellerRankById: Record<string, number>;
+  outOfStockCount: number;
+  lowStockCount: number;
+  fastMovingCount: number;
+  totalCount: number;
+  signature: string;
+}
+
+export function buildTopSellerStockReminders(params: {
+  todayStr: string;
+  inventory: InventoryItem[];
+  transactions: TelecomTx[];
+  bakiRecords: BakiRecord[];
+}): TopSellerStockReminderReport {
+  const { todayStr, inventory, transactions, bakiRecords } = params;
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(todayStr)
+    ? todayStr
+    : new Date().toISOString().split('T')[0];
+
+  const start7d = shiftYmd(cleanToday, -6);
+  const ym = cleanToday.slice(0, 7);
+  const [yrNum, moNum] = ym.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(yrNum || 2026, moNum || 1, 0)).getUTCDate();
+  const monthStart = `${ym}-01`;
+  const monthEnd = `${ym}-${String(lastDay).padStart(2, '0')}`;
+
+  const report7d = buildTopSellingProductsReport({
+    startDate: start7d,
+    endDate: cleanToday,
+    inventory,
+    transactions,
+    bakiRecords,
+  });
+
+  const reportMonth = buildTopSellingProductsReport({
+    startDate: monthStart,
+    endDate: monthEnd,
+    inventory,
+    transactions,
+    bakiRecords,
+  });
+
+  const invById = new Map<string, InventoryItem>();
+  for (const item of inventory) {
+    invById.set(item.id, item);
+  }
+
+  interface CombinedSales {
+    item: InventoryItem;
+    sold7Days: number;
+    soldMonth: number;
+    revenue7Days: number;
+    revenueMonth: number;
+  }
+
+  const combined = new Map<string, CombinedSales>();
+
+  const ensureEntry = (inventoryId: string): CombinedSales | null => {
+    const existing = combined.get(inventoryId);
+    if (existing) return existing;
+    const inv = invById.get(inventoryId);
+    if (!inv) return null;
+    const created: CombinedSales = {
+      item: inv,
+      sold7Days: 0,
+      soldMonth: 0,
+      revenue7Days: 0,
+      revenueMonth: 0,
+    };
+    combined.set(inventoryId, created);
+    return created;
+  };
+
+  for (const row of report7d.items) {
+    const entry = ensureEntry(row.inventoryId);
+    if (!entry) continue;
+    entry.sold7Days = row.totalQuantity;
+    entry.revenue7Days = row.totalRevenue;
+  }
+
+  for (const row of reportMonth.items) {
+    const entry = ensureEntry(row.inventoryId);
+    if (!entry) continue;
+    entry.soldMonth = row.totalQuantity;
+    entry.revenueMonth = row.totalRevenue;
+  }
+
+  const rankedSold = Array.from(combined.values())
+    .filter((entry) => entry.sold7Days > 0 || entry.soldMonth > 0)
+    .sort((a, b) => {
+      if (b.sold7Days !== a.sold7Days) return b.sold7Days - a.sold7Days;
+      if (b.soldMonth !== a.soldMonth) return b.soldMonth - a.soldMonth;
+      if (b.revenue7Days !== a.revenue7Days) return b.revenue7Days - a.revenue7Days;
+      if (b.revenueMonth !== a.revenueMonth) return b.revenueMonth - a.revenueMonth;
+      return a.item.name.localeCompare(b.item.name, 'bn');
+    });
+
+  const topSellerRankById: Record<string, number> = {};
+  const reminders: TopSellerStockReminderItem[] = [];
+  let outOfStockCount = 0;
+  let lowStockCount = 0;
+  let fastMovingCount = 0;
+
+  rankedSold.forEach((entry, idx) => {
+    const rank = idx + 1;
+    topSellerRankById[entry.item.id] = rank;
+
+    const stock = Math.max(0, Number(entry.item.stock) || 0);
+    const lowStockAlert = Math.max(0, Number(entry.item.lowStockAlert) || 0);
+
+    let severity: TopSellerReminderSeverity | null = null;
+    if (stock <= 0) {
+      severity = 'out_of_stock';
+      outOfStockCount += 1;
+    } else if (stock <= lowStockAlert) {
+      severity = 'low_stock';
+      lowStockCount += 1;
+    } else if (entry.sold7Days > 0 && entry.sold7Days >= stock) {
+      severity = 'fast_moving';
+      fastMovingCount += 1;
+    }
+
+    if (!severity) return;
+
+    const estimatedDaysLeft =
+      entry.sold7Days > 0 ? Math.max(0, Math.floor((stock / entry.sold7Days) * 7)) : null;
+    const targetReserve = Math.max(lowStockAlert * 2, entry.sold7Days * 2, 5);
+    const suggestedRestockQty = Math.max(1, targetReserve - stock);
+
+    reminders.push({
+      inventoryId: entry.item.id,
+      name: entry.item.name,
+      category: entry.item.category,
+      salesRank: rank,
+      stock,
+      lowStockAlert,
+      sold7Days: entry.sold7Days,
+      soldMonth: entry.soldMonth,
+      revenue7Days: entry.revenue7Days,
+      revenueMonth: entry.revenueMonth,
+      estimatedDaysLeft,
+      suggestedRestockQty,
+      purchasePrice: Math.max(0, Number(entry.item.purchasePrice) || 0),
+      sellingPrice: Math.max(0, Number(entry.item.sellingPrice) || 0),
+      severity,
+    });
+  });
+
+  const severityPriority: Record<TopSellerReminderSeverity, number> = {
+    out_of_stock: 0,
+    low_stock: 1,
+    fast_moving: 2,
+  };
+
+  reminders.sort((a, b) => {
+    const sevDiff = severityPriority[a.severity] - severityPriority[b.severity];
+    if (sevDiff !== 0) return sevDiff;
+    if (a.salesRank !== b.salesRank) return a.salesRank - b.salesRank;
+    return a.stock - b.stock;
+  });
+
+  const signature = reminders
+    .map((r) => `${r.inventoryId}:${r.severity}:${r.stock}`)
+    .join('|');
+
+  return {
+    items: reminders,
+    topSellerRankById,
+    outOfStockCount,
+    lowStockCount,
+    fastMovingCount,
+    totalCount: reminders.length,
+    signature,
+  };
 }
 
 const BN_MONTHS = [
@@ -1695,8 +2371,18 @@ export function buildTelecomPeriodReport(params: {
   loans: LoanRecord[];
   savings: SavingsRecord[];
   losses?: LossRecord[];
+  inventory?: InventoryItem[];
 }): TelecomPeriodReport {
-  const { period, anchorDate, transactions, bakiRecords, loans, savings, losses = [] } = params;
+  const {
+    period,
+    anchorDate,
+    transactions,
+    bakiRecords,
+    loans,
+    savings,
+    losses = [],
+    inventory = [],
+  } = params;
   const cleanAnchorDate = /^\d{4}-\d{2}-\d{2}$/.test(anchorDate)
     ? anchorDate
     : new Date().toISOString().split('T')[0];
@@ -1947,6 +2633,36 @@ export function buildTelecomPeriodReport(params: {
   const totalIncome = dailyIncome + serviceIncome + rechargeIncome + toolsIncome;
   const totalExpense = dailyExpense + toolsExpense;
 
+  let cashSalesInPeriod = 0;
+  let bakiSalesInPeriod = 0;
+  let unitsSoldInPeriod = 0;
+
+  for (const tx of periodTransactions) {
+    if (tx.kind === 'income' && !tx.bakiEntryId) {
+      cashSalesInPeriod += Math.max(0, Number(tx.sellingPrice ?? tx.amount) || 0);
+      if (tx.inventoryId || (Number(tx.quantity) || 0) > 0) {
+        unitsSoldInPeriod += Math.max(1, Math.floor(Number(tx.quantity) || 1));
+      }
+    }
+  }
+
+  for (const b of bakiRecords) {
+    const entries = getCustomerBakiEntries(b);
+    for (const e of entries) {
+      if (e.type !== 'due' || !inRange(e.date)) continue;
+      if (e.dueSource === 'product' || Boolean(e.inventoryId)) {
+        bakiSalesInPeriod += Math.max(0, Number(e.amount) || 0);
+        if (e.quantity && Number(e.quantity) > 0) {
+          unitsSoldInPeriod += Math.floor(Number(e.quantity));
+        } else if (e.inventoryId) {
+          unitsSoldInPeriod += parseQuantityFromDescription(e.description);
+        }
+      }
+    }
+  }
+
+  const totalSalesInPeriod = cashSalesInPeriod + bakiSalesInPeriod;
+
   return {
     period,
     rangeLabel,
@@ -1982,17 +2698,88 @@ export function buildTelecomPeriodReport(params: {
     totalLossInPeriod,
     lossCountInPeriod: periodLosses.length,
     transactionCount: periodTransactions.length,
+    totalSalesInPeriod,
+    cashSalesInPeriod,
+    bakiSalesInPeriod,
+    unitsSoldInPeriod,
     periodTransactions,
     timelineRows,
+    topSellingProducts: buildTopSellingProductsReport({
+      startDate,
+      endDate,
+      inventory,
+      transactions,
+      bakiRecords,
+    }),
+    lowStockReport: buildLowStockReport(inventory),
   };
+}
+
+export function buildTopSellingProductsCsv(
+  report: TopSellingProductsReport,
+  rangeLabel: string
+): string {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines: string[] = [
+    ['ডকুমেন্ট কম্পিউটার - সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের তালিকা', rangeLabel].map(esc).join(','),
+    ['ক্রম', 'পণ্যের নাম', 'ক্যাটাগরি', 'মোট বিক্রি (পিস)', 'নগদ বিক্রি', 'বাকি বিক্রি', 'মোট বিক্রয়মূল্য (BDT)', 'মোট লাভ (BDT)', 'বর্তমান স্টক']
+      .map(esc)
+      .join(','),
+    ...report.items.map((row, idx) =>
+      [
+        idx + 1,
+        row.name,
+        row.category,
+        row.totalQuantity,
+        row.cashQuantity,
+        row.bakiQuantity,
+        row.totalRevenue,
+        row.totalProfit,
+        row.currentStock,
+      ]
+        .map(esc)
+        .join(',')
+    ),
+  ];
+  return '\uFEFF' + lines.join('\n');
+}
+
+export function buildLowStockCsv(lowStockReport: LowStockReport): string {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines: string[] = [
+    ['ডকুমেন্ট কম্পিউটার - লো স্টক তালিকা', `মোট ${lowStockReport.totalLowCount}টি`]
+      .map(esc)
+      .join(','),
+    ['ক্রম', 'পণ্যের নাম', 'ক্যাটাগরি', 'বর্তমান স্টক', 'সতর্কতা সীমা', 'অবস্থা', 'ক্রয়মূল্য (BDT)', 'বিক্রয়মূল্য (BDT)']
+      .map(esc)
+      .join(','),
+    ...lowStockReport.items.map((item, idx) =>
+      [
+        idx + 1,
+        item.name,
+        item.category,
+        item.stock,
+        item.lowStockAlert,
+        item.status === 'out_of_stock' ? 'স্টক শেষ' : 'লো স্টক',
+        item.purchasePrice,
+        item.sellingPrice,
+      ]
+        .map(esc)
+        .join(',')
+    ),
+  ];
+  return '\uFEFF' + lines.join('\n');
 }
 
 export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [
-    ['তানভীর টেলিকম - আর্থিক রিপোর্ট', report.rangeLabel].map(esc).join(','),
+    ['ডকুমেন্ট কম্পিউটার - আর্থিক রিপোর্ট', report.rangeLabel].map(esc).join(','),
     '',
     ['সারসংক্ষেপ', 'টাকা (BDT)'].map(esc).join(','),
+    ['মোট পণ্য বিক্রয় (নগদ + বাকি)', report.totalSalesInPeriod].map(esc).join(','),
+    ['নগদ বিক্রি', report.cashSalesInPeriod].map(esc).join(','),
+    ['বাকি বিক্রি', report.bakiSalesInPeriod].map(esc).join(','),
     ['মোট আয়', report.totalIncome].map(esc).join(','),
     ['দৈনিক বিক্রি ও অন্যান্য আয়', report.dailyIncome].map(esc).join(','),
     ['দোকানের সার্ভিস হতে আয়', report.serviceIncome].map(esc).join(','),
@@ -2014,6 +2801,54 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
       [row.label, row.income, row.expense, row.netProfit, row.savingsDeposit].map(esc).join(',')
     ),
   ];
+
+  if (report.topSellingProducts.items.length > 0) {
+    lines.push(
+      '',
+      ['সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের তালিকা', report.rangeLabel].map(esc).join(','),
+      ['ক্রম', 'পণ্যের নাম', 'ক্যাটাগরি', 'মোট বিক্রি (পিস)', 'নগদ', 'বাকি', 'মোট বিক্রয়মূল্য', 'লাভ']
+        .map(esc)
+        .join(','),
+      ...report.topSellingProducts.items.map((item, idx) =>
+        [
+          idx + 1,
+          item.name,
+          item.category,
+          item.totalQuantity,
+          item.cashQuantity,
+          item.bakiQuantity,
+          item.totalRevenue,
+          item.totalProfit,
+        ]
+          .map(esc)
+          .join(',')
+      )
+    );
+  }
+
+  if (report.lowStockReport.items.length > 0) {
+    lines.push(
+      '',
+      ['লো স্টক তালিকা', `মোট ${report.lowStockReport.totalLowCount}টি`].map(esc).join(','),
+      ['ক্রম', 'পণ্যের নাম', 'ক্যাটাগরি', 'বর্তমান স্টক', 'সতর্কতা সীমা', 'অবস্থা', 'ক্রয়মূল্য']
+        .map(esc)
+        .join(','),
+      ...report.lowStockReport.items.map((item, idx) =>
+        [
+          idx + 1,
+          item.name,
+          item.category,
+          item.stock,
+          item.lowStockAlert,
+          item.status === 'out_of_stock' ? 'স্টক শেষ' : 'লো স্টক',
+          item.purchasePrice,
+        ]
+          .map(esc)
+          .join(',')
+      )
+    );
+  }
+
   return '\uFEFF' + lines.join('\n');
 }
 
@@ -2355,4 +3190,398 @@ export function filterHouseholdTransactions(
     })
     .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
 }
+
+export interface BakiPaymentAllocationSummary {
+  entryId: string;
+  serviceIncome: number;
+  serviceBreakdown: Array<{ serviceType: ShopServiceType; amount: number }>;
+  productCollected: number;
+  productProfit: number;
+  generalAmount: number;
+  untaggedOrAdvanceAmount: number;
+  totalIncomeToAdd: number;
+  syncIncome: boolean;
+}
+
+export interface CustomerBakiAllocationsReport {
+  byEntryId: Record<string, BakiPaymentAllocationSummary>;
+  remainingServiceDue: number;
+  remainingProductDue: number;
+  remainingProductProfit: number;
+  remainingGeneralDue: number;
+  remainingUntaggedDue: number;
+}
+
+export function computeCustomerBakiAllocations(
+  customer: BakiRecord,
+  inventory: InventoryItem[] = []
+): CustomerBakiAllocationsReport {
+  const invById = new Map<string, InventoryItem>();
+  for (const item of inventory) {
+    invById.set(item.id, item);
+  }
+
+  const entries = [...getCustomerBakiEntries(customer)];
+  entries.sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    if (a.type !== b.type) return a.type === 'due' ? -1 : 1;
+    return 0;
+  });
+
+  interface DuePoolItem {
+    source: BakiDueSource | 'untagged';
+    serviceType: ShopServiceType;
+    totalAmount: number;
+    totalProfit: number;
+    paidSoFar: number;
+  }
+
+  const duePool: DuePoolItem[] = [];
+  const byEntryId: Record<string, BakiPaymentAllocationSummary> = {};
+
+  for (const e of entries) {
+    const amt = Math.max(0, Number(e.amount) || 0);
+    if (amt <= 0) continue;
+
+    if (e.type === 'due') {
+      const source: BakiDueSource | 'untagged' = e.dueSource
+        ? e.dueSource
+        : e.inventoryId || e.totalProfit !== undefined || e.costAmount !== undefined
+          ? 'product'
+          : 'untagged';
+
+      let totalProfit = 0;
+      if (source === 'product') {
+        if (typeof e.totalProfit === 'number' && Number.isFinite(e.totalProfit)) {
+          totalProfit = Math.max(0, Math.min(amt, e.totalProfit));
+        } else if (typeof e.costAmount === 'number' && Number.isFinite(e.costAmount)) {
+          totalProfit = Math.max(0, amt - Math.max(0, e.costAmount));
+        } else if (e.inventoryId) {
+          const inv = invById.get(e.inventoryId);
+          if (inv) {
+            const qty =
+              e.quantity && Number(e.quantity) > 0
+                ? Math.floor(Number(e.quantity))
+                : parseQuantityFromDescription(e.description);
+            const cost = Math.max(0, Number(inv.purchasePrice) || 0) * qty;
+            totalProfit = Math.max(0, amt - cost);
+          }
+        }
+      }
+
+      duePool.push({
+        source,
+        serviceType: e.serviceType || 'অন্যান্য সার্ভিস',
+        totalAmount: amt,
+        totalProfit,
+        paidSoFar: 0,
+      });
+      continue;
+    }
+
+    let remainingPay = amt;
+    let serviceIncome = 0;
+    const serviceMap = new Map<ShopServiceType, number>();
+    let productCollected = 0;
+    let productProfit = 0;
+    let generalAmount = 0;
+    let untaggedAmount = 0;
+
+    for (const item of duePool) {
+      if (remainingPay <= 0) break;
+      const available = Math.max(0, item.totalAmount - item.paidSoFar);
+      if (available <= 0) continue;
+
+      const take = Math.min(remainingPay, available);
+      if (item.source === 'service') {
+        serviceIncome += take;
+        serviceMap.set(item.serviceType, (serviceMap.get(item.serviceType) || 0) + take);
+      } else if (item.source === 'product') {
+        productCollected += take;
+        const profitBefore =
+          item.totalAmount > 0
+            ? Math.round((item.paidSoFar / item.totalAmount) * item.totalProfit)
+            : 0;
+        const profitAfter =
+          item.totalAmount > 0
+            ? Math.round(((item.paidSoFar + take) / item.totalAmount) * item.totalProfit)
+            : 0;
+        productProfit += Math.max(0, profitAfter - profitBefore);
+      } else if (item.source === 'general') {
+        generalAmount += take;
+      } else {
+        untaggedAmount += take;
+      }
+
+      item.paidSoFar += take;
+      remainingPay -= take;
+    }
+
+    let untaggedOrAdvanceAmount = untaggedAmount + remainingPay;
+    if (e.collectionSourceOverride === 'service' && untaggedOrAdvanceAmount > 0) {
+      const svcType = e.serviceType || 'অন্যান্য সার্ভিস';
+      serviceIncome += untaggedOrAdvanceAmount;
+      serviceMap.set(svcType, (serviceMap.get(svcType) || 0) + untaggedOrAdvanceAmount);
+      untaggedOrAdvanceAmount = 0;
+    } else if (e.collectionSourceOverride === 'product' && untaggedOrAdvanceAmount > 0) {
+      const profitOverride = Math.max(
+        0,
+        Math.min(untaggedOrAdvanceAmount, Number(e.collectionProfitOverride) || 0)
+      );
+      productCollected += untaggedOrAdvanceAmount;
+      productProfit += profitOverride;
+      untaggedOrAdvanceAmount = 0;
+    }
+
+    const syncEnabled = e.syncIncome === true;
+    const finalServiceIncome = syncEnabled ? serviceIncome : 0;
+    const finalProductProfit = syncEnabled ? productProfit : 0;
+
+    byEntryId[e.id] = {
+      entryId: e.id,
+      serviceIncome: finalServiceIncome,
+      serviceBreakdown: syncEnabled
+        ? Array.from(serviceMap.entries()).map(([serviceType, amount]) => ({
+            serviceType,
+            amount,
+          }))
+        : [],
+      productCollected,
+      productProfit: finalProductProfit,
+      generalAmount,
+      untaggedOrAdvanceAmount,
+      totalIncomeToAdd: finalServiceIncome + finalProductProfit,
+      syncIncome: syncEnabled,
+    };
+  }
+
+  let remainingServiceDue = 0;
+  let remainingProductDue = 0;
+  let remainingProductProfit = 0;
+  let remainingGeneralDue = 0;
+  let remainingUntaggedDue = 0;
+
+  for (const item of duePool) {
+    const unpaid = Math.max(0, item.totalAmount - item.paidSoFar);
+    if (unpaid <= 0) continue;
+    if (item.source === 'service') remainingServiceDue += unpaid;
+    else if (item.source === 'product') {
+      remainingProductDue += unpaid;
+      const profitTaken =
+        item.totalAmount > 0
+          ? Math.round((item.paidSoFar / item.totalAmount) * item.totalProfit)
+          : 0;
+      remainingProductProfit += Math.max(0, item.totalProfit - profitTaken);
+    } else if (item.source === 'general') remainingGeneralDue += unpaid;
+    else remainingUntaggedDue += unpaid;
+  }
+
+  return {
+    byEntryId,
+    remainingServiceDue,
+    remainingProductDue,
+    remainingProductProfit,
+    remainingGeneralDue,
+    remainingUntaggedDue,
+  };
+}
+
+export interface BakiPaymentIncomePreview {
+  serviceIncome: number;
+  productCollected: number;
+  productProfit: number;
+  totalIncomeToAdd: number;
+  untaggedOrAdvanceAmount: number;
+  hasUntaggedOrAdvance: boolean;
+}
+
+export function previewBakiPaymentIncome(params: {
+  customer: BakiRecord;
+  inventory?: InventoryItem[];
+  paymentAmount: number;
+  paymentDate?: string;
+  editingEntryId?: string | null;
+  collectionSourceOverride?: BakiDueSource;
+  collectionProfitOverride?: number;
+  serviceType?: ShopServiceType;
+  syncIncome?: boolean;
+}): BakiPaymentIncomePreview {
+  const amt = Math.max(0, Number(params.paymentAmount) || 0);
+  if (amt <= 0) {
+    return {
+      serviceIncome: 0,
+      productCollected: 0,
+      productProfit: 0,
+      totalIncomeToAdd: 0,
+      untaggedOrAdvanceAmount: 0,
+      hasUntaggedOrAdvance: false,
+    };
+  }
+
+  const prevEntries = getCustomerBakiEntries(params.customer);
+  const previewId = params.editingEntryId || '__preview-payment__';
+  const simEntries: BakiLedgerEntry[] = params.editingEntryId
+    ? prevEntries.map((e) =>
+        e.id === params.editingEntryId
+          ? {
+              ...e,
+              type: 'payment',
+              amount: amt,
+              date: params.paymentDate || e.date,
+              collectionSourceOverride: params.collectionSourceOverride,
+              collectionProfitOverride: params.collectionProfitOverride,
+              serviceType: params.serviceType,
+              syncIncome: params.syncIncome !== false,
+            }
+          : e
+      )
+    : [
+        ...prevEntries,
+        {
+          id: previewId,
+          type: 'payment',
+          amount: amt,
+          date: params.paymentDate || '9999-12-31',
+          description: 'Preview',
+          collectionSourceOverride: params.collectionSourceOverride,
+          collectionProfitOverride: params.collectionProfitOverride,
+          serviceType: params.serviceType,
+          syncIncome: params.syncIncome !== false,
+          createdAt: Number.MAX_SAFE_INTEGER,
+        },
+      ];
+
+  // Probe without override first to know if any portion hits untagged or advance dues
+  const rawProbeEntries = simEntries.map((e) =>
+    e.id === previewId
+      ? {
+          ...e,
+          collectionSourceOverride: undefined,
+          collectionProfitOverride: undefined,
+          syncIncome: true,
+        }
+      : e
+  );
+  const rawReport = computeCustomerBakiAllocations(
+    { ...params.customer, entries: rawProbeEntries },
+    params.inventory || []
+  );
+  const rawAlloc = rawReport.byEntryId[previewId];
+
+  const actualReport = computeCustomerBakiAllocations(
+    { ...params.customer, entries: simEntries },
+    params.inventory || []
+  );
+  const actualAlloc = actualReport.byEntryId[previewId];
+
+  return {
+    serviceIncome: actualAlloc?.serviceIncome || 0,
+    productCollected: actualAlloc?.productCollected || 0,
+    productProfit: actualAlloc?.productProfit || 0,
+    totalIncomeToAdd: actualAlloc?.totalIncomeToAdd || 0,
+    untaggedOrAdvanceAmount: rawAlloc?.untaggedOrAdvanceAmount || 0,
+    hasUntaggedOrAdvance: (rawAlloc?.untaggedOrAdvanceAmount || 0) > 0,
+  };
+}
+
+export function syncCustomerBakiIncomeTransactions(params: {
+  transactions: TelecomTx[];
+  customer: BakiRecord;
+  inventory?: InventoryItem[];
+}): {
+  updatedTransactions: TelecomTx[];
+  generatedByEntryId: Record<string, BakiPaymentAllocationSummary>;
+} {
+  const { transactions, customer, inventory = [] } = params;
+  const allocations = computeCustomerBakiAllocations(customer, inventory);
+  const entries = getCustomerBakiEntries(customer);
+  const entryById = new Map<string, BakiLedgerEntry>();
+  for (const e of entries) {
+    entryById.set(e.id, e);
+  }
+
+  const generatedTxs: TelecomTx[] = [];
+  const generatedIds = new Set<string>();
+
+  for (const entry of entries) {
+    if (entry.type !== 'payment') continue;
+    const alloc = allocations.byEntryId[entry.id];
+    if (!alloc || !alloc.syncIncome || alloc.totalIncomeToAdd <= 0) continue;
+
+    const noteParts: string[] = [];
+    if (entry.description && entry.description !== 'নগদ জমা / পেলাম') {
+      noteParts.push(entry.description);
+    }
+    if (entry.note) {
+      noteParts.push(entry.note);
+    }
+    const baseNote = noteParts.join(' · ');
+
+    alloc.serviceBreakdown.forEach((part, idx) => {
+      if (part.amount <= 0) return;
+      const id = `tx-baki-${entry.id}-svc-${idx}`;
+      generatedIds.add(id);
+      generatedTxs.push({
+        id,
+        kind: 'service_income',
+        title: `${customer.customerName} — সার্ভিস বাকি আদায়`,
+        category: 'সার্ভিস বাকি আদায়',
+        serviceType: part.serviceType,
+        amount: part.amount,
+        bakiCustomerId: customer.id,
+        bakiEntryId: entry.id,
+        bakiCollectionSource: 'service',
+        date: entry.date,
+        time: entry.time,
+        note: baseNote || 'সার্ভিসের বাকি টাকা আদায়',
+        createdAt: entry.createdAt,
+      });
+    });
+
+    if (alloc.productProfit > 0) {
+      const id = `tx-baki-${entry.id}-prod`;
+      generatedIds.add(id);
+      const prodNote = `আদায়: ৳${alloc.productCollected.toLocaleString('en-US')} · লভ্যাংশ আয়: ৳${alloc.productProfit.toLocaleString('en-US')}${
+        baseNote ? ` · ${baseNote}` : ''
+      }`;
+      generatedTxs.push({
+        id,
+        kind: 'income',
+        title: `${customer.customerName} — পণ্যের বাকি আদায় (লভ্যাংশ)`,
+        category: 'পণ্য বিক্রি (বাকি আদায়)',
+        amount: alloc.productProfit,
+        bakiCustomerId: customer.id,
+        bakiEntryId: entry.id,
+        bakiCollectionSource: 'product',
+        date: entry.date,
+        time: entry.time,
+        note: prodNote,
+        createdAt: entry.createdAt + (alloc.serviceIncome > 0 ? 1 : 0),
+      });
+    }
+  }
+
+  // Sort newly generated txs newest first
+  generatedTxs.sort((a, b) =>
+    a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)
+  );
+
+  const nonCustomerTxs = transactions.filter(
+    (tx) => tx.bakiCustomerId !== customer.id && !generatedIds.has(tx.id)
+  );
+
+  return {
+    updatedTransactions: [...generatedTxs, ...nonCustomerTxs],
+    generatedByEntryId: allocations.byEntryId,
+  };
+}
+
+export function removeCustomerBakiIncomeTransactions(
+  transactions: TelecomTx[],
+  customerId: string
+): TelecomTx[] {
+  return transactions.filter((tx) => tx.bakiCustomerId !== customerId);
+}
+
 

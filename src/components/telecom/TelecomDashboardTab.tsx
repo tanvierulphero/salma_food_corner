@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  BellRing,
   Package,
   PiggyBank,
   Plus,
@@ -11,6 +12,7 @@ import {
   Wrench,
   AlertTriangle,
   Printer,
+  X,
 } from 'lucide-react';
 import { formatDateDMY, formatMonthMY, resolveTxTime } from '../../utils/dateFormatter';
 import {
@@ -18,6 +20,7 @@ import {
   type TelecomSummary,
   type TelecomTx,
   type TelecomTxKind,
+  type TopSellerStockReminderReport,
 } from '../../utils/telecomLedger';
 
 interface Props {
@@ -26,6 +29,10 @@ interface Props {
   todaySummary: TelecomSummary;
   currentMonthPrefix: string;
   recentTransactions: TelecomTx[];
+  topSellerReminders?: TopSellerStockReminderReport;
+  reminderBannerDismissed?: boolean;
+  onDismissReminderBanner?: () => void;
+  onOpenReminderCenter?: () => void;
   onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add' | 'household_expense') => void;
   onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'household' | 'loss' | 'reports' | 'tools') => void;
 }
@@ -45,31 +52,86 @@ export const TelecomDashboardTab: React.FC<Props> = ({
   todaySummary,
   currentMonthPrefix,
   recentTransactions,
+  topSellerReminders,
+  reminderBannerDismissed,
+  onDismissReminderBanner,
+  onOpenReminderCenter,
   onQuickAction,
   onNavigateTab,
 }) => {
   const monthDisplay = formatMonthMY(currentMonthPrefix);
+  const monthlyNetCash = monthlySummary.periodNetCash;
+  const formattedMonthlyNetCash =
+    monthlyNetCash < 0
+      ? `- ৳ ${Math.abs(monthlyNetCash).toLocaleString('en-US')}`
+      : `৳ ${monthlyNetCash.toLocaleString('en-US')}`;
+  const formattedCashInHand =
+    summary.cashInHand < 0
+      ? `- ৳ ${Math.abs(summary.cashInHand).toLocaleString('en-US')}`
+      : `৳ ${summary.cashInHand.toLocaleString('en-US')}`;
+
   return (
     <div className="space-y-6">
-      {/* Primary Hero Anchor: Cash in Hand */}
+      {/* Primary Hero Anchor: Overall Cash in Hand + Current Month Sales & Net Cash */}
       <section className="rounded-2xl bg-slate-900 p-5 text-white shadow-sm sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <p className="text-sm font-medium text-slate-300">হাতে থাকা নিট ক্যাশ (Cash in Hand)</p>
             <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
-              ৳ {summary.cashInHand.toLocaleString('en-US')}
+              {formattedCashInHand}
+            </p>
+            <p className="mt-2 text-xs text-slate-300 tabular-nums sm:text-sm">
+              আজকের আয়{' '}
+              <span className="font-semibold text-emerald-400">
+                ৳ {todaySummary.totalSalesAndToolsIncome.toLocaleString('en-US')}
+              </span>{' '}
+              · আজকের খরচ{' '}
+              <span className="font-semibold text-rose-400">
+                ৳ {todaySummary.totalBusinessExpense.toLocaleString('en-US')}
+              </span>
             </p>
           </div>
-          <p className="text-xs text-slate-300 tabular-nums sm:text-sm">
-            চলতি মাস: <span className="font-semibold text-white">{monthDisplay}</span> · আজকের আয়{' '}
-            <span className="font-semibold text-emerald-400">
-              ৳ {todaySummary.totalSalesAndToolsIncome.toLocaleString('en-US')}
-            </span>{' '}
-            · আজকের খরচ{' '}
-            <span className="font-semibold text-rose-400">
-              ৳ {todaySummary.totalBusinessExpense.toLocaleString('en-US')}
-            </span>
-          </p>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:shrink-0">
+            <button
+              type="button"
+              data-testid="monthly-sales-card"
+              onClick={() => onNavigateTab('reports')}
+              className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-left transition-colors hover:border-sky-400 sm:min-w-[235px]"
+            >
+              <p className="text-xs font-medium text-slate-300">
+                চলতি মাসের বিক্রয়ের পরিমাণ ({monthDisplay})
+              </p>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-sky-300 tabular-nums sm:text-3xl">
+                ৳ {monthlySummary.productSalesAmount.toLocaleString('en-US')}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-300 tabular-nums">
+                নগদ: ৳ {monthlySummary.cashProductSalesAmount.toLocaleString('en-US')} · বাকি: ৳{' '}
+                {monthlySummary.bakiProductSalesAmount.toLocaleString('en-US')}
+                {monthlySummary.productSalesUnits > 0 ? ` · ${monthlySummary.productSalesUnits} পিস` : ''}
+              </p>
+            </button>
+
+            <div
+              data-testid="monthly-net-cash-card"
+              className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 sm:min-w-[235px]"
+            >
+              <p className="text-xs font-medium text-slate-300">
+                চলতি মাসের নিট ক্যাশ ({monthDisplay})
+              </p>
+              <p
+                className={`mt-1 text-2xl font-bold tracking-tight tabular-nums sm:text-3xl ${
+                  monthlyNetCash >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {formattedMonthlyNetCash}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-300 tabular-nums">
+                মাসিক আগমন: ৳ {monthlySummary.periodCashInflows.toLocaleString('en-US')} · ব্যয়/সমন্বয়: ৳{' '}
+                {monthlySummary.periodCashOutflows.toLocaleString('en-US')}
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -180,6 +242,82 @@ export const TelecomDashboardTab: React.FC<Props> = ({
           </span>
         </button>
       </section>
+
+      {topSellerReminders && topSellerReminders.totalCount > 0 && !reminderBannerDismissed && (
+        <section
+          aria-label="সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের স্টক রিমাইন্ডার"
+          className={`rounded-2xl border p-4 ${
+            topSellerReminders.outOfStockCount > 0
+              ? 'border-rose-200 bg-rose-50/70'
+              : 'border-amber-200 bg-amber-50/70'
+          }`}
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <BellRing
+                  className={`h-4 w-4 shrink-0 ${
+                    topSellerReminders.outOfStockCount > 0 ? 'text-rose-600' : 'text-amber-700'
+                  }`}
+                />
+                <h2 className="text-sm font-bold text-slate-900">
+                  সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের স্টক রিমাইন্ডার ({topSellerReminders.totalCount}টি)
+                </h2>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {topSellerReminders.items.slice(0, 3).map((item) => (
+                  <span
+                    key={item.inventoryId}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border bg-white px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                      item.severity === 'out_of_stock'
+                        ? 'border-rose-200 text-rose-700'
+                        : item.severity === 'low_stock'
+                          ? 'border-amber-200 text-amber-800'
+                          : 'border-indigo-200 text-indigo-700'
+                    }`}
+                  >
+                    <span className="font-bold text-slate-900">#{item.salesRank}</span>
+                    <span>{item.name}</span>
+                    <span className="text-slate-400">·</span>
+                    <span>৭ দিনে বিক্রি {item.sold7Days}</span>
+                    <span className="text-slate-400">·</span>
+                    <span>
+                      {item.stock <= 0 ? 'স্টক শেষ' : `স্টক ${item.stock}`}
+                    </span>
+                  </span>
+                ))}
+                {topSellerReminders.totalCount > 3 && (
+                  <span className="inline-flex items-center rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">
+                    +{topSellerReminders.totalCount - 3}টি আরও
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {onOpenReminderCenter && (
+                <button
+                  type="button"
+                  onClick={onOpenReminderCenter}
+                  className="min-h-[38px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                >
+                  রিমাইন্ডার ও স্টক নিন
+                </button>
+              )}
+              {onDismissReminderBanner && (
+                <button
+                  type="button"
+                  onClick={onDismissReminderBanner}
+                  aria-label="ড্যাশবোর্ড রিমাইন্ডার ব্যানার লুকান"
+                  className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {monthlySummary.totalLoss > 0 && (
         <button

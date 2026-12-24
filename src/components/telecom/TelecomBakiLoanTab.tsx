@@ -20,19 +20,40 @@ import { AmountCalcInput } from '../AmountCalcInput';
 import { DateInputDMY } from '../DateInputDMY';
 import { parseAmountValue } from '../../utils/mathInput';
 import {
+  SHOP_SERVICE_TYPES,
+  computeCustomerBakiAllocations,
   computeCustomerLedgerRows,
   filterBakiCustomers,
   getLoanRepaymentsWithSerial,
   getNextLoanInstallmentNumber,
+  previewBakiPaymentIncome,
   type BakiCustomerStatusFilter,
+  type BakiDueSource,
   type BakiRecord,
   type BakiTxType,
+  type InventoryItem,
   type LoanRecord,
+  type ShopServiceType,
 } from '../../utils/telecomLedger';
+
+export interface CustomerEntryInput {
+  type: BakiTxType;
+  amount: number;
+  date: string;
+  description: string;
+  note?: string;
+  dueSource?: BakiDueSource;
+  serviceType?: ShopServiceType;
+  totalProfit?: number;
+  collectionSourceOverride?: BakiDueSource;
+  collectionProfitOverride?: number;
+  syncIncome?: boolean;
+}
 
 interface Props {
   todayStr: string;
   bakiRecords: BakiRecord[];
+  inventory?: InventoryItem[];
   loans: LoanRecord[];
   selectedCustomerId: string | null;
   onSelectCustomer: (id: string | null) => void;
@@ -42,14 +63,11 @@ interface Props {
     input: { customerName: string; phone?: string; address?: string; description?: string }
   ) => boolean;
   onDeleteCustomer: (customerId: string) => void;
-  onAddCustomerEntry: (
-    customerId: string,
-    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
-  ) => boolean;
+  onAddCustomerEntry: (customerId: string, input: CustomerEntryInput) => boolean;
   onUpdateCustomerEntry: (
     customerId: string,
     entryId: string,
-    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+    input: CustomerEntryInput
   ) => boolean;
   onDeleteCustomerEntry: (customerId: string, entryId: string) => void;
   onAddLoan: () => void;
@@ -61,6 +79,7 @@ interface Props {
 export const TelecomBakiLoanTab: React.FC<Props> = ({
   todayStr,
   bakiRecords,
+  inventory = [],
   loans,
   selectedCustomerId,
   onSelectCustomer,
@@ -90,12 +109,24 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
     date: string;
     description: string;
     note: string;
+    dueSource: BakiDueSource;
+    serviceType: ShopServiceType;
+    totalProfit: string;
+    collectionSourceOverride: BakiDueSource;
+    collectionProfitOverride: string;
+    syncIncome: boolean;
   }>({
     type: 'due',
     amount: '',
     date: todayStr,
     description: '',
     note: '',
+    dueSource: 'service',
+    serviceType: SHOP_SERVICE_TYPES[4],
+    totalProfit: '',
+    collectionSourceOverride: 'general',
+    collectionProfitOverride: '',
+    syncIncome: true,
   });
   const [entryTypeFilter, setEntryTypeFilter] = useState<'all' | 'due' | 'payment'>('all');
   const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
@@ -139,6 +170,31 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
     return computeCustomerLedgerRows(activeCustomer);
   }, [activeCustomer]);
 
+  const customerAllocations = useMemo(() => {
+    if (!activeCustomer) return null;
+    return computeCustomerBakiAllocations(activeCustomer, inventory);
+  }, [activeCustomer, inventory]);
+
+  const paymentIncomePreview = useMemo(() => {
+    if (!activeCustomer || !entryFormOpen || entryForm.type !== 'payment') return null;
+    const amt = parseAmountValue(entryForm.amount);
+    const profitOverride = parseAmountValue(entryForm.collectionProfitOverride);
+    return previewBakiPaymentIncome({
+      customer: activeCustomer,
+      inventory,
+      paymentAmount: amt,
+      paymentDate: entryForm.date,
+      editingEntryId,
+      collectionSourceOverride:
+        entryForm.collectionSourceOverride !== 'general'
+          ? entryForm.collectionSourceOverride
+          : undefined,
+      collectionProfitOverride: profitOverride,
+      serviceType: entryForm.serviceType,
+      syncIncome: entryForm.syncIncome,
+    });
+  }, [activeCustomer, entryFormOpen, entryForm, editingEntryId, inventory]);
+
   const filteredLedgerRows = useMemo(() => {
     if (entryTypeFilter === 'all') return ledgerRows;
     return ledgerRows.filter((row) => row.type === entryTypeFilter);
@@ -169,12 +225,27 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
   const openEntryForm = (type: BakiTxType, existing?: (typeof ledgerRows)[number]) => {
     if (existing) {
       setEditingEntryId(existing.id);
+      const inferredSource: BakiDueSource = existing.dueSource
+        ? existing.dueSource
+        : existing.inventoryId || existing.totalProfit !== undefined
+          ? 'product'
+          : 'general';
       setEntryForm({
         type: existing.type,
         amount: String(existing.amount),
         date: existing.date,
         description: existing.description,
         note: existing.note || '',
+        dueSource: inferredSource,
+        serviceType: existing.serviceType || SHOP_SERVICE_TYPES[4],
+        totalProfit:
+          existing.totalProfit !== undefined ? String(existing.totalProfit) : '',
+        collectionSourceOverride: existing.collectionSourceOverride || 'general',
+        collectionProfitOverride:
+          existing.collectionProfitOverride !== undefined
+            ? String(existing.collectionProfitOverride)
+            : '',
+        syncIncome: existing.syncIncome !== false,
       });
     } else {
       setEditingEntryId(null);
@@ -184,6 +255,12 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
         date: todayStr,
         description: '',
         note: '',
+        dueSource: 'service',
+        serviceType: SHOP_SERVICE_TYPES[4],
+        totalProfit: '',
+        collectionSourceOverride: 'general',
+        collectionProfitOverride: '',
+        syncIncome: true,
       });
     }
     setEntryFormOpen(true);
@@ -194,13 +271,44 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
     e.preventDefault();
     if (!activeCustomer) return;
     const amt = parseAmountValue(entryForm.amount);
-    const payload = {
+    const parsedProfit = entryForm.totalProfit.trim()
+      ? parseAmountValue(entryForm.totalProfit)
+      : undefined;
+    const parsedOverrideProfit = entryForm.collectionProfitOverride.trim()
+      ? parseAmountValue(entryForm.collectionProfitOverride)
+      : undefined;
+
+    const payload: CustomerEntryInput = {
       type: entryForm.type,
       amount: amt,
       date: entryForm.date,
       description: entryForm.description,
       note: entryForm.note,
+      ...(entryForm.type === 'due'
+        ? {
+            dueSource: entryForm.dueSource,
+            serviceType:
+              entryForm.dueSource === 'service' ? entryForm.serviceType : undefined,
+            totalProfit:
+              entryForm.dueSource === 'product' ? parsedProfit ?? 0 : undefined,
+          }
+        : {
+            collectionSourceOverride:
+              entryForm.collectionSourceOverride !== 'general'
+                ? entryForm.collectionSourceOverride
+                : undefined,
+            serviceType:
+              entryForm.collectionSourceOverride === 'service'
+                ? entryForm.serviceType
+                : undefined,
+            collectionProfitOverride:
+              entryForm.collectionSourceOverride === 'product'
+                ? parsedOverrideProfit ?? 0
+                : undefined,
+            syncIncome: entryForm.syncIncome,
+          }),
     };
+
     const ok = editingEntryId
       ? onUpdateCustomerEntry(activeCustomer.id, editingEntryId, payload)
       : onAddCustomerEntry(activeCustomer.id, payload);
@@ -214,6 +322,12 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
         date: todayStr,
         description: '',
         note: '',
+        dueSource: 'service',
+        serviceType: SHOP_SERVICE_TYPES[4],
+        totalProfit: '',
+        collectionSourceOverride: 'general',
+        collectionProfitOverride: '',
+        syncIncome: true,
       });
     }
   };
@@ -929,6 +1043,230 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                             </div>
                           </div>
 
+                          {entryForm.type === 'due' ? (
+                            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                              <span className="block text-xs font-semibold text-slate-700">
+                                বাকির ধরন (আদায়ের সময় আয় নির্ধারণের জন্য)
+                              </span>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {(
+                                  [
+                                    ['service', 'সার্ভিস বাকি'],
+                                    ['product', 'পণ্য বাকি'],
+                                    ['general', 'সাধারণ / ধার'],
+                                  ] as const
+                                ).map(([src, lbl]) => (
+                                  <button
+                                    key={src}
+                                    type="button"
+                                    onClick={() =>
+                                      setEntryForm((p) => ({ ...p, dueSource: src }))
+                                    }
+                                    className={`min-h-[36px] rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                                      entryForm.dueSource === src
+                                        ? 'border-amber-600 bg-amber-50 text-amber-800'
+                                        : 'border-slate-200 bg-slate-50 text-slate-600'
+                                    }`}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {entryForm.dueSource === 'service' && (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
+                                  <div>
+                                    <label
+                                      htmlFor="cust-due-service-type"
+                                      className="block text-xs font-semibold text-slate-700"
+                                    >
+                                      সার্ভিসের ধরন
+                                    </label>
+                                    <select
+                                      id="cust-due-service-type"
+                                      value={entryForm.serviceType}
+                                      onChange={(e) =>
+                                        setEntryForm((p) => ({
+                                          ...p,
+                                          serviceType: e.target.value as ShopServiceType,
+                                        }))
+                                      }
+                                      className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900"
+                                    >
+                                      {SHOP_SERVICE_TYPES.map((st) => (
+                                        <option key={st} value={st}>
+                                          {st}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <p className="text-[11px] text-indigo-700 bg-indigo-50 rounded-lg px-2.5 py-2">
+                                    সার্ভিসের বাকি টাকা আদায় করলে সম্পূর্ণ আদায়কৃত টাকা আয় হিসেবে যোগ হবে।
+                                  </p>
+                                </div>
+                              )}
+
+                              {entryForm.dueSource === 'product' && (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-end">
+                                  <div>
+                                    <label
+                                      htmlFor="cust-due-profit"
+                                      className="block text-xs font-semibold text-slate-700"
+                                    >
+                                      পণ্যের লভ্যাংশ / লাভ (৳)
+                                    </label>
+                                    <AmountCalcInput
+                                      id="cust-due-profit"
+                                      min={0}
+                                      value={entryForm.totalProfit}
+                                      onValueChange={(val) =>
+                                        setEntryForm((p) => ({ ...p, totalProfit: val }))
+                                      }
+                                      placeholder="যেমন: 300 বা 1200-900"
+                                      className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-bold tabular-nums"
+                                    />
+                                  </div>
+                                  <p className="text-[11px] text-emerald-700 bg-emerald-50 rounded-lg px-2.5 py-2">
+                                    পণ্যের বাকি টাকা আদায় করলে আনুপাতিক লভ্যাংশের টাকা আয় হিসেবে যোগ হবে।
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+                              {paymentIncomePreview && paymentIncomePreview.hasUntaggedOrAdvance && (
+                                <div className="space-y-2 border-b border-slate-100 pb-2.5">
+                                  <p className="text-xs font-semibold text-slate-700">
+                                    আদায়ের ধরন (আগের / অচিহ্নিত বাকি থেকে আদায়):
+                                  </p>
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    {(
+                                      [
+                                        ['service', 'সার্ভিস বাকি'],
+                                        ['product', 'পণ্য বাকি'],
+                                        ['general', 'সাধারণ বাকি'],
+                                      ] as const
+                                    ).map(([src, lbl]) => (
+                                      <button
+                                        key={src}
+                                        type="button"
+                                        onClick={() =>
+                                          setEntryForm((p) => ({
+                                            ...p,
+                                            collectionSourceOverride: src,
+                                          }))
+                                        }
+                                        className={`min-h-[34px] rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                                          entryForm.collectionSourceOverride === src
+                                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                                        }`}
+                                      >
+                                        {lbl}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  {entryForm.collectionSourceOverride === 'service' && (
+                                    <div>
+                                      <label
+                                        htmlFor="cust-pay-service-type"
+                                        className="block text-[11px] font-semibold text-slate-700"
+                                      >
+                                        সার্ভিসের ধরন
+                                      </label>
+                                      <select
+                                        id="cust-pay-service-type"
+                                        value={entryForm.serviceType}
+                                        onChange={(e) =>
+                                          setEntryForm((p) => ({
+                                            ...p,
+                                            serviceType: e.target.value as ShopServiceType,
+                                          }))
+                                        }
+                                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-semibold"
+                                      >
+                                        {SHOP_SERVICE_TYPES.map((st) => (
+                                          <option key={st} value={st}>
+                                            {st}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  )}
+
+                                  {entryForm.collectionSourceOverride === 'product' && (
+                                    <div>
+                                      <label
+                                        htmlFor="cust-pay-profit-override"
+                                        className="block text-[11px] font-semibold text-slate-700"
+                                      >
+                                        এই আদায়ে লভ্যাংশের পরিমাণ (৳)
+                                      </label>
+                                      <AmountCalcInput
+                                        id="cust-pay-profit-override"
+                                        min={0}
+                                        value={entryForm.collectionProfitOverride}
+                                        onValueChange={(val) =>
+                                          setEntryForm((p) => ({
+                                            ...p,
+                                            collectionProfitOverride: val,
+                                          }))
+                                        }
+                                        placeholder="যেমন: 300"
+                                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-sm font-bold tabular-nums"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={entryForm.syncIncome}
+                                    onChange={(e) =>
+                                      setEntryForm((p) => ({
+                                        ...p,
+                                        syncIncome: e.target.checked,
+                                      }))
+                                    }
+                                    className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                                  />
+                                  <span>সার্ভিস / পণ্যের লভ্যাংশ আয়ের খাতায় যোগ করুন</span>
+                                </label>
+
+                                {paymentIncomePreview && (
+                                  <span
+                                    data-testid="payment-income-preview"
+                                    className={`text-xs font-bold tabular-nums ${
+                                      paymentIncomePreview.totalIncomeToAdd > 0
+                                        ? 'text-emerald-700'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {paymentIncomePreview.totalIncomeToAdd > 0
+                                      ? `আয় যুক্ত হবে: ৳ ${paymentIncomePreview.totalIncomeToAdd.toLocaleString('en-US')}`
+                                      : 'আয় যুক্ত: ৳ ০'}
+                                  </span>
+                                )}
+                              </div>
+
+                              {paymentIncomePreview && paymentIncomePreview.totalIncomeToAdd > 0 && (
+                                <p className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 tabular-nums">
+                                  {paymentIncomePreview.serviceIncome > 0 &&
+                                    `সার্ভিস আয়: ৳ ${paymentIncomePreview.serviceIncome.toLocaleString('en-US')}`}
+                                  {paymentIncomePreview.serviceIncome > 0 &&
+                                    paymentIncomePreview.productProfit > 0 &&
+                                    ' · '}
+                                  {paymentIncomePreview.productProfit > 0 &&
+                                    `পণ্যের লভ্যাংশ (৳ ${paymentIncomePreview.productCollected.toLocaleString('en-US')} আদায়ে): ৳ ${paymentIncomePreview.productProfit.toLocaleString('en-US')}`}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
                           <div className="flex gap-2">
                             <button
                               type="submit"
@@ -1014,6 +1352,10 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                           {filteredLedgerRows.map((row) => {
                             const isDue = row.type === 'due';
                             const entryTime = resolveTxTime(row.time, row.createdAt);
+                            const rowAlloc =
+                              !isDue && customerAllocations
+                                ? customerAllocations.byEntryId[row.id]
+                                : undefined;
                             return (
                               <div
                                 key={row.id}
@@ -1028,6 +1370,24 @@ export const TelecomBakiLoanTab: React.FC<Props> = ({
                                     >
                                       {isDue ? 'বাকি / দিলাম' : 'জমা / পেলাম'}
                                     </span>
+                                    {isDue && row.dueSource === 'service' && (
+                                      <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                        সার্ভিস{row.serviceType ? ` · ${row.serviceType}` : ''}
+                                      </span>
+                                    )}
+                                    {isDue && (row.dueSource === 'product' || row.inventoryId) && (
+                                      <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 tabular-nums">
+                                        পণ্য
+                                        {row.totalProfit !== undefined
+                                          ? ` · লভ্যাংশ ৳${row.totalProfit.toLocaleString('en-US')}`
+                                          : ''}
+                                      </span>
+                                    )}
+                                    {!isDue && rowAlloc && rowAlloc.totalIncomeToAdd > 0 && (
+                                      <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                                        আয় যুক্ত: ৳ {rowAlloc.totalIncomeToAdd.toLocaleString('en-US')}
+                                      </span>
+                                    )}
                                     <span aria-hidden="true" className="text-slate-300">
                                       ·
                                     </span>

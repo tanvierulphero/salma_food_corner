@@ -3,6 +3,8 @@ import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
+  Bell,
+  BellRing,
   BookOpen,
   CheckCircle2,
   LayoutDashboard,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { saveToCpanelDb } from './utils/sqlSync';
+import { isSoundEnabled, playAddToCartSound, setSoundEnabled } from './utils/audioFeedback';
 import { AmountCalcInput } from './components/AmountCalcInput';
 import { DateInputDMY } from './components/DateInputDMY';
 import { getCurrentTime12h } from './utils/dateFormatter';
@@ -32,6 +35,7 @@ import {
   isHouseholdTx,
   addCustomerBakiEntry,
   applyLoanRepayment,
+  buildTopSellerStockReminders,
   calculateSavingsByFund,
   calculateTelecomSummary,
   canDeleteInventoryItem,
@@ -42,7 +46,9 @@ import {
   hasInventoryItemSales,
   normalizeCustomerBakiRecords,
   recordBakiSaleForCustomer,
+  removeCustomerBakiIncomeTransactions,
   stripTelecomDemoData,
+  syncCustomerBakiIncomeTransactions,
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
@@ -50,8 +56,8 @@ import {
   deleteTelecomTool,
   normalizeTelecomTools,
   resolveTelecomTxTitle,
+  type BakiDueSource,
   type BakiRecord,
-  type BakiTxType,
   type InventoryCategory,
   type InventoryItem,
   type LoanInstallmentType,
@@ -63,11 +69,14 @@ import {
   type SavingsFundItem,
   type SavingsRecord,
   type ShopServiceType,
+  type TopSellerReminderSeverity,
   type TelecomTx,
   type TelecomTxKind,
   type TelecomToolItem,
 } from './utils/telecomLedger';
 import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
+import { StockReminderCenter } from './components/telecom/StockReminderCenter';
+import type { CustomerEntryInput } from './components/telecom/TelecomBakiLoanTab';
 
 const TelecomLedgerTab = lazy(() =>
   import('./components/telecom/TelecomLedgerTab').then((m) => ({ default: m.TelecomLedgerTab }))
@@ -106,6 +115,7 @@ const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
 const TELECOM_LOSSES_KEY = 'tanvir_telecom_losses';
 const TELECOM_TOOLS_KEY = 'tanvir_telecom_tools';
 const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
+const TELECOM_REMINDER_DISMISSED_KEY = 'tanvir_telecom_reminder_dismissed_v1';
 
 type TelecomTab =
   | 'dashboard'
@@ -142,6 +152,35 @@ export default function TelecomApp() {
 
   const [activeTab, setActiveTab] = useState<TelecomTab>('dashboard');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [stockAlertBanner, setStockAlertBanner] = useState<{
+    text: string;
+    severity: TopSellerReminderSeverity;
+  } | null>(null);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [browserNotifStatus, setBrowserNotifStatus] = useState<
+    'unsupported' | 'default' | 'granted' | 'denied'
+  >(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [dismissedReminder, setDismissedReminder] = useState<{
+    date: string;
+    signature: string;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem(TELECOM_REMINDER_DISMISSED_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.date === 'string' && typeof parsed.signature === 'string') {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return null;
+  });
 
   const [initialState] = useState(() => {
     const rawInventory = loadStoredArray<InventoryItem>(TELECOM_INVENTORY_KEY, () => []);
@@ -242,6 +281,65 @@ export default function TelecomApp() {
     setTimeout(() => setToast(null), 3200);
   };
 
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setSoundEnabledState(next);
+    showToast(next ? 'স্টক রিমাইন্ডার শব্দ চালু হয়েছে।' : 'স্টক রিমাইন্ডার শব্দ বন্ধ করা হয়েছে।');
+  };
+
+  const handleEnableBrowserNotif = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserNotifStatus('unsupported');
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      setBrowserNotifStatus(permission);
+      if (permission === 'granted') {
+        showToast('ব্রাউজার নোটিফিকেশন চালু হয়েছে।');
+      } else if (permission === 'denied') {
+        showToast('ব্রাউজার সেটিংস থেকে নোটিফিকেশন অনুমোদন বন্ধ রয়েছে।', 'error');
+      }
+    } catch {
+      showToast('ব্রাউজার নোটিফিকেশন চালু করা যায়নি।', 'error');
+    }
+  };
+
+  const notifyIfTopSellerStockLow = (
+    soldInventoryId: string,
+    nextInventory: InventoryItem[],
+    nextTransactions: TelecomTx[],
+    nextBakiRecords: BakiRecord[]
+  ) => {
+    const nextReminders = buildTopSellerStockReminders({
+      todayStr,
+      inventory: nextInventory,
+      transactions: nextTransactions,
+      bakiRecords: nextBakiRecords,
+    });
+    const matched = nextReminders.items.find((r) => r.inventoryId === soldInventoryId);
+    if (!matched) return;
+
+    const alertText =
+      matched.severity === 'out_of_stock'
+        ? `সতর্কতা: সর্বোচ্চ বিক্রিত পণ্য "${matched.name}" এর স্টক শেষ হয়ে গেছে! দ্রুত রিস্টক করুন।`
+        : matched.severity === 'low_stock'
+          ? `স্টক রিমাইন্ডার: সর্বোচ্চ বিক্রিত পণ্য "${matched.name}" মাত্র ${matched.stock} পিস বাকি আছে।`
+          : `স্টক রিমাইন্ডার: "${matched.name}" দ্রুত বিক্রি হচ্ছে (৭ দিনে ${matched.sold7Days} পিস) — বর্তমান স্টক ${matched.stock} পিস।`;
+
+    setStockAlertBanner({ text: alertText, severity: matched.severity });
+    playAddToCartSound();
+
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('ডকুমেন্ট কম্পিউটার — স্টক রিমাইন্ডার', { body: alertText });
+      } catch {
+        // Ignore if environment blocks constructors
+      }
+    }
+  };
+
   // Modals
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
@@ -314,13 +412,28 @@ export default function TelecomApp() {
     () => initialState.bakiRecords[0]?.id || null
   );
   const [bakiModalOpen, setBakiModalOpen] = useState(false);
-  const [bakiForm, setBakiForm] = useState({
+  const [bakiForm, setBakiForm] = useState<{
+    customerName: string;
+    phone: string;
+    address: string;
+    note: string;
+    initialDueAmount: string;
+    initialDueDescription: string;
+    initialDueSource: BakiDueSource;
+    initialServiceType: ShopServiceType;
+    initialProductProfit: string;
+    initialPaidAmount: string;
+    date: string;
+  }>({
     customerName: '',
     phone: '',
     address: '',
     note: '',
     initialDueAmount: '',
     initialDueDescription: '',
+    initialDueSource: 'service',
+    initialServiceType: SHOP_SERVICE_TYPES[4],
+    initialProductProfit: '',
     initialPaidAmount: '',
     date: todayStr,
   });
@@ -449,6 +562,33 @@ export default function TelecomApp() {
     }
     return ids;
   }, [inventory, transactions, bakiRecords]);
+
+  const topSellerReminders = useMemo(
+    () =>
+      buildTopSellerStockReminders({
+        todayStr,
+        inventory,
+        transactions,
+        bakiRecords,
+      }),
+    [todayStr, inventory, transactions, bakiRecords]
+  );
+
+  const reminderBannerDismissed = Boolean(
+    dismissedReminder &&
+      dismissedReminder.date === todayStr &&
+      dismissedReminder.signature === topSellerReminders.signature
+  );
+
+  const handleDismissReminderBanner = () => {
+    const payload = { date: todayStr, signature: topSellerReminders.signature };
+    setDismissedReminder(payload);
+    try {
+      localStorage.setItem(TELECOM_REMINDER_DISMISSED_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage failure
+    }
+  };
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -612,8 +752,12 @@ export default function TelecomApp() {
         note: txForm.note.trim(),
         createdAt: Date.now(),
       };
-      setTransactions((prev) => [newTx, ...prev]);
+      const nextTransactions = [newTx, ...transactions];
+      setTransactions(nextTransactions);
       showToast('নতুন লেনদেন সংরক্ষিত হয়েছে।');
+      if (inventoryId) {
+        notifyIfTopSellerStockLow(inventoryId, updatedInv, nextTransactions, bakiRecords);
+      }
     }
 
     setTxModalOpen(false);
@@ -798,8 +942,10 @@ export default function TelecomApp() {
         note: sellForm.note.trim() || `ক্যাশ বিক্রি (বিক্রয়মূল্য: ৳${totalSellingPrice}, লভ্যাংশ: ৳${profit})`,
         createdAt: Date.now(),
       };
-      setTransactions((prev) => [saleTx, ...prev]);
+      const nextTransactions = [saleTx, ...transactions];
+      setTransactions(nextTransactions);
       showToast(`৳ ${totalSellingPrice.toLocaleString('en-US')} ক্যাশ যোগ হয়েছে এবং ৳ ${profit.toLocaleString('en-US')} লভ্যাংশ আয় হিসেবে দেখানো হয়েছে।`);
+      notifyIfTopSellerStockLow(sellItem.id, stockRes.updatedInventory, nextTransactions, bakiRecords);
     } else {
       const paidNow = Math.max(0, Math.min(totalSellingPrice, parseAmountValue(sellForm.paidNow)));
       const bakiSaleRes = recordBakiSaleForCustomer(bakiRecords, {
@@ -809,6 +955,8 @@ export default function TelecomApp() {
         productName: sellItem.name,
         quantity: qty,
         totalAmount: totalSellingPrice,
+        costAmount: totalPurchaseCost,
+        totalProfit: profit,
         paidNow,
         inventoryId: sellItem.id,
         date: todayStr,
@@ -818,10 +966,38 @@ export default function TelecomApp() {
         showToast(bakiSaleRes.error || 'বাকি বিক্রি সম্পন্ন করা যায়নি।', 'error');
         return;
       }
+      const updatedCustomer = bakiSaleRes.updatedRecords.find(
+        (c) => c.id === bakiSaleRes.customerId
+      );
+      let nextTransactions = transactions;
+      let paidProfitIncome = 0;
+      if (updatedCustomer) {
+        const synced = syncCustomerBakiIncomeTransactions({
+          transactions,
+          customer: updatedCustomer,
+          inventory: stockRes.updatedInventory,
+        });
+        nextTransactions = synced.updatedTransactions;
+        if (bakiSaleRes.paymentEntryId) {
+          paidProfitIncome =
+            synced.generatedByEntryId[bakiSaleRes.paymentEntryId]?.productProfit || 0;
+        }
+      }
       setInventory(stockRes.updatedInventory);
       setBakiRecords(bakiSaleRes.updatedRecords);
+      setTransactions(nextTransactions);
       setSelectedCustomerId(bakiSaleRes.customerId);
-      showToast('বাকি বিক্রি কাস্টমারের খাতায় সংরক্ষিত হয়েছে।');
+      showToast(
+        paidProfitIncome > 0
+          ? `বাকি বিক্রি সংরক্ষিত হয়েছে ও নগদ জমার আনুপাতিক লভ্যাংশ (৳ ${paidProfitIncome.toLocaleString('en-US')}) আয় হিসেবে যোগ হয়েছে।`
+          : 'বাকি বিক্রি কাস্টমারের খাতায় সংরক্ষিত হয়েছে।'
+      );
+      notifyIfTopSellerStockLow(
+        sellItem.id,
+        stockRes.updatedInventory,
+        nextTransactions,
+        bakiSaleRes.updatedRecords
+      );
     }
 
     setSellItem(null);
@@ -835,6 +1011,9 @@ export default function TelecomApp() {
     const initialPaidAmount = bakiForm.initialPaidAmount.trim()
       ? parseAmountValue(bakiForm.initialPaidAmount)
       : 0;
+    const initialProductProfit = bakiForm.initialProductProfit.trim()
+      ? parseAmountValue(bakiForm.initialProductProfit)
+      : 0;
 
     const res = createBakiCustomer(bakiRecords, {
       customerName: bakiForm.customerName,
@@ -844,6 +1023,9 @@ export default function TelecomApp() {
       note: bakiForm.note,
       initialDueAmount,
       initialDueDescription: bakiForm.initialDueDescription,
+      initialDueSource: bakiForm.initialDueSource,
+      initialServiceType: bakiForm.initialServiceType,
+      initialProductProfit,
       initialPaidAmount,
     });
 
@@ -852,7 +1034,14 @@ export default function TelecomApp() {
       return;
     }
 
+    const synced = syncCustomerBakiIncomeTransactions({
+      transactions,
+      customer: res.customer,
+      inventory,
+    });
+
     setBakiRecords(res.updatedRecords);
+    setTransactions(synced.updatedTransactions);
     setSelectedCustomerId(res.customer.id);
     setBakiModalOpen(false);
     setBakiForm({
@@ -862,6 +1051,9 @@ export default function TelecomApp() {
       note: '',
       initialDueAmount: '',
       initialDueDescription: '',
+      initialDueSource: 'service',
+      initialServiceType: SHOP_SERVICE_TYPES[4],
+      initialProductProfit: '',
       initialPaidAmount: '',
       date: todayStr,
     });
@@ -885,42 +1077,66 @@ export default function TelecomApp() {
   const handleDeleteCustomer = (customerId: string) => {
     const next = bakiRecords.filter((r) => r.id !== customerId);
     setBakiRecords(next);
+    setTransactions((prev) => removeCustomerBakiIncomeTransactions(prev, customerId));
     if (selectedCustomerId === customerId) {
       setSelectedCustomerId(next[0]?.id || null);
     }
     showToast('কাস্টমার ও তার খাতা মুছে ফেলা হয়েছে।');
   };
 
-  const handleAddCustomerEntry = (
-    customerId: string,
-    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
-  ): boolean => {
+  const handleAddCustomerEntry = (customerId: string, input: CustomerEntryInput): boolean => {
     const res = addCustomerBakiEntry(bakiRecords, customerId, input);
     if (!res.ok) {
       showToast(res.error || 'লেনদেন সংরক্ষণ করা যায়নি।', 'error');
       return false;
     }
+    const updatedCustomer = res.updatedRecords.find((c) => c.id === customerId);
+    let addedIncome = 0;
+    if (updatedCustomer) {
+      const synced = syncCustomerBakiIncomeTransactions({
+        transactions,
+        customer: updatedCustomer,
+        inventory,
+      });
+      setTransactions(synced.updatedTransactions);
+      if (res.entry) {
+        addedIncome = synced.generatedByEntryId[res.entry.id]?.totalIncomeToAdd || 0;
+      }
+    }
     setBakiRecords(res.updatedRecords);
-    showToast(
-      input.type === 'due'
-        ? `৳ ${input.amount.toLocaleString('en-US')} বাকি / দিলাম যোগ হয়েছে।`
-        : `৳ ${input.amount.toLocaleString('en-US')} জমা / পেলাম সংরক্ষিত হয়েছে।`
-    );
+    if (input.type === 'due') {
+      showToast(`৳ ${input.amount.toLocaleString('en-US')} বাকি / দিলাম যোগ হয়েছে।`);
+    } else if (addedIncome > 0) {
+      showToast(
+        `৳ ${input.amount.toLocaleString('en-US')} আদায় হয়েছে এবং ৳ ${addedIncome.toLocaleString('en-US')} আয় হিসেবে যোগ হয়েছে।`
+      );
+    } else {
+      showToast(`৳ ${input.amount.toLocaleString('en-US')} জমা / পেলাম সংরক্ষিত হয়েছে।`);
+    }
     return true;
   };
 
   const handleUpdateCustomerEntry = (
     customerId: string,
     entryId: string,
-    input: { type: BakiTxType; amount: number; date: string; description: string; note?: string }
+    input: CustomerEntryInput
   ): boolean => {
     const res = updateCustomerBakiEntry(bakiRecords, customerId, entryId, input);
     if (!res.ok) {
       showToast(res.error || 'লেনদেন আপডেট করা যায়নি।', 'error');
       return false;
     }
+    const updatedCustomer = res.updatedRecords.find((c) => c.id === customerId);
+    if (updatedCustomer) {
+      const synced = syncCustomerBakiIncomeTransactions({
+        transactions,
+        customer: updatedCustomer,
+        inventory,
+      });
+      setTransactions(synced.updatedTransactions);
+    }
     setBakiRecords(res.updatedRecords);
-    showToast('লেনদেন আপডেট হয়েছে।');
+    showToast('লেনদেন আপডেট হয়েছে ও আয় সমন্বয় করা হয়েছে।');
     return true;
   };
 
@@ -929,6 +1145,15 @@ export default function TelecomApp() {
     if (!res.ok) {
       showToast(res.error || 'লেনদেন মুছা যায়নি।', 'error');
       return;
+    }
+    const updatedCustomer = res.updatedRecords.find((c) => c.id === customerId);
+    if (updatedCustomer) {
+      const synced = syncCustomerBakiIncomeTransactions({
+        transactions,
+        customer: updatedCustomer,
+        inventory,
+      });
+      setTransactions(synced.updatedTransactions);
     }
     setBakiRecords(res.updatedRecords);
     showToast('লেনদেন মুছে ফেলা হয়েছে।');
@@ -1310,7 +1535,7 @@ export default function TelecomApp() {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white">
             <Lock className="h-7 w-7" />
           </div>
-          <h1 className="mt-4 text-center text-2xl font-bold text-slate-900">তানভীর টেলিকম</h1>
+          <h1 className="mt-4 text-center text-2xl font-bold text-slate-900">ডকুমেন্ট কম্পিউটার</h1>
           <p className="mt-1 text-center text-sm text-slate-500">
             ইনভেন্টরি, দৈনিক আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয় প্যানেল
           </p>
@@ -1343,7 +1568,7 @@ export default function TelecomApp() {
               className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500"
             >
               <Unlock className="h-4 w-4" />
-              <span>তানভীর টেলিকমে প্রবেশ করুন</span>
+              <span>ডকুমেন্ট কম্পিউটারে প্রবেশ করুন</span>
             </button>
           </form>
 
@@ -1439,7 +1664,7 @@ export default function TelecomApp() {
             href="/telecom"
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            তানভীর টেলিকম
+            ডকুমেন্ট কম্পিউটার
           </a>
 
           <nav className="hidden md:flex items-center gap-3 lg:gap-5 overflow-x-auto text-xs lg:text-sm font-semibold text-slate-600">
@@ -1460,6 +1685,35 @@ export default function TelecomApp() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setReminderOpen(true)}
+              aria-label={`সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের স্টক রিমাইন্ডার (${topSellerReminders.totalCount}টি)`}
+              className={`relative inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                topSellerReminders.outOfStockCount > 0
+                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  : topSellerReminders.totalCount > 0
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {topSellerReminders.totalCount > 0 ? (
+                <BellRing className="h-4 w-4 shrink-0" />
+              ) : (
+                <Bell className="h-4 w-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">রিমাইন্ডার</span>
+              {topSellerReminders.totalCount > 0 && (
+                <span
+                  data-testid="stock-reminder-badge"
+                  className={`inline-flex min-w-[20px] items-center justify-center rounded-md px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums ${
+                    topSellerReminders.outOfStockCount > 0 ? 'bg-rose-600' : 'bg-amber-600'
+                  }`}
+                >
+                  {topSellerReminders.totalCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -1492,6 +1746,47 @@ export default function TelecomApp() {
         </div>
       )}
 
+      {/* Immediate Post-Sale Top-Seller Stock Reminder Alert */}
+      {stockAlertBanner && (
+        <div className="mx-auto max-w-6xl px-4 pt-3 print:hidden">
+          <div
+            role="alert"
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold sm:text-sm ${
+              stockAlertBanner.severity === 'out_of_stock'
+                ? 'border-rose-200 bg-rose-50 text-rose-800'
+                : stockAlertBanner.severity === 'low_stock'
+                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 shrink-0" />
+              <span>{stockAlertBanner.text}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setReminderOpen(true);
+                  setStockAlertBanner(null);
+                }}
+                className="min-h-[32px] rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                রিমাইন্ডার খুলুন
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockAlertBanner(null)}
+                aria-label="স্টক সতর্কতা বন্ধ করুন"
+                className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg hover:bg-black/5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 py-5">
         <Suspense
@@ -1508,6 +1803,10 @@ export default function TelecomApp() {
               todaySummary={todaySummary}
               currentMonthPrefix={currentMonthPrefix}
               recentTransactions={currentMonthTransactions}
+              topSellerReminders={topSellerReminders}
+              reminderBannerDismissed={reminderBannerDismissed}
+              onDismissReminderBanner={handleDismissReminderBanner}
+              onOpenReminderCenter={() => setReminderOpen(true)}
               onQuickAction={handleQuickAction}
               onNavigateTab={setActiveTab}
             />
@@ -1529,6 +1828,7 @@ export default function TelecomApp() {
             <TelecomInventoryTab
               inventory={inventory}
               soldProductIds={soldProductIds}
+              topSellerReminders={topSellerReminders}
               onAddProduct={() => openProductModal()}
               onEditProduct={(item) => openProductModal(item)}
               onDeleteProduct={(id) => {
@@ -1553,6 +1853,7 @@ export default function TelecomApp() {
             <TelecomBakiLoanTab
               todayStr={todayStr}
               bakiRecords={bakiRecords}
+              inventory={inventory}
               loans={loans}
               selectedCustomerId={selectedCustomerId}
               onSelectCustomer={setSelectedCustomerId}
@@ -1617,6 +1918,8 @@ export default function TelecomApp() {
               loans={loans}
               savings={savings}
               losses={losses}
+              inventory={inventory}
+              onRestockProduct={handleRestockProduct}
             />
           )}
 
@@ -2258,6 +2561,30 @@ export default function TelecomApp() {
                       />
                     </div>
                   </div>
+                  {(() => {
+                    const qtyVal = Math.max(0, Math.floor(Number(sellForm.quantity) || 0));
+                    const totalBillVal = qtyVal * parseAmountValue(sellForm.unitPrice);
+                    const totalProfitVal = Math.max(
+                      0,
+                      totalBillVal - sellItem.purchasePrice * qtyVal
+                    );
+                    const paidNowVal = Math.max(
+                      0,
+                      Math.min(totalBillVal, parseAmountValue(sellForm.paidNow))
+                    );
+                    const upfrontProfit =
+                      totalBillVal > 0 && paidNowVal > 0
+                        ? Math.round((paidNowVal / totalBillVal) * totalProfitVal)
+                        : 0;
+                    return (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900 tabular-nums">
+                        মোট লভ্যাংশ: ৳ {totalProfitVal.toLocaleString('en-US')} ·{' '}
+                        {upfrontProfit > 0
+                          ? `অগ্রিম জমার ৳ ${upfrontProfit.toLocaleString('en-US')} লভ্যাংশ এখন আয় হিসেবে যোগ হবে এবং বাকি টাকা আদায়ের সময় বাকি লভ্যাংশ যোগ হবে।`
+                          : 'বাকি টাকা আদায়ের সময় আনুপাতিক লভ্যাংশ আয় হিসেবে যোগ হবে।'}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div>
@@ -2436,6 +2763,87 @@ export default function TelecomApp() {
                     />
                   </div>
                 </div>
+
+                {parseAmountValue(bakiForm.initialDueAmount) > 0 && (
+                  <div className="space-y-2 border-t border-slate-200 pt-2.5">
+                    <span className="block text-xs font-semibold text-slate-700">
+                      শুরুর বাকির ধরন
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['service', 'সার্ভিস বাকি'],
+                          ['product', 'পণ্য বাকি'],
+                          ['general', 'সাধারণ বাকি'],
+                        ] as const
+                      ).map(([src, lbl]) => (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() =>
+                            setBakiForm((prev) => ({ ...prev, initialDueSource: src }))
+                          }
+                          className={`min-h-[34px] rounded-lg border px-2 text-xs font-semibold ${
+                            bakiForm.initialDueSource === src
+                              ? 'border-amber-600 bg-amber-50 text-amber-800'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {bakiForm.initialDueSource === 'service' && (
+                      <div>
+                        <label
+                          htmlFor="baki-init-svc-type"
+                          className="block text-[11px] font-semibold text-slate-700"
+                        >
+                          সার্ভিসের ধরন
+                        </label>
+                        <select
+                          id="baki-init-svc-type"
+                          value={bakiForm.initialServiceType}
+                          onChange={(e) =>
+                            setBakiForm((prev) => ({
+                              ...prev,
+                              initialServiceType: e.target.value as ShopServiceType,
+                            }))
+                          }
+                          className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold"
+                        >
+                          {SHOP_SERVICE_TYPES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {bakiForm.initialDueSource === 'product' && (
+                      <div>
+                        <label
+                          htmlFor="baki-init-profit"
+                          className="block text-[11px] font-semibold text-slate-700"
+                        >
+                          পণ্যের লভ্যাংশ / লাভ (৳)
+                        </label>
+                        <AmountCalcInput
+                          id="baki-init-profit"
+                          min={0}
+                          value={bakiForm.initialProductProfit}
+                          onValueChange={(val) =>
+                            setBakiForm((prev) => ({ ...prev, initialProductProfit: val }))
+                          }
+                          placeholder="যেমন: 300"
+                          className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-bold tabular-nums"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2.5 pt-2">
@@ -3174,6 +3582,18 @@ export default function TelecomApp() {
           </div>
         </div>
       )}
+
+      <StockReminderCenter
+        open={reminderOpen}
+        reminders={topSellerReminders}
+        soundEnabled={soundEnabled}
+        browserNotifStatus={browserNotifStatus}
+        onClose={() => setReminderOpen(false)}
+        onRestockProduct={handleRestockProduct}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onEnableBrowserNotif={handleEnableBrowserNotif}
+        onToggleSound={handleToggleSound}
+      />
     </div>
   );
 }

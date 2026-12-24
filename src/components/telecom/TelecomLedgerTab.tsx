@@ -133,6 +133,7 @@ export const TelecomLedgerTab: React.FC<Props> = ({
             [
               ['all', 'সব'],
               ['service_income', 'সার্ভিস আয়'],
+              ['income', 'পণ্য / অন্যান্য আয়'],
               ['recharge_income', 'রিচার্জ আয়'],
               ['expense', 'দৈনিক খরচ'],
               ['household', 'সংসার খরচ'],
