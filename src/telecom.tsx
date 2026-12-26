@@ -4,7 +4,11 @@ import './index.css';
 import { initSqlDatabaseSync } from './utils/sqlSync';
 
 async function bootstrapTelecom() {
-  await initSqlDatabaseSync();
+  try {
+    await initSqlDatabaseSync();
+  } catch (err) {
+    console.error('Telecom sync init error:', err);
+  }
   const container = document.getElementById('telecom-root');
   if (container) {
     const root = createRoot(container);

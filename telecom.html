@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="bn">
+<html lang="bn" class="bg-slate-50">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -10,8 +10,12 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-slate-50 text-slate-900 select-none font-['Hind_Siliguri',sans-serif]">
-    <div id="telecom-root"></div>
+  <body class="min-h-screen bg-slate-50 text-slate-900 select-none font-['Hind_Siliguri',sans-serif]">
+    <div id="telecom-root">
+      <div class="flex min-h-screen items-center justify-center bg-slate-50 p-4 text-center">
+        <div class="text-sm font-semibold text-slate-600">ডকুমেন্ট কম্পিউটার লোড হচ্ছে...</div>
+      </div>
+    </div>
     <script type="module" src="/src/telecom.tsx"></script>
   </body>
 </html>
