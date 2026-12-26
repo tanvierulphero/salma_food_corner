@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
-// Handle order status update
+// Handle order status update, print queue enqueue, and agent creation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     verify_csrf();
     $action = $_POST['action'];
@@ -27,7 +27,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $items = $stmt->fetchAll();
 
         foreach ($items as $item) {
-            // Check if already in queue
             $chk = $pdo->prepare('SELECT id FROM pf_print_queue WHERE order_item_id = ? AND status IN ("waiting","claimed","processing")');
             $chk->execute([$item['id']]);
             if (!$chk->fetch()) {
@@ -37,7 +36,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
         $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = "queued" WHERE id = ?');
         $stmt->execute([$orderId]);
-        $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট সারিতে (Queue) পাঠানো হয়েছে। প্রিন্ট এজেন্ট এটি রিসিভ করবে।";
+        $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট সারিতে (Queue) পাঠানো হয়েছে।";
+    } elseif ($action === 'create_agent') {
+        $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
+        if ($agentName === '') $agentName = 'Shop PC Agent';
+
+        // Generate secure random plain token
+        $plainToken = 'pf_ag_' . bin2hex(random_bytes(16));
+        $tokenHash = hash('sha256', $plainToken);
+
+        $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, status) VALUES (?, ?, ?, "active")');
+        $stmt->execute([$config['app']['shop_id'], $agentName, $tokenHash]);
+
+        // Store plain token in session to show once to admin
+        $_SESSION['pf_new_plain_token'] = $plainToken;
+        $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! নিচ থেকে টোকেনটি কপি করে নিন।";
+    } elseif ($action === 'revoke_agent') {
+        $agentId = (int)($_POST['agent_id'] ?? 0);
+        if ($agentId > 0) {
+            $stmt = $pdo->prepare('UPDATE pf_printer_agents SET status = "revoked" WHERE id = ? AND shop_id = ?');
+            $stmt->execute([$agentId, $config['app']['shop_id']]);
+            $_SESSION['pf_flash'] = "প্রিন্টার এজেন্ট বাতিল (Revoked) করা হয়েছে।";
+        }
     }
 
     header('Location: print.php', true, 303);
@@ -83,13 +103,21 @@ $stmt = $pdo->query('
     LIMIT 100
 ');
 $orders = $stmt->fetchAll();
+
+// Fetch registered printer agents
+$agentsStmt = $pdo->prepare('SELECT * FROM pf_printer_agents WHERE shop_id = ? ORDER BY created_at DESC');
+$agentsStmt->execute([$config['app']['shop_id']]);
+$agents = $agentsStmt.fetchAll();
+
+$newPlainToken = $_SESSION['pf_new_plain_token'] ?? '';
+unset($_SESSION['pf_new_plain_token']);
 ?>
 <!doctype html>
 <html lang="bn">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>প্রিন্ট অর্ডার ও পেমেন্ট অ্যাডমিন ড্যাশবোর্ড</title>
+<title>প্রিন্ট অর্ডার, পেমেন্ট ও এজেন্ট ড্যাশবোর্ড</title>
 <style>
 *{box-sizing:border-box}body{font-family:system-ui,"Noto Sans Bengali",sans-serif;background:#f4f6f8;margin:0;color:#17202a}
 header{background:#146c43;color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center}
@@ -102,18 +130,84 @@ select,input,button{padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;
 button{background:#146c43;color:#fff;border:0;font-weight:600;cursor:pointer}
 button:hover{background:#0f5132}
 .note{background:#eff6ff;padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:16px}
+.alert-token{background:#d1fae5;border:1px solid #a7f3d0;color:#065f46;padding:14px;border-radius:8px;font-size:14px;margin-bottom:16px}
 a{color:#146c43;text-decoration:none;font-weight:600}
 a:hover{text-decoration:underline}
 .btn-print{background:#0369a1;margin-top:4px}
 .btn-print:hover{background:#075985}
+.btn-danger{background:#dc2626}
+.btn-danger:hover{background:#b91c1c}
 </style>
 </head>
 <body>
 <header>
-  <h2>ডকুমেন্ট কম্পিউটার — প্রিন্ট অর্ডার, পেমেন্ট ও অটো প্রিন্ট প্যানেল</h2>
+  <h2>ডকুমেন্ট কম্পিউটার — প্রিন্ট অর্ডার ও অটো প্রিন্ট এজেন্ট</h2>
   <div><a href="index.php" style="color:#fff">গ্রাহক পেজ</a></div>
 </header>
 <main>
+
+<?php if ($newPlainToken): ?>
+<div class="alert-token">
+  <strong>অভিনন্দন! নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে।</strong><br>
+  নিচের গোপন টোকেনটি কপি করে আপনার পাইথন স্ক্রিপ্টের (`print_agent.py`) `AGENT_TOKEN` ভেরিয়েবলে বসিয়ে দিন। <em>(এই টোকেনটি আর কখনো সম্পূর্ণ দেখানো হবে না, তাই এখনই কপি করে নিন!)</em><br>
+  <code style="display:block;background:#fff;padding:10px;margin-top:8px;font-size:15px;color:#111;user-select:all"><?= h($newPlainToken) ?></code>
+</div>
+<?php endif; ?>
+
+<!-- Printer Agents Management Card -->
+<div class="card">
+  <h3>অটো প্রিন্টার এজেন্ট ও টোকেন ম্যানেজমেন্ট</h3>
+  <p style="color:#64748b;font-size:13px">সিপ্যানেলে না ঢুকে সরাসরি এখান থেকে নতুন প্রিন্টার এজেন্টের জন্য গোপন টোকেন তৈরি করুন।</p>
+  
+  <form action="print.php" method="post" style="display:flex;gap:10px;align-items:center;margin-top:12px;max-width:500px">
+    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+    <input type="hidden" name="action" value="create_agent">
+    <input type="text" name="agent_name" placeholder="এজেন্টের নাম (যেমন: Shop PC Printer)" value="Shop PC Agent" required style="flex:1">
+    <button type="submit">নতুন এজেন্ট টোকেন তৈরি করুন</button>
+  </form>
+
+  <?php if (!empty($agents)): ?>
+  <table style="margin-top:16px">
+    <thead>
+      <tr>
+        <th>এজেন্টের নাম</th>
+        <th>স্ট্যাটাস</th>
+        <th>সর্বশেষ কানেক্ট (Last Seen)</th>
+        <th>তৈরির তারিখ</th>
+        <th>অ্যাকশন</th>
+      </tr>
+    </thead>
+    <tbody>
+      <?php foreach ($agents as $ag): ?>
+      <tr>
+        <td><strong><?= h($ag['agent_name']) ?></strong></td>
+        <td>
+          <?php if ($ag['status'] === 'active'): ?>
+            <span style="color:#059669;font-weight:700">সক্রিয় (Active)</span>
+          <?php else: ?>
+            <span style="color:#dc2626;font-weight:700">বাতিল (Revoked)</span>
+          <?php endif; ?>
+        </td>
+        <td style="font-size:12px;color:#64748b"><?= h($ag['last_seen_at'] ?? 'কখনো নয়') ?></td>
+        <td style="font-size:12px;color:#64748b"><?= h($ag['created_at']) ?></td>
+        <td>
+          <?php if ($ag['status'] === 'active'): ?>
+          <form action="print.php" method="post" onsubmit="return confirm('আপনি কি এই এজেন্টটি বাতিল করতে চান?')">
+            <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+            <input type="hidden" name="action" value="revoke_agent">
+            <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
+            <button type="submit" class="btn-danger" style="padding:4px 8px;font-size:11px">বাতিল করুন</button>
+          </form>
+          <?php endif; ?>
+        </td>
+      </tr>
+      <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?php endif; ?>
+</div>
+
+<!-- Orders and Payments Management Card -->
 <div class="card">
   <h3>সকল প্রিন্ট অর্ডার ও পেমেন্ট তালিকা</h3>
   <p style="color:#64748b;font-size:13px">গ্রাহকদের অর্ডার, বিকাশ/নগদ পেমেন্ট ট্রানজেকশন আইডি এবং অটো প্রিন্ট কিউ পরিচালনা করুন।</p>
