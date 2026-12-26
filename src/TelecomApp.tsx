@@ -1714,6 +1714,14 @@ export default function TelecomApp() {
                 </span>
               )}
             </button>
+            <a
+              href="https://localmarket247.top/print/print.php"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+            >
+              <span>🖨️ প্রিন্ট প্যানেল</span>
+            </a>
             <button
               type="button"
               onClick={handleLogout}
