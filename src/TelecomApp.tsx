@@ -1659,9 +1659,10 @@ export default function TelecomApp() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-10 print:bg-white print:pb-0">
-      {/* Compact Sticky Top Bar (3-zone contract on desktop, clean mobile app bar on mobile) */}
+      {/* Two-Row Sticky Header on Desktop, Compact App Bar on Mobile */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md print:hidden">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
+        {/* Row 1: Brand + Action Buttons */}
+        <div className="mx-auto flex min-h-[56px] max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:py-0">
           <a
             href="/telecom"
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
@@ -1669,29 +1670,12 @@ export default function TelecomApp() {
             ডকুমেন্ট কম্পিউটার
           </a>
 
-          <nav className="hidden md:flex items-center gap-3 lg:gap-5 overflow-x-auto text-xs lg:text-sm font-semibold text-slate-600">
-            {navItems.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[40px] whitespace-nowrap shrink-0 border-b-2 px-1 transition-colors ${
-                  activeTab === tab.id
-                    ? 'border-emerald-600 text-emerald-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setReminderOpen(true)}
               aria-label={`সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের স্টক রিমাইন্ডার (${topSellerReminders.totalCount}টি)`}
-              className={`relative inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`relative inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 topSellerReminders.outOfStockCount > 0
                   ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                   : topSellerReminders.totalCount > 0
@@ -1719,7 +1703,7 @@ export default function TelecomApp() {
             <button
               type="button"
               onClick={() => setShopQrModalOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-2.5 sm:px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
             >
               <span>📱 দোকান QR</span>
             </button>
@@ -1727,19 +1711,42 @@ export default function TelecomApp() {
               href="https://localmarket247.top/print/print.php"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 sm:px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
             >
               <span>🖨️ প্রিন্ট প্যানেল</span>
             </a>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 sm:px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>লগআউট</span>
+              <span className="hidden sm:inline">লগআউট</span>
             </button>
           </div>
+        </div>
+
+        {/* Row 2: Desktop Navigation Tabs (Full width, no horizontal scrollbar) */}
+        <div className="hidden border-t border-slate-100 bg-slate-50/70 md:block">
+          <nav
+            aria-label="প্রধান মেনু"
+            className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-0.5 px-4 text-sm font-semibold text-slate-600"
+          >
+            {navItems.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[42px] whitespace-nowrap shrink-0 border-b-2 px-1 transition-colors ${
+                  activeTab === tab.id
+                    ? 'border-emerald-600 text-emerald-700'
+                    : 'border-transparent hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
         </div>
       </header>
 
