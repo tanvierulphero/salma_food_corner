@@ -76,6 +76,7 @@ import {
 } from './utils/telecomLedger';
 import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
 import { StockReminderCenter } from './components/telecom/StockReminderCenter';
+import { ShopQrModal } from './components/telecom/ShopQrModal';
 import type { CustomerEntryInput } from './components/telecom/TelecomBakiLoanTab';
 
 const TelecomLedgerTab = lazy(() =>
@@ -488,6 +489,7 @@ export default function TelecomApp() {
   });
 
   const [toolModalOpen, setToolModalOpen] = useState(false);
+  const [shopQrModalOpen, setShopQrModalOpen] = useState(false);
   const [toolForm, setToolForm] = useState({
     name: '',
     purchaseDate: todayStr,
@@ -1714,6 +1716,13 @@ export default function TelecomApp() {
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setShopQrModalOpen(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+            >
+              <span>📱 দোকান QR</span>
+            </button>
             <a
               href="https://localmarket247.top/print/print.php"
               target="_blank"
@@ -1733,6 +1742,8 @@ export default function TelecomApp() {
           </div>
         </div>
       </header>
+
+      <ShopQrModal isOpen={shopQrModalOpen} onClose={() => setShopQrModalOpen(false)} />
 
       {/* Toast Banner */}
       {toast && (

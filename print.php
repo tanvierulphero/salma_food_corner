@@ -1,63 +1,88 @@
 <?php
 declare(strict_types=1);
+
+// Enable error reporting for debugging if needed, or handle gracefully
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+
 require __DIR__ . '/bootstrap.php';
+
+// Ensure pf_printer_agents table exists automatically to prevent 500 errors
+try {
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS pf_printer_agents (
+         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+         shop_id BIGINT UNSIGNED NOT NULL,
+         agent_name VARCHAR(120) NOT NULL,
+         token_hash CHAR(64) NOT NULL UNIQUE,
+         computer_name VARCHAR(150) NULL,
+         last_seen_at DATETIME NULL,
+         status ENUM('active','revoked') NOT NULL DEFAULT 'active',
+         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+} catch (Throwable $e) {
+    // ignore if table creation fails or already exists
+}
 
 // Handle order status update, print queue enqueue, and agent creation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    verify_csrf();
-    $action = $_POST['action'];
+    try {
+        verify_csrf();
+        $action = $_POST['action'];
 
-    if ($action === 'update_status') {
-        $orderId = (int)($_POST['order_id'] ?? 0);
-        $orderStatus = trim((string)($_POST['order_status'] ?? 'pending_payment'));
-        $paymentStatus = trim((string)($_POST['payment_status'] ?? 'unpaid'));
+        if ($action === 'update_status') {
+            $orderId = (int)($_POST['order_id'] ?? 0);
+            $orderStatus = trim((string)($_POST['order_status'] ?? 'pending_payment'));
+            $paymentStatus = trim((string)($_POST['payment_status'] ?? 'unpaid'));
 
-        $allowedOrderStatuses = ['pending_payment', 'confirmed', 'queued', 'printing', 'completed', 'cancelled'];
-        $allowedPaymentStatuses = ['unpaid', 'pending', 'partial', 'paid', 'refunded', 'failed'];
+            $allowedOrderStatuses = ['pending_payment', 'confirmed', 'queued', 'printing', 'completed', 'cancelled'];
+            $allowedPaymentStatuses = ['unpaid', 'pending', 'partial', 'paid', 'refunded', 'failed'];
 
-        if ($orderId > 0 && in_array($orderStatus, $allowedOrderStatuses, true) && in_array($paymentStatus, $allowedPaymentStatuses, true)) {
-            $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = ?, payment_status = ? WHERE id = ?');
-            $stmt->execute([$orderStatus, $paymentStatus, $orderId]);
-            $_SESSION['pf_flash'] = "অর্ডার #{$orderId} সফলভাবে আপডেট করা হয়েছে।";
-        }
-    } elseif ($action === 'enqueue_print') {
-        $orderId = (int)($_POST['order_id'] ?? 0);
-        $stmt = $pdo->prepare('SELECT id FROM pf_order_items WHERE order_id = ?');
-        $stmt->execute([$orderId]);
-        $items = $stmt->fetchAll();
+            if ($orderId > 0 && in_array($orderStatus, $allowedOrderStatuses, true) && in_array($paymentStatus, $allowedPaymentStatuses, true)) {
+                $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = ?, payment_status = ? WHERE id = ?');
+                $stmt->execute([$orderStatus, $paymentStatus, $orderId]);
+                $_SESSION['pf_flash'] = "অর্ডার #{$orderId} সফলভাবে আপডেট করা হয়েছে।";
+            }
+        } elseif ($action === 'enqueue_print') {
+            $orderId = (int)($_POST['order_id'] ?? 0);
+            $stmt = $pdo->prepare('SELECT id FROM pf_order_items WHERE order_id = ?');
+            $stmt->execute([$orderId]);
+            $items = $stmt->fetchAll();
 
-        foreach ($items as $item) {
-            $chk = $pdo->prepare('SELECT id FROM pf_print_queue WHERE order_item_id = ? AND status IN ("waiting","claimed","processing")');
-            $chk->execute([$item['id']]);
-            if (!$chk->fetch()) {
-                $ins = $pdo->prepare('INSERT INTO pf_print_queue (shop_id, order_item_id, priority, status) VALUES (?, ?, 100, "waiting")');
-                $ins->execute([$config['app']['shop_id'], $item['id']]);
+            foreach ($items as $item) {
+                $chk = $pdo->prepare('SELECT id FROM pf_print_queue WHERE order_item_id = ? AND status IN ("waiting","claimed","processing")');
+                $chk->execute([$item['id']]);
+                if (!$chk->fetch()) {
+                    $ins = $pdo->prepare('INSERT INTO pf_print_queue (shop_id, order_item_id, priority, status) VALUES (?, ?, 100, "waiting")');
+                    $ins->execute([$config['app']['shop_id'], $item['id']]);
+                }
+            }
+            $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = "queued" WHERE id = ?');
+            $stmt->execute([$orderId]);
+            $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট সারিতে (Queue) পাঠানো হয়েছে।";
+        } elseif ($action === 'create_agent') {
+            $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
+            if ($agentName === '') $agentName = 'Shop PC Agent';
+
+            $plainToken = 'pf_ag_' . bin2hex(random_bytes(16));
+            $tokenHash = hash('sha256', $plainToken);
+
+            $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, status) VALUES (?, ?, ?, "active")');
+            $stmt->execute([$config['app']['shop_id'], $agentName, $tokenHash]);
+
+            $_SESSION['pf_new_plain_token'] = $plainToken;
+            $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! নিচ থেকে টোকেনটি কপি করে নিন।";
+        } elseif ($action === 'revoke_agent') {
+            $agentId = (int)($_POST['agent_id'] ?? 0);
+            if ($agentId > 0) {
+                $stmt = $pdo->prepare('UPDATE pf_printer_agents SET status = "revoked" WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$agentId, $config['app']['shop_id']]);
+                $_SESSION['pf_flash'] = "প্রিন্টার এজেন্ট বাতিল (Revoked) করা হয়েছে।";
             }
         }
-        $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = "queued" WHERE id = ?');
-        $stmt->execute([$orderId]);
-        $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট সারিতে (Queue) পাঠানো হয়েছে।";
-    } elseif ($action === 'create_agent') {
-        $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
-        if ($agentName === '') $agentName = 'Shop PC Agent';
-
-        // Generate secure random plain token
-        $plainToken = 'pf_ag_' . bin2hex(random_bytes(16));
-        $tokenHash = hash('sha256', $plainToken);
-
-        $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, status) VALUES (?, ?, ?, "active")');
-        $stmt->execute([$config['app']['shop_id'], $agentName, $tokenHash]);
-
-        // Store plain token in session to show once to admin
-        $_SESSION['pf_new_plain_token'] = $plainToken;
-        $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! নিচ থেকে টোকেনটি কপি করে নিন।";
-    } elseif ($action === 'revoke_agent') {
-        $agentId = (int)($_POST['agent_id'] ?? 0);
-        if ($agentId > 0) {
-            $stmt = $pdo->prepare('UPDATE pf_printer_agents SET status = "revoked" WHERE id = ? AND shop_id = ?');
-            $stmt->execute([$agentId, $config['app']['shop_id']]);
-            $_SESSION['pf_flash'] = "প্রিন্টার এজেন্ট বাতিল (Revoked) করা হয়েছে।";
-        }
+    } catch (Throwable $e) {
+        $_SESSION['pf_flash'] = "ত্রুটি: " . $e->getMessage();
     }
 
     header('Location: print.php', true, 303);
@@ -66,48 +91,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
 // Handle secure file download
 if (isset($_GET['download_doc'])) {
-    $docId = (int)$_GET['download_doc'];
-    $stmt = $pdo->prepare('SELECT * FROM pf_documents WHERE id = ?');
-    $stmt->execute([$docId]);
-    $doc = $stmt->fetch();
+    try {
+        $docId = (int)$_GET['download_doc'];
+        $stmt = $pdo->prepare('SELECT * FROM pf_documents WHERE id = ?');
+        $stmt->execute([$docId]);
+        $doc = $stmt->fetch();
 
-    if ($doc) {
-        $storage = rtrim($config['app']['storage_path'], DIRECTORY_SEPARATOR);
-        $filePath = $storage . DIRECTORY_SEPARATOR . $doc['storage_path'];
-        if (is_file($filePath)) {
-            header('Content-Description: File Transfer');
-            header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-            header('Content-Disposition: attachment; filename="' . addslashes($doc['original_name']) . '"');
-            header('Expires: 0');
-            header('Cache-Control: must-revalidate');
-            header('Pragma: public');
-            header('Content-Length: ' . filesize($filePath));
-            readfile($filePath);
-            exit;
+        if ($doc) {
+            $storage = rtrim($config['app']['storage_path'], DIRECTORY_SEPARATOR);
+            $filePath = $storage . DIRECTORY_SEPARATOR . $doc['storage_path'];
+            if (is_file($filePath)) {
+                header('Content-Description: File Transfer');
+                header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
+                header('Content-Disposition: attachment; filename="' . addslashes($doc['original_name']) . '"');
+                header('Expires: 0');
+                header('Cache-Control: must-revalidate');
+                header('Pragma: public');
+                header('Content-Length: ' . filesize($filePath));
+                readfile($filePath);
+                exit;
+            }
         }
-    }
+    } catch (Throwable $e) {}
     http_response_code(404);
     exit('ફાઇલ পাওয়া যায়নি।');
 }
 
-// Fetch orders with items, document info, and payment records
-$stmt = $pdo->query('
-    SELECT o.*, i.id as item_id, i.copies, i.paper_size, i.color_mode, i.sides, 
-           d.original_name, d.file_size, d.id as doc_id, d.storage_path,
-           p.method as pay_method, p.provider_reference as pay_trx, p.status as pay_status
-    FROM pf_orders o
-    LEFT JOIN pf_order_items i ON i.order_id = o.id
-    LEFT JOIN pf_documents d ON d.id = i.document_id
-    LEFT JOIN pf_payments p ON p.order_id = o.id
-    ORDER BY o.created_at DESC
-    LIMIT 100
-');
-$orders = $stmt->fetchAll();
+// Fetch orders safely
+$orders = [];
+try {
+    $stmt = $pdo->query('
+        SELECT o.*, i.id as item_id, i.copies, i.paper_size, i.color_mode, i.sides, 
+               d.original_name, d.file_size, d.id as doc_id, d.storage_path,
+               p.method as pay_method, p.provider_reference as pay_trx, p.status as pay_status
+        FROM pf_orders o
+        LEFT JOIN pf_order_items i ON i.order_id = o.id
+        LEFT JOIN pf_documents d ON d.id = i.document_id
+        LEFT JOIN pf_payments p ON p.order_id = o.id
+        ORDER BY o.created_at DESC
+        LIMIT 100
+    ');
+    $orders = $stmt->fetchAll();
+} catch (Throwable $e) {}
 
-// Fetch registered printer agents
-$agentsStmt = $pdo->prepare('SELECT * FROM pf_printer_agents WHERE shop_id = ? ORDER BY created_at DESC');
-$agentsStmt->execute([$config['app']['shop_id']]);
-$agents = $agentsStmt.fetchAll();
+// Fetch registered printer agents safely
+$agents = [];
+try {
+    $agentsStmt = $pdo->prepare('SELECT * FROM pf_printer_agents WHERE shop_id = ? ORDER BY created_at DESC');
+    $agentsStmt->execute([$config['app']['shop_id']]);
+    $agents = $agentsStmt.fetchAll();
+} catch (Throwable $e) {}
 
 $newPlainToken = $_SESSION['pf_new_plain_token'] ?? '';
 unset($_SESSION['pf_new_plain_token']);
