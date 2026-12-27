@@ -121,9 +121,20 @@ function loadServerDbFromDisk(): Record<string, any> {
   try {
     if (fs.existsSync(serverDbFilePath)) {
       const raw = fs.readFileSync(serverDbFilePath, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        return parsed;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      } catch (parseErr) {
+        console.error('Failed to parse .salma_preview_db.json, resetting to clean state:', parseErr);
+        const backupPath = `${serverDbFilePath}.bak.${Date.now()}`;
+        try {
+          fs.copyFileSync(serverDbFilePath, backupPath);
+        } catch {}
+        const fresh = { salma_menu_items: [], _salma_meta: {}, salma_ledger: [], salma_customers: {} };
+        fs.writeFileSync(serverDbFilePath, JSON.stringify(fresh, null, 2), 'utf-8');
+        return fresh;
       }
     }
   } catch (err) {
@@ -234,12 +245,12 @@ async function setupServer() {
     }
   });
 
-  app.get(['/document-computer', '/document-computer.html'], (_req, res) => {
+  app.get(['/document', '/document.html', '/document-computer', '/document-computer.html'], (_req, res) => {
     if (process.env.NODE_ENV !== 'production') {
-      res.sendFile(path.resolve(appRoot, 'document-computer.html'));
+      res.sendFile(path.resolve(appRoot, 'document.html'));
     } else {
       const distPath = path.resolve(appRoot, 'dist');
-      res.sendFile(path.join(distPath, 'document-computer.html'));
+      res.sendFile(path.join(distPath, 'document.html'));
     }
   });
 

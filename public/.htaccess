@@ -7,9 +7,9 @@
   RewriteRule ^(?:.*/)?api\.php$ api.php [QSA,L]
   RewriteRule ^uploads/ - [L]
 
-  # /admin ও /document-computer এ গেলে যথাক্রমে admin.html ও document-computer.html ওপেন হবে
+  # /admin ও /document এ গেলে যথাক্রমে admin.html ও document.html ওপেন হবে
   RewriteRule ^admin/?$ admin.html [L]
-  RewriteRule ^document-computer/?$ document-computer.html [L]
+  RewriteRule ^(document|document-computer)/?$ document.html [L]
 
   # আসল ফাইল বা ফোল্ডার থাকলে সরাসরি সার্ভ করবে
   RewriteCond %{REQUEST_FILENAME} !-f
