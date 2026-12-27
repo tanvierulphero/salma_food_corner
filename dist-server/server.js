@@ -1,204 +1,14 @@
 import express from 'express';
-import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import fs from 'fs';
-import { autoMatchWebhookToPendingSession, buildBazarPaySignaturePayload, computeBazarPayWalletSummary, createBazarPayPaymentSession, DEFAULT_BAZARPAY_RECEIVER_NUMBERS, markBazarPaySessionPaid, reconcilePendingSessionWithPool, storeIncomingBazarPayTx, updateBazarPaySessionGateway, verifyAndClaimBazarPayTx, } from './src/utils/bazarpayPool.js';
 dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_BAZARPAY_SECRET = 'bp_test_e4f767322bc64af2';
-const BAZARPAY_SECRETS = Array.from(new Set([process.env.BAZARPAY_SECRET, DEFAULT_BAZARPAY_SECRET]
-    .map((s) => (s || '').trim())
-    .filter((s) => s.length > 0 && !/^(YOUR_|MY_)/i.test(s))));
-const BAZARPAY_RECEIVER_NUMBERS = {
-    BKASH: process.env.BAZARPAY_BKASH_NUMBER || DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BKASH,
-    NAGAD: process.env.BAZARPAY_NAGAD_NUMBER || DEFAULT_BAZARPAY_RECEIVER_NUMBERS.NAGAD,
-    ROCKET: process.env.BAZARPAY_ROCKET_NUMBER || DEFAULT_BAZARPAY_RECEIVER_NUMBERS.ROCKET,
-    BANGLA_QR: process.env.BAZARPAY_BANGLA_QR_NUMBER || DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BANGLA_QR,
-};
 const app = express();
-// 1) BazarPay live payment webhook (MUST run before express.json() so raw body HMAC matches exactly)
-app.get('/api/bazarpay/webhook', (_req, res) => {
-    return res.json({
-        ok: true,
-        endpoint: '/api/bazarpay/webhook',
-        method: 'POST',
-        signature: 'HMAC-SHA256',
-        status: 'ready',
-    });
-});
-function timingSafeEqualStr(a, b) {
-    const bufA = Buffer.from(a, 'utf8');
-    const bufB = Buffer.from(b, 'utf8');
-    return bufA.length > 0 && bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
-}
-app.post('/api/bazarpay/webhook', express.raw({ type: '*/*', limit: '2mb' }), (req, res) => {
-    const rawBody = Buffer.isBuffer(req.body)
-        ? req.body.toString('utf8')
-        : typeof req.body === 'string'
-            ? req.body
-            : JSON.stringify(req.body ?? {});
-    const ts = (req.header('X-BazarPay-Timestamp') || '').trim();
-    const sig = (req.header('X-BazarPay-Signature') || '')
-        .trim()
-        .toLowerCase()
-        .replace(/^sha256=/, '');
-    const apiKeyHeader = (req.header('X-BazarPay-Api-Key') || '').trim();
-    const authValid = BAZARPAY_SECRETS.some((secret) => {
-        const expectedExact = crypto
-            .createHmac('sha256', secret)
-            .update(`${ts}.${rawBody}`)
-            .digest('hex')
-            .toLowerCase();
-        const expectedTrimmed = crypto
-            .createHmac('sha256', secret)
-            .update(buildBazarPaySignaturePayload(ts, rawBody))
-            .digest('hex')
-            .toLowerCase();
-        return (timingSafeEqualStr(sig, expectedExact) ||
-            timingSafeEqualStr(sig, expectedTrimmed) ||
-            timingSafeEqualStr(apiKeyHeader, secret));
-    });
-    if (!authValid) {
-        return res.status(401).json({ ok: false, error: 'Invalid API key or HMAC signature' });
-    }
-    let data;
-    try {
-        data = JSON.parse(rawBody);
-    }
-    catch {
-        return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
-    }
-    serverDbStore = loadServerDbFromDisk();
-    if (!serverDbStore._bazarpay_pool || typeof serverDbStore._bazarpay_pool !== 'object') {
-        serverDbStore._bazarpay_pool = {};
-    }
-    if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-        serverDbStore._bazarpay_sessions = {};
-    }
-    const pool = serverDbStore._bazarpay_pool;
-    const sessions = serverDbStore._bazarpay_sessions;
-    const stored = storeIncomingBazarPayTx(pool, data);
-    if (!stored.ok) {
-        return res.status(400).json({ ok: false, error: stored.error });
-    }
-    const storedTx = pool[stored.trxId];
-    const matchedSession = autoMatchWebhookToPendingSession(pool, sessions, stored.trxId);
-    saveServerDbToDisk(serverDbStore);
-    if (matchedSession) {
-        return res.status(200).json({
-            ok: true,
-            autoVerified: true,
-            paid: true,
-            status: 'PAID',
-            matchMode: matchedSession.matchMode || 'AMOUNT_TIME_WINDOW',
-            orderId: matchedSession.orderId,
-            trx_id: stored.trxId,
-            amount_bdt: Number(storedTx?.amount_bdt ?? matchedSession.amountBdt),
-            stored: stored.trxId,
-            autoMatchedOrderId: matchedSession.orderId,
-        });
-    }
-    return res.status(200).json({
-        ok: true,
-        autoVerified: false,
-        stored: stored.trxId,
-        trx_id: stored.trxId,
-        amount_bdt: Number(storedTx?.amount_bdt ?? 0),
-        autoMatchedOrderId: null,
-    });
-});
 app.use(express.json({ limit: '15mb' }));
-// 2) Create Self-Hosted BazarPay Payment Session & Checkout URL
-app.post('/api/bazarpay/create-payment', (req, res) => {
-    serverDbStore = loadServerDbFromDisk();
-    if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-        serverDbStore._bazarpay_sessions = {};
-    }
-    const sessions = serverDbStore._bazarpay_sessions;
-    const created = createBazarPayPaymentSession(sessions, req.body || {}, BAZARPAY_RECEIVER_NUMBERS);
-    saveServerDbToDisk(serverDbStore);
-    return res.json({
-        ok: true,
-        paymentId: created.paymentId,
-        checkoutUrl: created.checkoutUrl,
-        receiverNumbers: created.receiverNumbers,
-        banglaQrPayload: created.banglaQrPayload,
-        session: created.session,
-    });
-});
-// 2.b) Save customer's selected gateway (BKASH / NAGAD / ROCKET / BANGLA_QR) on PENDING session
-app.post('/api/bazarpay/payment/:paymentId/gateway', (req, res) => {
-    serverDbStore = loadServerDbFromDisk();
-    if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-        serverDbStore._bazarpay_sessions = {};
-    }
-    const sessions = serverDbStore._bazarpay_sessions;
-    const updated = updateBazarPaySessionGateway(sessions, req.params.paymentId, req.body?.gateway);
-    if (!updated.ok) {
-        return res.status(updated.status).json({ ok: false, error: updated.error });
-    }
-    saveServerDbToDisk(serverDbStore);
-    return res.json({ ok: true, gateway: updated.gateway });
-});
-app.get('/api/bazarpay/payment/:paymentId', (req, res) => {
-    serverDbStore = loadServerDbFromDisk();
-    if (!serverDbStore._bazarpay_pool || typeof serverDbStore._bazarpay_pool !== 'object') {
-        serverDbStore._bazarpay_pool = {};
-    }
-    if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-        serverDbStore._bazarpay_sessions = {};
-    }
-    const pool = serverDbStore._bazarpay_pool;
-    const sessions = serverDbStore._bazarpay_sessions;
-    const reconciled = reconcilePendingSessionWithPool(pool, sessions, req.params.paymentId);
-    if (!reconciled.session)
-        return res.status(404).json({ ok: false, paid: false, error: 'Session not found' });
-    if (reconciled.newlyMatched) {
-        saveServerDbToDisk(serverDbStore);
-    }
-    return res.json({
-        ok: true,
-        paid: reconciled.session.status === 'PAID',
-        session: reconciled.session,
-    });
-});
-// 3) Verify endpoint (handles BOTH same-network TrxID AND Solution 2 Bangla QR Exact Amount + 15-min Window)
-const handleBazarPayVerify = (req, res) => {
-    serverDbStore = loadServerDbFromDisk();
-    if (!serverDbStore._bazarpay_pool || typeof serverDbStore._bazarpay_pool !== 'object') {
-        serverDbStore._bazarpay_pool = {};
-    }
-    if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-        serverDbStore._bazarpay_sessions = {};
-    }
-    const pool = serverDbStore._bazarpay_pool;
-    const sessions = serverDbStore._bazarpay_sessions;
-    const result = verifyAndClaimBazarPayTx(pool, req.body || {});
-    if (result.status === 200) {
-        markBazarPaySessionPaid(sessions, {
-            paymentId: req.body?.paymentId,
-            orderId: result.body.orderId,
-            trxId: result.body.trxId,
-            customerTrxId: result.body.customerTrxId,
-            gateway: result.body.gateway,
-            matchMode: result.body.matchMode,
-        });
-        saveServerDbToDisk(serverDbStore);
-    }
-    return res.status(result.status).json(result.body);
-};
-app.post('/api/bazarpay/verify', handleBazarPayVerify);
-app.post('/api/bazarpay/verify-order', handleBazarPayVerify);
-// 4) BazarPay Wallet Summary API: GET /api/bazarpay/wallet/summary
-app.get('/api/bazarpay/wallet/summary', (_req, res) => {
-    serverDbStore = loadServerDbFromDisk();
-    const pool = (serverDbStore._bazarpay_pool || {});
-    return res.json(computeBazarPayWalletSummary(pool));
-});
 const appRoot = fs.existsSync(path.resolve(__dirname, 'package.json'))
     ? __dirname
     : path.resolve(__dirname, '..');
@@ -305,7 +115,9 @@ function loadServerDbFromDisk() {
 }
 function saveServerDbToDisk(data) {
     try {
-        fs.writeFileSync(serverDbFilePath, JSON.stringify(data, null, 2), 'utf-8');
+        const tmpPath = `${serverDbFilePath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+        fs.renameSync(tmpPath, serverDbFilePath);
     }
     catch (err) {
         console.error('Failed to write .salma_preview_db.json:', err);
@@ -315,22 +127,7 @@ let serverDbStore = loadServerDbFromDisk();
 app.get('/api.php', (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     serverDbStore = loadServerDbFromDisk();
-    if (req.query.action === 'bazarpay_payment') {
-        const paymentId = String(req.query.paymentId || '').trim();
-        const pool = (serverDbStore._bazarpay_pool || {});
-        const sessions = (serverDbStore._bazarpay_sessions || {});
-        const reconciled = reconcilePendingSessionWithPool(pool, sessions, paymentId);
-        if (!reconciled.session)
-            return res.status(404).json({ ok: false, paid: false, error: 'Session not found' });
-        if (reconciled.newlyMatched)
-            saveServerDbToDisk(serverDbStore);
-        return res.json({ ok: true, paid: reconciled.session.status === 'PAID', session: reconciled.session });
-    }
-    if (req.query.action === 'bazarpay_wallet_summary') {
-        const pool = (serverDbStore._bazarpay_pool || {});
-        return res.json(computeBazarPayWalletSummary(pool));
-    }
-    const { _salma_meta, _bazarpay_pool: _ignoredPool, _bazarpay_sessions: _ignoredSessions, ...publicData } = serverDbStore;
+    const { _salma_meta, ...publicData } = serverDbStore;
     res.json({
         status: 'ok',
         connected: true,
@@ -342,56 +139,6 @@ app.get('/api.php', (req, res) => {
 app.post('/api.php', (req, res) => {
     serverDbStore = loadServerDbFromDisk();
     const action = req.query.action || req.body?.action;
-    if (action === 'bazarpay_create') {
-        if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-            serverDbStore._bazarpay_sessions = {};
-        }
-        const sessions = serverDbStore._bazarpay_sessions;
-        const created = createBazarPayPaymentSession(sessions, req.body || {}, BAZARPAY_RECEIVER_NUMBERS);
-        saveServerDbToDisk(serverDbStore);
-        return res.json({
-            ok: true,
-            paymentId: created.paymentId,
-            checkoutUrl: created.checkoutUrl,
-            receiverNumbers: created.receiverNumbers,
-            session: created.session,
-        });
-    }
-    if (action === 'bazarpay_gateway') {
-        if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-            serverDbStore._bazarpay_sessions = {};
-        }
-        const paymentId = String(req.query.paymentId || req.body?.paymentId || '').trim();
-        const sessions = serverDbStore._bazarpay_sessions;
-        const updated = updateBazarPaySessionGateway(sessions, paymentId, req.body?.gateway);
-        if (!updated.ok)
-            return res.status(updated.status).json({ ok: false, error: updated.error });
-        saveServerDbToDisk(serverDbStore);
-        return res.json({ ok: true, gateway: updated.gateway });
-    }
-    if (action === 'bazarpay_verify') {
-        if (!serverDbStore._bazarpay_pool || typeof serverDbStore._bazarpay_pool !== 'object') {
-            serverDbStore._bazarpay_pool = {};
-        }
-        if (!serverDbStore._bazarpay_sessions || typeof serverDbStore._bazarpay_sessions !== 'object') {
-            serverDbStore._bazarpay_sessions = {};
-        }
-        const pool = serverDbStore._bazarpay_pool;
-        const sessions = serverDbStore._bazarpay_sessions;
-        const result = verifyAndClaimBazarPayTx(pool, req.body || {});
-        if (result.status === 200) {
-            markBazarPaySessionPaid(sessions, {
-                paymentId: req.body?.paymentId,
-                orderId: result.body.orderId,
-                trxId: result.body.trxId,
-                customerTrxId: result.body.customerTrxId,
-                gateway: result.body.gateway,
-                matchMode: result.body.matchMode,
-            });
-            saveServerDbToDisk(serverDbStore);
-        }
-        return res.status(result.status).json(result.body);
-    }
     if (action === 'upload_image') {
         const { imageBase64 } = req.body || {};
         if (!imageBase64 || typeof imageBase64 !== 'string') {
@@ -467,13 +214,13 @@ async function setupServer() {
             res.sendFile(path.join(distPath, 'admin.html'));
         }
     });
-    app.get(['/telecom', '/telecom.html'], (_req, res) => {
+    app.get(['/document-computer', '/document-computer.html'], (_req, res) => {
         if (process.env.NODE_ENV !== 'production') {
-            res.sendFile(path.resolve(appRoot, 'telecom.html'));
+            res.sendFile(path.resolve(appRoot, 'document-computer.html'));
         }
         else {
             const distPath = path.resolve(appRoot, 'dist');
-            res.sendFile(path.join(distPath, 'telecom.html'));
+            res.sendFile(path.join(distPath, 'document-computer.html'));
         }
     });
     if (process.env.NODE_ENV !== 'production') {

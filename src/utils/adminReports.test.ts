@@ -236,11 +236,33 @@ test('Salma household expense helpers calculate summaries, filter entries, and s
   assert.equal(decReport.businessExpense, 1800);
   assert.equal(decReport.householdExpense, 2000);
   assert.equal(decReport.totalExpense, 3800);
+  assert.equal(decReport.businessNetProfit, 5000 - 1800);
   assert.equal(decReport.netProfit, 5000 - 3800);
+  assert.equal(decReport.householdCount, 2);
+  assert.equal(decReport.householdSalmaExpense, 2000);
+  assert.equal(decReport.householdSalmaCount, 2);
+  assert.equal(decReport.householdTanvirExpense, 0);
+  assert.equal(decReport.householdEntries.length, 2);
+  assert.equal(decReport.householdCategoryBreakdown.length, 2);
+  assert.equal(decReport.householdCategoryBreakdown[0].category, 'বাজার খরচ');
+  assert.equal(decReport.householdCategoryBreakdown[0].amount, 1200);
   assert.equal(decReport.monthlyBreakdown[11].businessExpense, 1800);
   assert.equal(decReport.monthlyBreakdown[11].householdExpense, 2000);
   assert.deepEqual(calculatePeriodExpenseSplit(decReport.filteredEntries), {
     businessExpense: 1800,
     householdExpense: 2000,
   });
+
+  const yearReport = buildAdminPeriodReport({
+    entries: mixedEntries,
+    period: 'yearly',
+    selectedDate: '2026-12-15',
+    selectedMonth: '2026-12',
+    selectedYear: '2026',
+  });
+  assert.equal(yearReport.householdExpense, 2500);
+  assert.equal(yearReport.householdCount, 3);
+  assert.equal(yearReport.householdSalmaExpense, 2000);
+  assert.equal(yearReport.householdTanvirExpense, 500);
+  assert.equal(yearReport.householdTanvirCount, 1);
 });

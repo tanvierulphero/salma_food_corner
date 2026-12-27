@@ -28,6 +28,7 @@ const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModa
 const AdminHouseholdExpenseManager = lazy(() =>
   import('./components/AdminHouseholdExpenseManager').then((m) => ({ default: m.AdminHouseholdExpenseManager }))
 );
+import { AdminHouseholdReportSection } from './components/AdminHouseholdReportSection';
 import { formatDateDMY, formatMonthMY, getCurrentTime12h } from './utils/dateFormatter';
 import {
   ADMIN_HOUSEHOLD_CATEGORIES,
@@ -1111,6 +1112,25 @@ export default function AdminApp() {
     () => calculatePeriodExpenseSplit(reportEntries),
     [reportEntries]
   );
+  const repHouseholdStats = useMemo(() => {
+    let salma = 0;
+    let tanvir = 0;
+    let count = 0;
+    for (const entry of reportEntries) {
+      if (entry.type !== 'expense' || !isAdminHouseholdEntry(entry)) continue;
+      const amt = Number(entry.amount) || 0;
+      count += 1;
+      if (entry.person === 'Tanvir') tanvir += amt;
+      else salma += amt;
+    }
+    return {
+      count: periodReport.householdCount ?? count,
+      salma: periodReport.householdSalmaExpense ?? salma,
+      tanvir: periodReport.householdTanvirExpense ?? tanvir,
+      total: periodReport.householdExpense ?? repExpenseSplit.householdExpense,
+      businessNetProfit: periodReport.businessNetProfit ?? (repIncome - repExpenseSplit.businessExpense),
+    };
+  }, [reportEntries, periodReport, repExpenseSplit, repIncome]);
 
   // -------------------------------------------------------------
   // BULK SMS MARKETING
@@ -2216,34 +2236,47 @@ export default function AdminApp() {
             </div>
 
             {/* Summary KPI Cards for Selected Period */}
-            <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 flex justify-between items-center">
                 <div>
                   <span className="text-xs text-emerald-800 font-bold uppercase block">পিরিয়ডের মোট আয়</span>
                   <span className="text-[10px] text-emerald-900 font-medium">{periodReport.incomeCount} টি আয় ভাউচার</span>
                 </div>
-                <p className="text-xl font-black text-emerald-700">৳ {repIncome}</p>
+                <p className="text-xl font-black text-emerald-700 tabular-nums">৳ {repIncome}</p>
               </div>
 
               <div className="bg-red-50 border border-red-300 rounded-2xl p-4 flex justify-between items-center gap-2">
                 <div>
                   <span className="text-xs text-red-800 font-bold uppercase block">পিরিয়ডের মোট ব্যয়</span>
                   <span className="text-[10px] text-red-900 font-medium block">{periodReport.expenseCount} টি ব্যয় ভাউচার</span>
-                  {repExpenseSplit.householdExpense > 0 && (
-                    <span className="text-[10px] text-rose-800 font-bold block mt-0.5 tabular-nums">
-                      দোকান: ৳{repExpenseSplit.businessExpense} · সংসার খরচ: ৳{repExpenseSplit.householdExpense}
-                    </span>
-                  )}
+                  <span className="text-[10px] text-rose-800 font-bold block mt-0.5 tabular-nums">
+                    দোকান: ৳{repExpenseSplit.businessExpense} · সংসার খরচ: ৳{repExpenseSplit.householdExpense}
+                  </span>
                 </div>
-                <p className="text-xl font-black text-red-600 shrink-0">৳ {repExpense}</p>
+                <p className="text-xl font-black text-red-600 shrink-0 tabular-nums">৳ {repExpense}</p>
               </div>
 
-              <div className={`border rounded-2xl p-4 flex justify-between items-center ${repProfit >= 0 ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-red-100 border-red-400 text-red-900'}`}>
+              <div className="bg-rose-50 border border-rose-300 rounded-2xl p-4 flex justify-between items-center gap-2">
                 <div>
-                  <span className="text-xs font-bold uppercase block">নিট লাভ / ক্ষতি (Net Balance)</span>
-                  <span className="text-[10px] font-semibold">{repProfit >= 0 ? '✓ প্রফিটেবল' : '⚠ ঘাটতি'}</span>
+                  <span className="text-xs text-rose-900 font-bold uppercase block">পিরিয়ডের সংসার খরচ</span>
+                  <span className="text-[10px] text-rose-800 font-medium block">
+                    {repHouseholdStats.count} টি এন্ট্রি
+                  </span>
+                  <span className="text-[10px] text-rose-800 font-bold block mt-0.5 tabular-nums">
+                    সালমা: ৳{repHouseholdStats.salma} · তানভীর: ৳{repHouseholdStats.tanvir}
+                  </span>
                 </div>
-                <p className="text-xl font-black">৳ {repProfit}</p>
+                <p className="text-xl font-black text-rose-700 shrink-0 tabular-nums">৳ {repHouseholdStats.total}</p>
+              </div>
+
+              <div className={`border rounded-2xl p-4 flex justify-between items-center gap-2 ${repProfit >= 0 ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-red-100 border-red-400 text-red-900'}`}>
+                <div>
+                  <span className="text-xs font-bold uppercase block">নিট ব্যালেন্স (সংসার খরচসহ)</span>
+                  <span className="text-[10px] font-semibold block">
+                    দোকান নিট লাভ: ৳{repHouseholdStats.businessNetProfit} ({repProfit >= 0 ? '✓ প্রফিটেবল' : '⚠ ঘাটতি'})
+                  </span>
+                </div>
+                <p className="text-xl font-black shrink-0 tabular-nums">৳ {repProfit}</p>
               </div>
             </div>
 
@@ -2264,7 +2297,8 @@ export default function AdminApp() {
                       <tr>
                         <th className="py-2 px-2.5">মাস</th>
                         <th className="py-2 px-2 text-right">আয়</th>
-                        <th className="py-2 px-2 text-right">ব্যয়</th>
+                        <th className="py-2 px-2 text-right">দোকান ব্যয়</th>
+                        <th className="py-2 px-2 text-right text-rose-700">সংসার খরচ</th>
                         <th className="py-2 px-2.5 text-right">নিট</th>
                       </tr>
                     </thead>
@@ -2289,7 +2323,10 @@ export default function AdminApp() {
                               ৳{row.income}
                             </td>
                             <td className="py-2 px-2 text-right font-bold text-red-600 tabular-nums whitespace-nowrap">
-                              ৳{row.expense}
+                              ৳{row.businessExpense}
+                            </td>
+                            <td className="py-2 px-2 text-right font-bold text-rose-700 tabular-nums whitespace-nowrap">
+                              ৳{row.householdExpense}
                             </td>
                             <td className={`py-2 px-2.5 text-right font-black tabular-nums whitespace-nowrap ${row.netProfit >= 0 ? 'text-gray-900' : 'text-red-700'}`}>
                               ৳{row.netProfit}
@@ -2302,7 +2339,8 @@ export default function AdminApp() {
                       <tr>
                         <td className="py-2.5 px-2.5">মোট ({reportYear})</td>
                         <td className="py-2.5 px-2 text-right text-emerald-700 tabular-nums whitespace-nowrap">৳{repIncome}</td>
-                        <td className="py-2.5 px-2 text-right text-red-600 tabular-nums whitespace-nowrap">৳{repExpense}</td>
+                        <td className="py-2.5 px-2 text-right text-red-600 tabular-nums whitespace-nowrap">৳{periodReport.businessExpense}</td>
+                        <td className="py-2.5 px-2 text-right text-rose-700 tabular-nums whitespace-nowrap">৳{periodReport.householdExpense}</td>
                         <td className={`py-2.5 px-2.5 text-right tabular-nums whitespace-nowrap ${repProfit >= 0 ? 'text-gray-900' : 'text-red-700'}`}>৳{repProfit}</td>
                       </tr>
                     </tfoot>
@@ -2310,6 +2348,14 @@ export default function AdminApp() {
                 </div>
               </div>
             )}
+
+            {/* Dedicated Household Expense Report Section (সংসার খরচের বিস্তারিত রিপোর্ট) */}
+            <AdminHouseholdReportSection
+              report={periodReport}
+              onAddHousehold={() => handleOpenAddHousehold()}
+              onEditEntry={(entry) => handleOpenEditLedger(entry)}
+              onDeleteEntry={(id) => handleDeleteLedger(id)}
+            />
 
             {/* Printable Report Statement */}
             <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-xs space-y-4">
@@ -2335,12 +2381,20 @@ export default function AdminApp() {
                 <div className="space-y-2">
                   {reportEntries.map(entry => {
                     const isHH = isAdminHouseholdEntry(entry);
+                    const personLabel = entry.person === 'Tanvir' ? 'তানভীর' : 'সালমা';
                     return (
                     <div key={entry.id} className="flex justify-between items-center text-xs py-2 border-b border-gray-100 gap-2">
                       <div className="min-w-0 flex-1">
-                        <span className="font-bold text-gray-800 block truncate">
-                          {isHH && entry.householdCategory ? `${entry.category} · ${entry.householdCategory}` : entry.category}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isHH && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-pink-100 text-rose-800 shrink-0">
+                              সংসার ({personLabel})
+                            </span>
+                          )}
+                          <span className="font-bold text-gray-800 truncate">
+                            {isHH && entry.householdCategory ? entry.householdCategory : entry.category}
+                          </span>
+                        </div>
                         <span className="text-[10px] text-gray-400 block font-mono">
                           {formatDateDMY(entry.date)}
                           {entry.time ? ` • ${entry.time}` : ''} • {entry.voucherNo}{' '}
@@ -2348,7 +2402,7 @@ export default function AdminApp() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className={`font-black ${entry.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
+                        <span className={`font-black ${entry.type === 'income' ? 'text-emerald-700' : isHH ? 'text-rose-700' : 'text-red-600'}`}>
                           {entry.type === 'income' ? '+' : '-'} ৳ {entry.amount}
                         </span>
                         <button

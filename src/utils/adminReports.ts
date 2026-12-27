@@ -83,6 +83,12 @@ export interface MonthlyBreakdownRow {
   expenseCount: number;
 }
 
+export interface HouseholdCategoryBreakdownItem {
+  category: string;
+  amount: number;
+  count: number;
+}
+
 export interface AdminPeriodReport<T extends AdminLedgerLike = AdminLedgerLike> {
   period: AdminReportPeriod;
   periodTitle: string;
@@ -93,7 +99,15 @@ export interface AdminPeriodReport<T extends AdminLedgerLike = AdminLedgerLike> 
   totalExpense: number;
   businessExpense: number;
   householdExpense: number;
+  businessNetProfit: number;
   netProfit: number;
+  householdCount: number;
+  householdSalmaExpense: number;
+  householdSalmaCount: number;
+  householdTanvirExpense: number;
+  householdTanvirCount: number;
+  householdEntries: T[];
+  householdCategoryBreakdown: HouseholdCategoryBreakdownItem[];
   monthlyBreakdown: MonthlyBreakdownRow[];
 }
 
@@ -300,6 +314,13 @@ export function buildAdminPeriodReport<T extends AdminLedgerLike>({
   let householdExpense = 0;
   let incomeCount = 0;
   let expenseCount = 0;
+  let householdCount = 0;
+  let householdSalmaExpense = 0;
+  let householdSalmaCount = 0;
+  let householdTanvirExpense = 0;
+  let householdTanvirCount = 0;
+  const householdEntries: T[] = [];
+  const hhCategoryMap = new Map<string, { amount: number; count: number }>();
 
   for (const entry of filteredEntries) {
     const amt = Number(entry.amount) || 0;
@@ -311,11 +332,38 @@ export function buildAdminPeriodReport<T extends AdminLedgerLike>({
       expenseCount += 1;
       if (isAdminHouseholdEntry(entry)) {
         householdExpense += amt;
+        householdCount += 1;
+        householdEntries.push(entry);
+
+        const person = entry.person === 'Tanvir' ? 'Tanvir' : 'Salma';
+        if (person === 'Tanvir') {
+          householdTanvirExpense += amt;
+          householdTanvirCount += 1;
+        } else {
+          householdSalmaExpense += amt;
+          householdSalmaCount += 1;
+        }
+
+        const catName = entry.householdCategory || 'অন্যান্য সংসার খরচ';
+        const prevCat = hhCategoryMap.get(catName) || { amount: 0, count: 0 };
+        hhCategoryMap.set(catName, {
+          amount: prevCat.amount + amt,
+          count: prevCat.count + 1,
+        });
       } else {
         businessExpense += amt;
       }
     }
   }
+
+  householdEntries.sort((a, b) => normalizeEntryYMD(b.date).localeCompare(normalizeEntryYMD(a.date)));
+  const householdCategoryBreakdown: HouseholdCategoryBreakdownItem[] = Array.from(hhCategoryMap.entries())
+    .map(([category, stats]) => ({
+      category,
+      amount: stats.amount,
+      count: stats.count,
+    }))
+    .sort((a, b) => b.amount - a.amount || b.count - a.count);
 
   const monthlyMap = new Map<string, MonthlyBreakdownRow>();
   for (const m of MONTH_OPTIONS_BN) {
@@ -376,7 +424,15 @@ export function buildAdminPeriodReport<T extends AdminLedgerLike>({
     totalExpense,
     businessExpense,
     householdExpense,
+    businessNetProfit: totalIncome - businessExpense,
     netProfit: totalIncome - totalExpense,
+    householdCount,
+    householdSalmaExpense,
+    householdSalmaCount,
+    householdTanvirExpense,
+    householdTanvirCount,
+    householdEntries,
+    householdCategoryBreakdown,
     monthlyBreakdown,
   };
 }
