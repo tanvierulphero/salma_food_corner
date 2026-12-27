@@ -25,30 +25,12 @@ import { ShopLocationConfig, DEFAULT_SHOP_LOCATION, MenuCategory, DEFAULT_MENU_C
 
 const SmsMarketingPanel = lazy(() => import('./components/SmsMarketingPanel'));
 const ShopLocationManager = lazy(() => import('./components/ShopLocationManager'));
-const BazarPayCheckoutPage = lazy(() => import('./components/BazarPayCheckoutPage'));
-const BazarPayAutoCheckoutModal = lazy(() => import('./components/BazarPayAutoCheckoutModal'));
-const BanglaQrCard = lazy(() => import('./components/BanglaQrCard'));
 const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModal'));
 import { uploadFoodImageToCpanel, saveToCpanelDb, normalizeBdPhone, findCustomerByPhone, pullFromServer, getCustomerDueOrAdvanceBalance, getCustomerTransactions } from './utils/sqlSync';
 import { formatDateDMY, getCurrentTime12h } from './utils/dateFormatter';
 import { buildAdminPeriodReport, getAvailableReportYears, getBengaliMonthName, MONTH_OPTIONS_BN } from './utils/adminReports';
 import { calculateCheckoutSummary, isWithinLocalServiceArea } from './utils/orderCalculations';
 import { countActiveOrders, removeOrderById, setOrderStatusById } from './utils/syncReconcile';
-import {
-  createBazarPayPayment,
-  DEFAULT_BAZARPAY_RECEIVER_NUMBERS,
-  getBazarPayPayment,
-  updateBazarPayPaymentGateway,
-  verifyBazarPayOrder,
-  type BazarPayPaymentSession,
-  type BazarPayReceiverNumbers,
-} from './utils/bazarpayClient';
-import {
-  BAZARPAY_SETTINGS_KEY,
-  loadBazarPaySettings,
-  resolveBanglaQrImageUrl,
-  type BazarPaySettings,
-} from './utils/bazarpaySettings';
 import {
   addItemToCart,
   calculateCartSubtotal,
@@ -95,7 +77,7 @@ interface Order {
   advancePaid: number; // কমপক্ষে ৩০% অগ্রীম
   dueAmount: number;   // বাকি টাকা (ডেলিভারির সময় প্রদেয়)
   paymentMethod: string;
-  advancePaymentMethod: 'BazarPay' | 'bKash' | 'Nagad' | 'Card';
+  advancePaymentMethod: 'bKash' | 'Nagad' | 'Card';
   transactionId?: string;
   paymentStatus: '30% Advance Paid (Due on Delivery)' | '50% Advance Paid (Due on Delivery)' | 'Fully Paid (100%)';
   status: 'Placed' | 'Preparing' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
@@ -115,7 +97,7 @@ interface LedgerEntry {
   amount: number;
   date: string; // YYYY-MM-DD
   time?: string;
-  paymentMethod: 'Cash' | 'BazarPay' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
+  paymentMethod: 'Cash' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
   note: string;
 }
 
@@ -561,7 +543,6 @@ export default function App() {
 
   const openCartDrawer = (step: 'cart' | 'checkout' = 'cart') => {
     setCheckoutError('');
-    setBazarPayError('');
     setCartStep(step);
     setIsCartOpen(true);
     setTimeout(() => {
@@ -573,13 +554,11 @@ export default function App() {
     setIsCartOpen(false);
     setCartStep('cart');
     setCheckoutError('');
-    setBazarPayError('');
   };
 
   const goToCheckoutStep = () => {
     if (cart.length === 0) return;
     setCheckoutError('');
-    setBazarPayError('');
     setCartStep('checkout');
     setTimeout(() => {
       if (cartBodyRef.current) cartBodyRef.current.scrollTop = 0;
@@ -645,94 +624,14 @@ export default function App() {
     phone: currentCustomer ? currentCustomer.phone : '',
     address: currentCustomer ? currentCustomer.address : '',
     advanceOption: '30' as '30' | '100', // '30' = ৩০% অগ্রীম, '100' = ১০০% সম্পূর্ণ
-    advancePaymentMethod: 'BazarPay' as 'BazarPay' | 'bKash' | 'Nagad' | 'Card',
+    advancePaymentMethod: 'bKash' as 'bKash' | 'Nagad' | 'Card',
     transactionId: '',
     coupon: '',
     useLoyalty: false
   });
   const [discountApplied, setDiscountApplied] = useState<number>(0);
-  const [bazarPayChecking, setBazarPayChecking] = useState<boolean>(false);
-  const [bazarPayError, setBazarPayError] = useState<string>('');
   const [checkoutError, setCheckoutError] = useState<string>('');
-  const [bazarPayGateway, setBazarPayGateway] = useState<'BKASH' | 'NAGAD' | 'ROCKET' | 'BANGLA_QR' | null>(null);
-  const [bazarPaySession, setBazarPaySession] = useState<BazarPayPaymentSession | null>(null);
-  const [bazarPaySettings, setBazarPaySettings] = useState<BazarPaySettings>(() =>
-    loadBazarPaySettings()
-  );
-  const [bazarPayReceiverNumbers, setBazarPayReceiverNumbers] = useState<BazarPayReceiverNumbers>(
-    () => loadBazarPaySettings().receiverNumbers
-  );
-  const [copiedBazarPayNum, setCopiedBazarPayNum] = useState<boolean>(false);
-  const [bazarPayAutoModal, setBazarPayAutoModal] = useState<{
-    orderId: string;
-    amountBdt: number;
-    customerName: string;
-    existingPaymentId?: string;
-    onSuccess?: (session: BazarPayPaymentSession) => void;
-  } | null>(null);
-
-  useEffect(() => {
-    const win = window as unknown as {
-      BazarPay?: {
-        banglaQrImageUrl: string;
-        numbers: BazarPayReceiverNumbers;
-        openCheckout: (opts: {
-          orderId: string;
-          amountBdt: number;
-          customerName?: string;
-          onSuccess?: (session: BazarPayPaymentSession) => void;
-        }) => void;
-      };
-      selectBazarPayMethod?: (gw: 'BKASH' | 'NAGAD' | 'ROCKET' | 'BANGLA_QR') => void;
-      startBazarPayAutoCheckout?: (orderId: string, amountBdt: number) => void;
-    };
-    win.BazarPay = {
-      banglaQrImageUrl: resolveBanglaQrImageUrl(bazarPaySettings.banglaQrImageUrl),
-      numbers: { ...DEFAULT_BAZARPAY_RECEIVER_NUMBERS, ...bazarPaySettings.receiverNumbers },
-      openCheckout: ({ orderId, amountBdt, customerName = 'Customer', onSuccess }) => {
-        setBazarPayAutoModal({
-          orderId,
-          amountBdt,
-          customerName,
-          onSuccess,
-        });
-      },
-    };
-    win.selectBazarPayMethod = (gw) => {
-      if (gw === 'BKASH' || gw === 'NAGAD' || gw === 'ROCKET' || gw === 'BANGLA_QR') {
-        setBazarPayGateway(gw);
-        setCopiedBazarPayNum(false);
-      }
-    };
-    win.startBazarPayAutoCheckout = (orderId, amountBdt) => {
-      setBazarPayAutoModal({
-        orderId,
-        amountBdt,
-        customerName: 'Customer',
-      });
-    };
-  }, [bazarPaySettings]);
-
-  useEffect(() => {
-    const syncBpSettings = () => {
-      const latest = loadBazarPaySettings();
-      setBazarPaySettings(latest);
-      setBazarPayReceiverNumbers((prev) => ({ ...prev, ...latest.receiverNumbers }));
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === BAZARPAY_SETTINGS_KEY) {
-        syncBpSettings();
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-  const [bazarPayVerified, setBazarPayVerified] = useState<{
-    orderId: string;
-    trxId: string;
-    gateway: string;
-    amountBdt: number;
-  } | null>(null);
+  const [copiedPaymentNumber, setCopiedPaymentNumber] = useState<boolean>(false);
   const [orderSuccessModal, setOrderSuccessModal] = useState<Order | null>(null);
   const [deliveryToast, setDeliveryToast] = useState<Order | null>(null);
   const prevOrderStatusesRef = useRef<Record<string, Order['status']>>({});
@@ -1136,134 +1035,9 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    if (bazarPayVerified && bazarPayVerified.amountBdt < advanceAmount) {
-      setBazarPayVerified(null);
-    }
-  }, [advanceAmount, bazarPayVerified]);
-
-  useEffect(() => {
-    if (!isCartOpen || cartStep !== 'checkout' || cart.length === 0 || advanceAmount <= 0) return;
-    if (bazarPaySession && bazarPaySession.amountBdt === advanceAmount && bazarPaySession.status === 'PENDING') {
-      return;
-    }
-    let active = true;
-    const nextOrderId = bazarPaySession?.orderId || ('SF-' + Math.floor(1000 + Math.random() * 9000));
-    createBazarPayPayment({
-      orderId: nextOrderId,
-      amountBdt: advanceAmount,
-      customerName: checkoutForm.name.trim() || 'Customer',
-      gateway: bazarPayGateway,
-    }).then((res) => {
-      if (!active) return;
-      if (res.receiverNumbers) {
-        setBazarPayReceiverNumbers(res.receiverNumbers);
-      }
-      if (res.ok && res.session) {
-        setBazarPaySession(res.session);
-        if (res.session.receiverNumbers) {
-          setBazarPayReceiverNumbers(res.session.receiverNumbers);
-        }
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [isCartOpen, cartStep, cart.length, subtotal, advanceAmount]);
-
-  // Auto-poll active checkout payment session every 3 seconds so webhook payments auto-verify without typing TrxID
-  useEffect(() => {
-    if (!isCartOpen || cartStep !== 'checkout' || !bazarPaySession?.paymentId || bazarPayVerified) return;
-    let active = true;
-    const poll = async () => {
-      try {
-        const st = await getBazarPayPayment(bazarPaySession.paymentId);
-        if (!active) return;
-        if (st.ok && (st.paid || st.session?.status === 'PAID') && st.session) {
-          const verifiedTrx = st.session.trxId || 'PAID';
-          setBazarPaySession(st.session);
-          setCheckoutForm((prev) => ({ ...prev, transactionId: verifiedTrx }));
-          setBazarPayVerified({
-            orderId: st.session.orderId,
-            trxId: verifiedTrx,
-            gateway: st.session.gateway || bazarPayGateway || 'BANGLA_QR',
-            amountBdt: Number(st.session.amountBdt || advanceAmount),
-          });
-          setBazarPayError('');
-        }
-      } catch {
-        // Ignore transient network errors while polling
-      }
-    };
-    poll();
-    const timer = window.setInterval(poll, 3000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [isCartOpen, cartStep, bazarPaySession?.paymentId, bazarPayVerified, advanceAmount, bazarPayGateway]);
-
-  const mapBazarPayGateway = (
-    gw: string | undefined,
-    fallback: 'BazarPay' | 'bKash' | 'Nagad' | 'Card'
-  ): 'BazarPay' | 'bKash' | 'Nagad' | 'Card' => {
-    if (fallback === 'BazarPay') return 'BazarPay';
-    const lower = (gw || '').toLowerCase();
-    if (lower.includes('bkash')) return 'bKash';
-    if (lower.includes('nagad')) return 'Nagad';
-    if (lower.includes('card') || lower.includes('visa') || lower.includes('master')) return 'Card';
-    return fallback;
-  };
-
-  const handleVerifyBazarPayTrx = async () => {
-    const normalizedTrx = checkoutForm.transactionId.trim().toUpperCase();
-    setBazarPayError('');
-    setCheckoutError('');
-    if (!normalizedTrx && bazarPayGateway !== 'BANGLA_QR') {
-      setBazarPayError('দয়া করে পেমেন্টের TrxID লিখুন।');
-      return;
-    }
-    if (bazarPayVerified && (!normalizedTrx || bazarPayVerified.trxId === normalizedTrx) && bazarPayVerified.amountBdt >= advanceAmount) {
-      return;
-    }
-
-    const candidateOrderId =
-      bazarPayVerified?.orderId || bazarPaySession?.orderId || ('SF-' + Math.floor(1000 + Math.random() * 9000));
-    setBazarPayChecking(true);
-    try {
-      const res = await verifyBazarPayOrder({
-        orderId: candidateOrderId,
-        paymentId: bazarPaySession?.paymentId,
-        trxId: normalizedTrx,
-        amountBdt: advanceAmount,
-        gateway: bazarPayGateway || undefined,
-      });
-      if (!res.paid) {
-        setBazarPayVerified(null);
-        setBazarPayError(res.message || res.error || 'TrxID ভেরিফাই করা যায়নি।');
-        return;
-      }
-      const verifiedMethod = mapBazarPayGateway(res.gateway, checkoutForm.advancePaymentMethod);
-      setCheckoutForm(prev => ({
-        ...prev,
-        transactionId: res.trxId || normalizedTrx,
-        advancePaymentMethod: verifiedMethod
-      }));
-      setBazarPayVerified({
-        orderId: res.orderId || candidateOrderId,
-        trxId: res.trxId || normalizedTrx,
-        gateway: res.gateway || bazarPayGateway || 'BANGLA_QR',
-        amountBdt: Number(res.amountBdt || advanceAmount)
-      });
-    } finally {
-      setBazarPayChecking(false);
-    }
-  };
-
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError('');
-    setBazarPayError('');
 
     const phone = normalizeBdPhone(checkoutForm.phone);
     const name = checkoutForm.name.trim();
@@ -1276,45 +1050,14 @@ export default function App() {
     if (cart.length === 0) return;
 
     const normalizedTrx = checkoutForm.transactionId.trim().toUpperCase();
-    if (!normalizedTrx && !bazarPayVerified && bazarPayGateway !== 'BANGLA_QR') {
-      setBazarPayError('অর্ডার কনফার্ম করতে পেমেন্ট সম্পন্ন করুন অথবা TrxID প্রদান করুন।');
+    if (!normalizedTrx) {
+      setCheckoutError('অর্ডার কনফার্ম করতে পেমেন্টের TrxID প্রদান করুন।');
       return;
     }
 
-    let confirmedOrderId = bazarPaySession?.orderId || ('SF-' + Math.floor(1000 + Math.random() * 9000));
-    let confirmedTrxId = normalizedTrx;
-    let confirmedMethod: 'BazarPay' | 'bKash' | 'Nagad' | 'Card' = checkoutForm.advancePaymentMethod;
-
-    if (
-      bazarPayVerified &&
-      (!normalizedTrx || bazarPayVerified.trxId === normalizedTrx) &&
-      bazarPayVerified.amountBdt >= advanceAmount
-    ) {
-      confirmedOrderId = bazarPayVerified.orderId;
-      confirmedTrxId = bazarPayVerified.trxId;
-      confirmedMethod = mapBazarPayGateway(bazarPayVerified.gateway, checkoutForm.advancePaymentMethod);
-    } else {
-      setBazarPayChecking(true);
-      try {
-        const res = await verifyBazarPayOrder({
-          orderId: confirmedOrderId,
-          paymentId: bazarPaySession?.paymentId,
-          trxId: normalizedTrx,
-          amountBdt: advanceAmount,
-          gateway: bazarPayGateway || undefined,
-        });
-        if (!res.paid) {
-          setBazarPayVerified(null);
-          setBazarPayError(res.message || res.error || 'পেমেন্ট ভেরিফাই করা যায়নি। পেমেন্ট করে কয়েক সেকেন্ড পর চেষ্টা করুন।');
-          return;
-        }
-        confirmedOrderId = res.orderId || confirmedOrderId;
-        confirmedTrxId = res.trxId || normalizedTrx;
-        confirmedMethod = mapBazarPayGateway(res.gateway, checkoutForm.advancePaymentMethod);
-      } finally {
-        setBazarPayChecking(false);
-      }
-    }
+    const confirmedOrderId = 'SF-' + Math.floor(1000 + Math.random() * 9000);
+    const confirmedTrxId = normalizedTrx;
+    const confirmedMethod: 'bKash' | 'Nagad' | 'Card' = checkoutForm.advancePaymentMethod;
 
     const pointsEarned = Math.floor(finalTotal / 10);
 
@@ -1387,15 +1130,12 @@ export default function App() {
       date: todayStr,
       time: getCurrentTime12h(),
       paymentMethod: confirmedMethod,
-      note: `অর্ডার ${newOrder.id} - ${name} (${checkoutForm.advanceOption === '100' ? '১০০% ফুল পেমেন্ট' : '৩০% অগ্রীম প্রাপ্তি ৳' + advanceAmount + ', বাকি বকেয়া ৳' + dueAmount}) (BazarPay Verified Trx: ${confirmedTrxId})`
+      note: `অর্ডার ${newOrder.id} - ${name} (${checkoutForm.advanceOption === '100' ? '১০০% ফুল পেমেন্ট' : '৩০% অগ্রীম প্রাপ্তি ৳' + advanceAmount + ', বাকি বকেয়া ৳' + dueAmount}) (Trx: ${confirmedTrxId})`
     };
     const nextLedger = [autoLedgerEntry, ...ledger];
     setLedger(nextLedger);
     saveToCpanelDb('salma_ledger', nextLedger);
 
-    setBazarPaySession(null);
-    setBazarPayVerified(null);
-    setBazarPayError('');
     setCheckoutError('');
     setDiscountApplied(0);
     setCardQuantities({});
@@ -1698,19 +1438,6 @@ export default function App() {
     () => (currentCustomer ? orders.filter(o => o.phone === currentCustomer.phone) : orders),
     [currentCustomer, orders]
   );
-
-  // Self-hosted BazarPay Checkout Page route (/bazarpay/checkout/:paymentId)
-  const bazarPayRouteMatch =
-    typeof window !== 'undefined'
-      ? window.location.pathname.match(/^\/bazarpay\/checkout\/([^/?#]+)\/?$/)
-      : null;
-  if (bazarPayRouteMatch && bazarPayRouteMatch[1]) {
-    return (
-      <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm font-bold text-gray-600">লোড হচ্ছে...</div>}>
-        <BazarPayCheckoutPage paymentId={decodeURIComponent(bazarPayRouteMatch[1])} />
-      </Suspense>
-    );
-  }
 
   return (
     <div className="max-w-[430px] w-full mx-auto min-h-screen bg-[#fffdf9] flex flex-col font-sans text-gray-800 pb-36 shadow-[0_0_60px_rgba(0,0,0,0.55)] relative border-x border-amber-200/70 overflow-x-hidden">
@@ -3384,7 +3111,6 @@ export default function App() {
                       onClick={() => {
                         setCartStep('cart');
                         setCheckoutError('');
-                        setBazarPayError('');
                         if (cartBodyRef.current) cartBodyRef.current.scrollTop = 0;
                       }}
                       className="bg-white/20 hover:bg-white/30 text-white text-xs font-bold px-2.5 py-1 rounded-lg cursor-pointer transition"
@@ -3720,232 +3446,112 @@ export default function App() {
                         </div>
                       </div>
                       
-                      {/* Advance Payment Method (BazarPay Only) */}
-                      <div className="space-y-1.5">
-                        <label className="block text-[11px] font-bold text-gray-700">অগ্রীম পেমেন্ট মেথড</label>
-                        <div className="p-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-emerald-900 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                              <ShieldCheck className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <p className="text-xs font-extrabold">BazarPay</p>
-                              <p className="text-[10px] text-emerald-700">অটো ভেরিফাই পেমেন্ট গেটওয়ে</p>
-                            </div>
-                          </div>
-                          <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded-md">সক্রিয়</span>
-                        </div>
-                      </div>
-
-                      {/* BazarPay Auto-Verify Box (No Default Method — User Chooses & Pays) */}
-                      <div
-                        id="bazarpay-box"
-                        data-testid="bazarpay-box"
-                        className="border rounded-xl p-3 space-y-2.5 bg-emerald-50/70 border-[#006A4E]/40"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-extrabold text-[#006A4E]">
-                            পেমেন্ট মাধ্যম নির্বাচন করুন (৳ {advanceAmount})
-                          </span>
-                          <button
-                            type="button"
-                            data-testid="open-bazarpay-modal-btn"
-                            onClick={() => {
-                              const nextOrd =
-                                bazarPaySession?.orderId ||
-                                ('SF-' + Math.floor(1000 + Math.random() * 9000));
-                              setBazarPayAutoModal({
-                                orderId: nextOrd,
-                                amountBdt: advanceAmount,
-                                customerName: checkoutForm.name.trim() || 'Customer',
-                                existingPaymentId:
-                                  bazarPaySession && bazarPaySession.amountBdt === advanceAmount
-                                    ? bazarPaySession.paymentId
-                                    : undefined,
-                                onSuccess: (paid) => {
-                                  const verifiedTrx = paid.trxId || 'PAID';
-                                  setBazarPaySession(paid);
-                                  setCheckoutForm((prev) => ({ ...prev, transactionId: verifiedTrx }));
-                                  setBazarPayVerified({
-                                    orderId: paid.orderId || nextOrd,
-                                    trxId: verifiedTrx,
-                                    gateway: paid.gateway || bazarPayGateway || 'BANGLA_QR',
-                                    amountBdt: Number(paid.amountBdt || advanceAmount),
-                                  });
-                                  setBazarPayError('');
-                                },
-                              });
-                            }}
-                            className="bg-[#006A4E] hover:opacity-95 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold shadow-xs cursor-pointer shrink-0"
-                          >
-                            Pay Now (পপআপ)
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
+                      {/* Advance Payment Method (Direct bKash / Nagad / Card) */}
+                      <div className="space-y-2.5">
+                        <label className="block text-[11px] font-bold text-gray-700">অগ্রীম পেমেন্ট মেথড নির্বাচন করুন</label>
+                        <div className="grid grid-cols-3 gap-2">
                           {(
                             [
                               {
-                                key: 'BKASH',
+                                key: 'bKash' as const,
                                 label: 'বিকাশ',
                                 sub: 'সেন্ড মানি',
                                 activeCls: 'border-[#E2136E] bg-[#E2136E] text-white',
-                                idleCls: 'border-[#E2136E] bg-white text-[#E2136E]',
+                                idleCls: 'border-[#E2136E]/60 bg-white text-[#E2136E]',
                               },
                               {
-                                key: 'NAGAD',
+                                key: 'Nagad' as const,
                                 label: 'নগদ',
                                 sub: 'সেন্ড মানি',
                                 activeCls: 'border-[#F6921E] bg-[#F6921E] text-white',
-                                idleCls: 'border-[#F6921E] bg-white text-[#F6921E]',
+                                idleCls: 'border-[#F6921E]/60 bg-white text-[#F6921E]',
                               },
                               {
-                                key: 'ROCKET',
-                                label: 'রকেট',
-                                sub: 'সেন্ড মানি',
-                                activeCls: 'border-[#8C3494] bg-[#8C3494] text-white',
-                                idleCls: 'border-[#8C3494] bg-white text-[#8C3494]',
+                                key: 'Card' as const,
+                                label: 'কার্ড',
+                                sub: 'ডেবিট/ক্রেডিট',
+                                activeCls: 'border-emerald-600 bg-emerald-600 text-white',
+                                idleCls: 'border-emerald-600/60 bg-white text-emerald-700',
                               },
-                              {
-                                key: 'BANGLA_QR',
-                                label: 'বাংলা QR',
-                                sub: 'স্ক্যান পে',
-                                activeCls: 'border-[#006A4E] bg-[#006A4E] text-white',
-                                idleCls: 'border-[#006A4E] bg-white text-[#006A4E]',
-                              },
-                            ] as const
-                          ).map((gw) => (
+                            ]
+                          ).map((method) => (
                             <button
-                              key={gw.key}
-                              id={`bp-btn-${gw.key}`}
+                              key={method.key}
                               type="button"
-                              data-gw={gw.key}
                               onClick={() => {
-                                setBazarPayGateway(gw.key);
-                                setCopiedBazarPayNum(false);
-                                if (bazarPaySession?.paymentId) {
-                                  updateBazarPayPaymentGateway(bazarPaySession.paymentId, gw.key).catch(() => {});
-                                }
+                                setCheckoutForm((prev) => ({ ...prev, advancePaymentMethod: method.key }));
+                                setCopiedPaymentNumber(false);
+                                setCheckoutError('');
                               }}
-                              className={`py-2 px-2 rounded-[10px] border-2 text-center font-bold transition cursor-pointer ${
-                                bazarPayGateway === gw.key ? gw.activeCls : gw.idleCls
+                              className={`py-2 px-2 rounded-xl border-2 text-center font-bold transition cursor-pointer ${
+                                checkoutForm.advancePaymentMethod === method.key ? method.activeCls : method.idleCls
                               }`}
                             >
-                              <span className="block text-xs leading-tight">{gw.label}</span>
-                              <span className="block text-[10px] font-medium opacity-90">{gw.sub}</span>
+                              <span className="block text-xs leading-tight">{method.label}</span>
+                              <span className="block text-[10px] font-medium opacity-90">{method.sub}</span>
                             </button>
                           ))}
                         </div>
 
-                        <div id="bp-method-details">
-                          {!bazarPayGateway ? (
-                            <div className="rounded-xl border border-dashed border-gray-300 bg-white p-3 text-center text-xs font-medium text-gray-600">
-                              👆 পেমেন্ট করতে উপরের যেকোনো একটি মাধ্যম ক্লিক করুন
+                        {(checkoutForm.advancePaymentMethod === 'bKash' || checkoutForm.advancePaymentMethod === 'Nagad') && (
+                          <div
+                            className={`rounded-xl border-2 bg-white p-3 text-center space-y-1.5 ${
+                              checkoutForm.advancePaymentMethod === 'bKash' ? 'border-[#E2136E]' : 'border-[#F6921E]'
+                            }`}
+                          >
+                            <p
+                              className={`text-xs font-extrabold ${
+                                checkoutForm.advancePaymentMethod === 'bKash' ? 'text-[#E2136E]' : 'text-[#F6921E]'
+                              }`}
+                            >
+                              {checkoutForm.advancePaymentMethod === 'bKash' ? 'বিকাশ' : 'নগদ'} পার্সোনাল নম্বর — সেন্ড মানি (Send Money)
+                            </p>
+                            <div className="font-mono text-lg font-black text-gray-900 tracking-wide">
+                              01840684615
                             </div>
-                          ) : bazarPayGateway === 'BANGLA_QR' ? (
-                            <Suspense fallback={<div className="p-4 text-center text-xs text-gray-500">QR লোড হচ্ছে...</div>}>
-                              <BanglaQrCard
-                                receiverNumber={
-                                  bazarPaySettings.receiverNumbers.BANGLA_QR ||
-                                  bazarPayReceiverNumbers.BANGLA_QR ||
-                                  DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BANGLA_QR
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (navigator.clipboard) {
+                                  navigator.clipboard.writeText('01840684615').catch(() => {});
                                 }
-                                amountBdt={advanceAmount}
-                                orderId={bazarPaySession?.orderId}
-                                qrImageUrl={bazarPaySettings.banglaQrImageUrl}
-                                qrPayloadOverride={bazarPaySettings.banglaQrPayload}
-                                compact
-                              />
-                            </Suspense>
-                          ) : (
-                            (() => {
-                              const gwMeta = {
-                                BKASH: { name: 'বিকাশ', ussd: '*247#', border: 'border-[#E2136E]', text: 'text-[#E2136E]', btn: 'bg-[#E2136E]' },
-                                NAGAD: { name: 'নগদ', ussd: '*167#', border: 'border-[#F6921E]', text: 'text-[#F6921E]', btn: 'bg-[#F6921E]' },
-                                ROCKET: { name: 'রকেট', ussd: '*322#', border: 'border-[#8C3494]', text: 'text-[#8C3494]', btn: 'bg-[#8C3494]' },
-                              }[bazarPayGateway];
-                              const num =
-                                bazarPaySettings.receiverNumbers[bazarPayGateway] ||
-                                bazarPayReceiverNumbers[bazarPayGateway] ||
-                                DEFAULT_BAZARPAY_RECEIVER_NUMBERS.BKASH;
-                              return (
-                                <div className={`rounded-xl border-2 bg-white p-3 text-center space-y-1.5 ${gwMeta.border}`}>
-                                  <p className={`text-xs font-extrabold ${gwMeta.text}`}>
-                                    {gwMeta.name} পার্সোনাল নম্বর — সেন্ড মানি (Send Money)
-                                  </p>
-                                  <div className="font-mono text-lg font-black text-gray-900 tracking-wide">
-                                    {num}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (navigator.clipboard) {
-                                        navigator.clipboard.writeText(num).catch(() => {});
-                                      }
-                                      setCopiedBazarPayNum(true);
-                                      setTimeout(() => setCopiedBazarPayNum(false), 1800);
-                                    }}
-                                    className={`${gwMeta.btn} hover:opacity-95 text-white px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer`}
-                                  >
-                                    {copiedBazarPayNum ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                                    <span>{copiedBazarPayNum ? '✅ নম্বর কপি হয়েছে' : 'নম্বর কপি করুন'}</span>
-                                  </button>
-                                  <p className="text-[11px] text-gray-700 leading-snug">
-                                    {gwMeta.name} অ্যাপ বা <b>{gwMeta.ussd}</b> থেকে এই পার্সোনাল নম্বরে{' '}
-                                    <b>৳{advanceAmount} সেন্ড মানি (Send Money)</b> করুন।
-                                  </p>
-                                </div>
-                              );
-                            })()
-                          )}
-                        </div>
-
-                        {!bazarPayVerified && (
-                          <p id="bp-status" className="text-center text-[11px] font-bold text-[#006A4E]">
-                            ⏳ টাকা পাঠালেই অটোমেটিক ভেরিফাই হয়ে পেমেন্ট সম্পন্ন হবে...
-                          </p>
+                                setCopiedPaymentNumber(true);
+                                setTimeout(() => setCopiedPaymentNumber(false), 1800);
+                              }}
+                              className={`${
+                                checkoutForm.advancePaymentMethod === 'bKash' ? 'bg-[#E2136E]' : 'bg-[#F6921E]'
+                              } hover:opacity-95 text-white px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer`}
+                            >
+                              {copiedPaymentNumber ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedPaymentNumber ? 'নম্বর কপি হয়েছে' : 'নম্বর কপি করুন'}</span>
+                            </button>
+                            <p className="text-[11px] text-gray-700 leading-snug">
+                              {checkoutForm.advancePaymentMethod === 'bKash' ? 'বিকাশ' : 'নগদ'} অ্যাপ বা{' '}
+                              <b>{checkoutForm.advancePaymentMethod === 'bKash' ? '*247#' : '*167#'}</b> থেকে এই নম্বরে{' '}
+                              <b>৳{advanceAmount} সেন্ড মানি</b> করে নিচে TrxID দিন।
+                            </p>
+                          </div>
                         )}
 
-                        <div className="flex gap-2">
+                        {checkoutForm.advancePaymentMethod === 'Card' && (
+                          <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-900">
+                            কার্ড পেমেন্ট সম্পন্ন করে নিচে ট্রানজেকশন রেফারেন্স / TrxID লিখুন।
+                          </div>
+                        )}
+
+                        <div>
                           <input
                             type="text"
-                            placeholder="অথবা SMS TrxID দিন (ঐচ্ছিক)"
+                            placeholder="পেমেন্টের TrxID লিখুন *"
                             value={checkoutForm.transactionId}
                             onChange={(e) => {
-                              const nextVal = e.target.value;
-                              setCheckoutForm({ ...checkoutForm, transactionId: nextVal });
-                              setBazarPayError('');
-                              if (bazarPayVerified && nextVal.trim().toUpperCase() !== bazarPayVerified.trxId) {
-                                setBazarPayVerified(null);
-                              }
+                              setCheckoutForm({ ...checkoutForm, transactionId: e.target.value });
+                              setCheckoutError('');
                             }}
-                            className="flex-1 border rounded-lg p-2 text-xs font-mono uppercase bg-white"
+                            className="w-full border rounded-lg p-2.5 text-xs font-mono uppercase bg-white"
+                            required
                           />
-                          <button
-                            type="button"
-                            disabled={bazarPayChecking}
-                            onClick={handleVerifyBazarPayTrx}
-                            className="bg-[#006A4E] hover:opacity-95 disabled:opacity-60 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold shadow-xs shrink-0 cursor-pointer flex items-center gap-1"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>{bazarPayChecking ? 'যাচাই হচ্ছে...' : 'ভেরিফাই'}</span>
-                          </button>
                         </div>
-                        {bazarPayVerified && (
-                          <div
-                            data-testid="checkout-bazarpay-verified"
-                            className="text-[11px] font-bold text-[#006A4E] bg-emerald-50 border border-emerald-300 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>✅ পেমেন্ট অটো-ভেরিফাই সম্পন্ন: ৳{bazarPayVerified.amountBdt} ({bazarPayVerified.gateway}) • {bazarPayVerified.trxId}</span>
-                          </div>
-                        )}
-                        {bazarPayError && (
-                          <div className="text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>{bazarPayError}</span>
-                          </div>
-                        )}
                       </div>
 
                     </form>
@@ -3954,10 +3560,10 @@ export default function App() {
 
                 {cart.length > 0 && (
                   <div className="p-4 bg-gray-50 border-t space-y-2.5 shrink-0">
-                    {(checkoutError || bazarPayError) && cartStep === 'checkout' && (
+                    {checkoutError && cartStep === 'checkout' && (
                       <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
                         <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{checkoutError || bazarPayError}</span>
+                        <span>{checkoutError}</span>
                       </div>
                     )}
                     <div className="space-y-1 text-xs">
@@ -3995,10 +3601,9 @@ export default function App() {
                       <button 
                         type="button"
                         onClick={handleCheckout}
-                        disabled={bazarPayChecking}
-                        className="w-full bg-gradient-to-r from-red-600 to-emerald-600 hover:opacity-95 disabled:opacity-60 text-white font-bold py-3 rounded-xl text-sm shadow-lg transition active:scale-95 cursor-pointer"
+                        className="w-full bg-gradient-to-r from-red-600 to-emerald-600 hover:opacity-95 text-white font-bold py-3 rounded-xl text-sm shadow-lg transition active:scale-95 cursor-pointer"
                       >
-                        {bazarPayChecking ? 'BazarPay পেমেন্ট যাচাই হচ্ছে...' : `৳ ${advanceAmount} অগ্রীম দিয়ে অর্ডার কনফার্ম করুন`}
+                        {`৳ ${advanceAmount} অগ্রীম দিয়ে অর্ডার কনফার্ম করুন`}
                       </button>
                     )}
                   </div>
@@ -4647,25 +4252,6 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
-
-      {/* BazarPay Drop-In Auto-Verify Checkout Modal (Also accessible via window.BazarPay.openCheckout) */}
-      {bazarPayAutoModal && (
-        <Suspense fallback={null}>
-          <BazarPayAutoCheckoutModal
-            isOpen={Boolean(bazarPayAutoModal)}
-            orderId={bazarPayAutoModal?.orderId || ''}
-            amountBdt={bazarPayAutoModal?.amountBdt || 0}
-            customerName={bazarPayAutoModal?.customerName || 'Customer'}
-            existingPaymentId={bazarPayAutoModal?.existingPaymentId}
-            banglaQrImageUrl={bazarPaySettings.banglaQrImageUrl}
-            receiverNumbers={{ ...bazarPayReceiverNumbers, ...bazarPaySettings.receiverNumbers }}
-            onClose={() => setBazarPayAutoModal(null)}
-            onSuccess={(session) => {
-              bazarPayAutoModal?.onSuccess?.(session);
-            }}
-          />
-        </Suspense>
       )}
 
     </div>

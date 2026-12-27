@@ -49,7 +49,7 @@ export interface Order {
   advancePaid: number; // কমপক্ষে ৩০% অগ্রীম
   dueAmount: number;   // বাকি টাকা (ডেলিভারির সময় প্রদেয়)
   paymentMethod: string;
-  advancePaymentMethod: 'BazarPay' | 'bKash' | 'Nagad' | 'Card';
+  advancePaymentMethod: 'bKash' | 'Nagad' | 'Card';
   transactionId?: string;
   paymentStatus: '30% Advance Paid (Due on Delivery)' | '50% Advance Paid (Due on Delivery)' | 'Fully Paid (100%)';
   status: 'Placed' | 'Preparing' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
@@ -69,7 +69,7 @@ export interface LedgerEntry {
   amount: number;
   date: string; // YYYY-MM-DD
   time?: string;
-  paymentMethod: 'Cash' | 'BazarPay' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
+  paymentMethod: 'Cash' | 'bKash' | 'Nagad' | 'Bank' | 'Card';
   note: string;
   person?: 'Salma' | 'Tanvir';
   isHousehold?: boolean;

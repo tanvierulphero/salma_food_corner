@@ -125,37 +125,7 @@ CREATE TABLE IF NOT EXISTS `customers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 7. BazarPay Transactions & Payment Sessions (পেমেন্ট ভেরিফিকেশন)
--- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `bazarpay_transactions` (
-  `trx_id` varchar(100) NOT NULL,
-  `amount_bdt` decimal(10,2) NOT NULL DEFAULT 0.00,
-  `gateway` varchar(50) NOT NULL DEFAULT 'bKash',
-  `sender_wallet` varchar(64) DEFAULT NULL,
-  `claimed` tinyint(1) NOT NULL DEFAULT 0,
-  `claimed_order_id` varchar(64) DEFAULT NULL,
-  `raw_payload` longtext,
-  `received_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `claimed_at` timestamp NULL DEFAULT NULL,
-  PRIMARY KEY (`trx_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `bazarpay_sessions` (
-  `payment_id` varchar(100) NOT NULL,
-  `order_id` varchar(64) NOT NULL,
-  `amount_bdt` decimal(10,2) NOT NULL DEFAULT 0.00,
-  `customer_name` varchar(255) DEFAULT 'Customer',
-  `gateway` varchar(50) NOT NULL DEFAULT 'BKASH',
-  `status` varchar(30) NOT NULL DEFAULT 'PENDING',
-  `trx_id` varchar(100) DEFAULT NULL,
-  `receiver_numbers_json` text,
-  `created_at_ms` bigint(20) NOT NULL DEFAULT 0,
-  `paid_at_ms` bigint(20) DEFAULT NULL,
-  PRIMARY KEY (`payment_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ----------------------------------------------------------------------------
--- 8. Tanvir Telecom (/telecom - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
+-- 7. Tanvir Telecom (/telecom - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `telecom_inventory` (
   `id` varchar(64) NOT NULL,

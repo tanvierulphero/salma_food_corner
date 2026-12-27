@@ -23,7 +23,6 @@ export const SYNCED_KEYS = new Set([
   'salma_sms_logs',
   'salma_active_offer',
   'salma_menu_categories',
-  'salma_bazarpay_settings',
   'tanvir_telecom_inventory',
   'tanvir_telecom_transactions',
   'tanvir_telecom_baki',
@@ -149,7 +148,7 @@ function getApiUrl(action: string): string {
     if (/\/(admin|telecom)\/$/i.test(path)) {
       return `../api.php?action=${action}&_t=${Date.now()}`;
     }
-    if (/^\/(bazarpay|checkout)(\/|$)/i.test(path)) {
+    if (/^\/checkout(\/|$)/i.test(path)) {
       return `/api.php?action=${action}&_t=${Date.now()}`;
     }
   }

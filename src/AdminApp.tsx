@@ -10,7 +10,7 @@ import {
   Search, Lock, Unlock, LogOut, ArrowUpRight, ArrowDownRight, DollarSign, 
   Printer, Volume2, VolumeX, Eye, ArrowLeft, ShieldCheck, Tag, Sparkles,
   ShoppingBag, Calendar, Clock, MapPin, Hash, Check, X, ShieldAlert,
-  BookOpen, Upload, Camera, Image as ImageIcon, Layers, QrCode,
+  BookOpen, Upload, Camera, Image as ImageIcon, Layers,
   ChevronLeft, ChevronRight, Wallet
 } from 'lucide-react';
 import { 
@@ -25,7 +25,6 @@ const SmsMarketingPanel = lazy(() => import('./components/SmsMarketingPanel'));
 const ShopLocationManager = lazy(() => import('./components/ShopLocationManager'));
 const DueLedgerManager = lazy(() => import('./components/DueLedgerManager'));
 const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModal'));
-const BazarPaySettingsManager = lazy(() => import('./components/BazarPaySettingsManager'));
 const AdminHouseholdExpenseManager = lazy(() =>
   import('./components/AdminHouseholdExpenseManager').then((m) => ({ default: m.AdminHouseholdExpenseManager }))
 );
@@ -69,7 +68,7 @@ export default function AdminApp() {
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
 
   // Active Navigation Tab
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'menu' | 'ledger' | 'due' | 'household' | 'reports' | 'orders' | 'customers' | 'marketing' | 'location' | 'bazarpay'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'menu' | 'ledger' | 'due' | 'household' | 'reports' | 'orders' | 'customers' | 'marketing' | 'location'>('dashboard');
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -925,7 +924,7 @@ export default function AdminApp() {
     totalAmount: '',
     advancePaid: '',
     dueAmount: '',
-    advancePaymentMethod: 'bKash' as 'BazarPay' | 'bKash' | 'Nagad' | 'Card',
+    advancePaymentMethod: 'bKash' as 'bKash' | 'Nagad' | 'Card',
     transactionId: '',
     status: 'Placed' as Order['status']
   });
@@ -1276,7 +1275,6 @@ export default function AdminApp() {
             { id: 'orders', label: 'লাইভ অর্ডার', icon: Truck, badge: countActiveOrders(orders) },
             { id: 'customers', label: 'গ্রাহক', icon: Users, badge: Object.keys(customers).length },
             { id: 'marketing', label: 'বাল্ক এসএমএস', icon: Smartphone },
-            { id: 'bazarpay', label: 'BazarPay QR', icon: QrCode },
             { id: 'location', label: 'দোকানের অবস্থান', icon: MapPin }
           ].map(tab => {
             const Icon = tab.icon;
@@ -2723,15 +2721,6 @@ export default function AdminApp() {
             <ShopLocationManager 
               soundOn={soundOn}
             />
-          </Suspense>
-        )}
-
-        {/* ============================================================== */}
-        {/* TAB 9: BAZARPAY & OFFICIAL BANGLA QR SETTINGS                  */}
-        {/* ============================================================== */}
-        {activeTab === 'bazarpay' && (
-          <Suspense fallback={<div className="bg-white rounded-2xl border border-gray-200 p-6 text-center text-xs font-bold text-gray-500">লোড হচ্ছে...</div>}>
-            <BazarPaySettingsManager />
           </Suspense>
         )}
 
