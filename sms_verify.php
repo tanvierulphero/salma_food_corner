@@ -14,11 +14,13 @@ $allowedOrigins = [
     'http://localhost:3000',
     'http://127.0.0.1:3000',
 ];
-if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+$originAllowed = ($origin !== '' && in_array($origin, $allowedOrigins, true));
+if ($originAllowed) {
     header('Access-Control-Allow-Origin: ' . $origin);
+    header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
     header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Webhook-Token');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Webhook-Token, X-Requested-With');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -28,10 +30,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 pf_sms_ensure_tables($pdo);
 
+function pf_set_sms_token_cookie(string $token): void {
+    $expires = gmdate('D, d M Y H:i:s T', time() + 180 * 86400);
+    header(
+        'Set-Cookie: PF_SMS_TOKEN=' . rawurlencode($token)
+        . '; Expires=' . $expires
+        . '; Max-Age=' . (180 * 86400)
+        . '; Path=/print/; HttpOnly; Secure; SameSite=None; Partitioned',
+        false
+    );
+}
+
+function pf_clear_sms_token_cookie(): void {
+    header(
+        'Set-Cookie: PF_SMS_TOKEN=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/print/; HttpOnly; Secure; SameSite=None; Partitioned',
+        false
+    );
+}
+
 /**
- * Extract bearer/webhook token reliably across LiteSpeed, Apache, and Nginx.
+ * Parse JSON or form payload once so action routing and SMS fields work consistently.
  */
-function pf_extract_sms_token(): string {
+function pf_read_request_payload(): array {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        return [];
+    }
+    $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+    if (str_contains($contentType, 'application/json')) {
+        $rawBody = file_get_contents('php://input');
+        $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+        return is_array($decoded) ? $decoded : [];
+    }
+    return is_array($_POST) ? $_POST : [];
+}
+
+$payload = pf_read_request_payload();
+$reqAction = trim((string)($payload['action'] ?? $_GET['action'] ?? ''));
+$customHeader = trim((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''));
+
+// Handle clearing saved HttpOnly cookie token (require allowed origin or custom header against CSRF)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'clear_token') {
+    if (!$originAllowed && $customHeader === '') {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'Forbidden request'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    pf_clear_sms_token_cookie();
+    echo json_encode([
+        'ok' => true,
+        'saved' => false,
+        'message' => 'সংরক্ষিত টোকেন মুছে ফেলা হয়েছে।',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/**
+ * Extract bearer/webhook token reliably across LiteSpeed, Apache, Nginx, and saved HttpOnly cookie.
+ * Returns ['token' => string, 'source' => 'header'|'param'|'cookie'|'none'].
+ */
+function pf_extract_sms_token(): array {
     $candidates = [
         $_SERVER['HTTP_AUTHORIZATION'] ?? '',
         $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
@@ -54,19 +111,41 @@ function pf_extract_sms_token(): string {
             continue;
         }
         if (preg_match('/^Bearer\s+(\S+)$/i', $raw, $m)) {
-            return $m[1];
+            return ['token' => $m[1], 'source' => 'header'];
         }
-        return $raw;
+        return ['token' => $raw, 'source' => 'header'];
     }
-    return trim((string)($_GET['token'] ?? $_POST['token'] ?? ''));
+    $paramTok = trim((string)($_GET['token'] ?? $_POST['token'] ?? ''));
+    if ($paramTok !== '') {
+        return ['token' => $paramTok, 'source' => 'param'];
+    }
+    $cookieTok = trim((string)($_COOKIE['PF_SMS_TOKEN'] ?? ''));
+    if ($cookieTok !== '') {
+        return ['token' => $cookieTok, 'source' => 'cookie'];
+    }
+    return ['token' => '', 'source' => 'none'];
 }
 
-$token = pf_extract_sms_token();
+$auth = pf_extract_sms_token();
+$token = $auth['token'];
+$authSource = $auth['source'];
+
 if ($token === '') {
     http_response_code(401);
     echo json_encode([
         'ok' => false,
-        'error' => 'টোকেন পাওয়া যায়নি। print.php থেকে একটি SMS টোকেন তৈরি করে ব্যবহার করুন।',
+        'token_saved' => false,
+        'error' => 'টোকেন পাওয়া যায়নি। print.php থেকে একটি SMS টোকেন তৈরি করে সেভ করুন।',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Guard cookie-authenticated state-changing requests against cross-site POST forgery
+if ($authSource === 'cookie' && $_SERVER['REQUEST_METHOD'] === 'POST' && !$originAllowed && $customHeader === '') {
+    http_response_code(403);
+    echo json_encode([
+        'ok' => false,
+        'error' => 'নিরাপত্তার কারণে অনুরোধটি বাতিল হয়েছে।',
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -77,9 +156,13 @@ $tokStmt->execute([$tokenHash]);
 $tokRow = $tokStmt->fetch();
 
 if (!$tokRow) {
+    if ($authSource === 'cookie') {
+        pf_clear_sms_token_cookie();
+    }
     http_response_code(403);
     echo json_encode([
         'ok' => false,
+        'token_saved' => false,
         'error' => 'অবৈধ বা বাতিল করা SMS টোকেন।',
     ], JSON_UNESCAPED_UNICODE);
     exit;
@@ -90,7 +173,19 @@ $shopId = (int)$tokRow['shop_id'];
 $updSeen = $pdo->prepare('UPDATE pf_sms_tokens SET last_used_at = NOW() WHERE id = ?');
 $updSeen->execute([(int)$tokRow['id']]);
 
-// GET: return recent SMS logs & pending payment orders (for telecom.html mobile app monitoring)
+// POST action=save_token: persist verified token in HttpOnly; Secure cookie for 180 days
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'save_token') {
+    pf_set_sms_token_cookie($token);
+    echo json_encode([
+        'ok' => true,
+        'saved' => true,
+        'token_name' => (string)$tokRow['token_name'],
+        'message' => 'SMS টোকেন নিরাপদে সেভ হয়েছে! এখন থেকে আর বারবার বসাতে হবে না।',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// GET: return saved-token metadata, recent SMS logs & pending payment orders
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $logsStmt = $pdo->prepare(
         'SELECT l.id, l.method, l.trx_id, l.amount, l.sender_phone, l.status, l.received_at, l.matched_at,
@@ -118,6 +213,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
     echo json_encode([
         'ok' => true,
+        'token_saved' => ($authSource === 'cookie'),
+        'token_name' => (string)$tokRow['token_name'],
         'logs' => $logs,
         'pending_payments' => $pending,
     ], JSON_UNESCAPED_UNICODE);
@@ -128,19 +225,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
     echo json_encode(['ok' => false, 'error' => 'Method not allowed'], JSON_UNESCAPED_UNICODE);
     exit;
-}
-
-// Accept JSON body (Android SMS Forwarder / MacroDroid / Telecom app) OR standard form-data
-$contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
-$payload = [];
-if (str_contains($contentType, 'application/json')) {
-    $rawBody = file_get_contents('php://input');
-    $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
-    if (is_array($decoded)) {
-        $payload = $decoded;
-    }
-} else {
-    $payload = $_POST;
 }
 
 // Common SMS Forwarder field aliases

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,6 +7,8 @@ import {
   ExternalLink,
   MessageSquareText,
   RefreshCw,
+  Save,
+  Trash2,
   X,
 } from 'lucide-react';
 import { parseMfsSmsMessage } from '../../utils/smsPaymentParser';
@@ -40,6 +42,12 @@ const WEBHOOK_URL = 'https://localmarket247.top/print/sms_verify.php';
 
 export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose }) => {
   const [smsToken, setSmsToken] = useState('');
+  const [savedTokenName, setSavedTokenName] = useState<string | null>(null);
+  const [editingToken, setEditingToken] = useState(false);
+  const [checkingSaved, setCheckingSaved] = useState(false);
+  const [savingToken, setSavingToken] = useState(false);
+  const [clearingToken, setClearingToken] = useState(false);
+
   const [smsSender, setSmsSender] = useState('');
   const [smsText, setSmsText] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,7 +66,135 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
     return parseMfsSmsMessage(smsText, smsSender);
   }, [smsText, smsSender]);
 
+  const buildHeaders = useCallback(
+    (includeJson = false): Record<string, string> => {
+      const headers: Record<string, string> = {
+        'X-Requested-With': 'TelecomApp',
+      };
+      if (includeJson) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const cleanToken = smsToken.trim();
+      if (cleanToken) {
+        headers.Authorization = `Bearer ${cleanToken}`;
+      }
+      return headers;
+    },
+    [smsToken]
+  );
+
+  // Check if an HttpOnly cookie token is already saved when the modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setCheckingSaved(true);
+    setResultMsg(null);
+
+    fetch(WEBHOOK_URL, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'TelecomApp' },
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!active) return;
+        if (res.ok && data && data.ok) {
+          if (data.token_saved) {
+            setSavedTokenName(String(data.token_name || 'সংরক্ষিত টোকেন'));
+            setEditingToken(false);
+          }
+          setLogs(Array.isArray(data.logs) ? data.logs : []);
+          setPendingPayments(Array.isArray(data.pending_payments) ? data.pending_payments : []);
+        } else {
+          setSavedTokenName(null);
+        }
+      })
+      .catch(() => {
+        // Offline or not yet uploaded on live server — keep input visible quietly
+      })
+      .finally(() => {
+        if (active) setCheckingSaved(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleSaveToken = async () => {
+    const cleanToken = smsToken.trim();
+    if (!cleanToken) {
+      setResultMsg({
+        type: 'error',
+        text: 'সেভ করার আগে print.php থেকে কপি করা SMS টোকেন বসান।',
+      });
+      return;
+    }
+
+    setSavingToken(true);
+    setResultMsg(null);
+    try {
+      const res = await fetch(WEBHOOK_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ action: 'save_token' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setResultMsg({
+          type: 'error',
+          text: data?.error || 'টোকেন সেভ করা যায়নি। সঠিক সক্রিয় টোকেন দিন।',
+        });
+        return;
+      }
+
+      setSavedTokenName(String(data.token_name || 'সংরক্ষিত টোকেন'));
+      setSmsToken('');
+      setEditingToken(false);
+      setResultMsg({
+        type: 'success',
+        text: data.message || 'টোকেন নিরাপদে সেভ হয়েছে!',
+      });
+      // Immediately load pending payments & recent logs using the saved cookie
+      await fetchStatusLogs(true);
+    } catch {
+      setResultMsg({
+        type: 'error',
+        text: 'সার্ভারে কানেক্ট করা যায়নি। লাইভে sms_verify.php আপডেট আছে কি না দেখুন।',
+      });
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
+  const handleClearSavedToken = async () => {
+    setClearingToken(true);
+    setResultMsg(null);
+    try {
+      await fetch(WEBHOOK_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'TelecomApp',
+        },
+        body: JSON.stringify({ action: 'clear_token' }),
+      });
+      setSavedTokenName(null);
+      setSmsToken('');
+      setEditingToken(false);
+      setLogs([]);
+      setPendingPayments([]);
+      setResultMsg({ type: 'warn', text: 'সংরক্ষিত টোকেন মুছে ফেলা হয়েছে।' });
+    } catch {
+      setResultMsg({ type: 'error', text: 'টোকেন মোছা যায়নি। ইন্টারনেট সংযোগ দেখুন।' });
+    } finally {
+      setClearingToken(false);
+    }
+  };
 
   const handlePasteFromClipboard = async () => {
     setResultMsg(null);
@@ -97,29 +233,35 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
     }
   };
 
-  const fetchStatusLogs = async () => {
-    const cleanToken = smsToken.trim();
-    if (!cleanToken) {
+  const fetchStatusLogs = async (skipClearMsg = false) => {
+    if (!savedTokenName && !smsToken.trim()) {
       setResultMsg({
         type: 'error',
-        text: 'আগে print.php থেকে তৈরি করা SMS টোকেন বসান।',
+        text: 'আগে print.php থেকে তৈরি করা SMS টোকেন বসান বা সেভ করুন।',
       });
       return;
     }
     setLoadingLogs(true);
-    setResultMsg(null);
+    if (!skipClearMsg) setResultMsg(null);
     try {
       const res = await fetch(WEBHOOK_URL, {
         method: 'GET',
-        headers: { Authorization: `Bearer ${cleanToken}` },
+        credentials: 'include',
+        headers: buildHeaders(false),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        if (res.status === 401 || res.status === 403) {
+          setSavedTokenName(null);
+        }
         setResultMsg({
           type: 'error',
-          text: data.error || 'লগ লোড করা যায়নি। টোকেন যাচাই করুন।',
+          text: data?.error || 'লগ লোড করা যায়নি। টোকেন যাচাই করুন।',
         });
         return;
+      }
+      if (data.token_saved) {
+        setSavedTokenName(String(data.token_name || 'সংরক্ষিত টোকেন'));
       }
       setLogs(Array.isArray(data.logs) ? data.logs : []);
       setPendingPayments(Array.isArray(data.pending_payments) ? data.pending_payments : []);
@@ -135,11 +277,10 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
 
   const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanToken = smsToken.trim();
-    if (!cleanToken) {
+    if (!savedTokenName && !smsToken.trim()) {
       setResultMsg({
         type: 'error',
-        text: 'প্রথমে print.php থেকে তৈরি করা SMS টোকেন বসান।',
+        text: 'প্রথমে print.php থেকে তৈরি করা SMS টোকেন বসান ও সেভ করুন।',
       });
       return;
     }
@@ -153,20 +294,21 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
     try {
       const res = await fetch(WEBHOOK_URL, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${cleanToken}`,
-        },
+        credentials: 'include',
+        headers: buildHeaders(true),
         body: JSON.stringify({
           sender: smsSender.trim(),
           message: smsText.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        if (res.status === 401 || res.status === 403) {
+          setSavedTokenName(null);
+        }
         setResultMsg({
           type: 'error',
-          text: data.message || data.error || 'SMS যাচাই করা যায়নি।',
+          text: data?.message || data?.error || 'SMS যাচাই করা যায়নি।',
         });
         return;
       }
@@ -174,10 +316,14 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
       if (data.status === 'matched') {
         setResultMsg({ type: 'success', text: data.message });
         setSmsText('');
-        await fetchStatusLogs();
-      } else if (data.status === 'duplicate' || data.status === 'unmatched' || data.status === 'amount_mismatch') {
+        await fetchStatusLogs(true);
+      } else if (
+        data.status === 'duplicate' ||
+        data.status === 'unmatched' ||
+        data.status === 'amount_mismatch'
+      ) {
         setResultMsg({ type: 'warn', text: data.message });
-        await fetchStatusLogs();
+        await fetchStatusLogs(true);
       } else {
         setResultMsg({ type: 'error', text: data.message || 'SMS গ্রহণযোগ্য নয়।' });
       }
@@ -256,17 +402,76 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
-              <input
-                type="password"
-                value={smsToken}
-                onChange={(e) => setSmsToken(e.target.value)}
-                placeholder="pf_sms_..."
-                autoComplete="off"
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-400">
-                নিরাপত্তার জন্য টোকেন ব্রাউজারে সেভ করা হয় না—সেশন শেষে মুছে যায়।
-              </p>
+
+              {checkingSaved ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                  সংরক্ষিত টোকেন চেক হচ্ছে...
+                </div>
+              ) : savedTokenName && !editingToken ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>টোকেন সেভ আছে: {savedTokenName}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingToken(true)}
+                      className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      পরিবর্তন
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearSavedToken}
+                      disabled={clearingToken}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>মুছুন</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={smsToken}
+                      onChange={(e) => setSmsToken(e.target.value)}
+                      placeholder="pf_sms_..."
+                      autoComplete="off"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveToken}
+                      disabled={savingToken || !smsToken.trim()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{savingToken ? 'সেভ হচ্ছে...' : 'সেভ করুন'}</span>
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-slate-500">
+                      “সেভ করুন” চাপলে নিরাপদ HttpOnly কুকিতে ৬ মাসের জন্য সেভ থাকবে—বারবার দিতে হবে না।
+                    </p>
+                    {editingToken && savedTokenName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingToken(false);
+                          setSmsToken('');
+                        }}
+                        className="shrink-0 text-[11px] font-semibold text-slate-500 hover:underline"
+                      >
+                        বাতিল
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             <div>
@@ -331,7 +536,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
               </button>
               <button
                 type="button"
-                onClick={fetchStatusLogs}
+                onClick={() => fetchStatusLogs(false)}
                 disabled={loadingLogs}
                 className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
@@ -351,7 +556,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
                 {pendingPayments.slice(0, 5).map((p) => (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-[11px] border border-amber-100"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-amber-100 bg-white px-2.5 py-1.5 text-[11px]"
                   >
                     <div>
                       <span className="font-bold text-slate-900">{p.order_number}</span>
@@ -377,7 +582,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
                 {logs.slice(0, 6).map((l) => (
                   <div
                     key={l.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-[11px] border border-slate-200"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]"
                   >
                     <div>
                       <span className="font-bold text-slate-900">

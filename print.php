@@ -55,6 +55,72 @@ function pf_format_bytes(int $bytes): string {
     return number_format($bytes / (1024 * 1024), 2) . ' MB';
 }
 
+function pf_token_cipher_key(array $config): string {
+    $configured = trim((string)($config['app']['token_key'] ?? ''));
+    if ($configured !== '') {
+        return hash('sha256', $configured, true);
+    }
+    $db = is_array($config['db'] ?? null) ? $config['db'] : [];
+    $seed = ($db['pass'] ?? '') . '|' . ($db['name'] ?? '') . '|' . ($db['user'] ?? '') . '|pf_token_vault_v1';
+    return hash('sha256', $seed, true);
+}
+
+function pf_encrypt_token(string $plain, string $key): ?string {
+    if ($plain === '' || !function_exists('openssl_encrypt')) {
+        return null;
+    }
+    try {
+        $iv = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($cipher === false || strlen($tag) !== 16) {
+            return null;
+        }
+        return base64_encode($iv . $tag . $cipher);
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function pf_decrypt_token(?string $encoded, string $key): ?string {
+    if (!$encoded || !function_exists('openssl_decrypt')) {
+        return null;
+    }
+    $raw = base64_decode($encoded, true);
+    if ($raw === false || strlen($raw) < 29) {
+        return null;
+    }
+    $iv = substr($raw, 0, 12);
+    $tag = substr($raw, 12, 16);
+    $cipher = substr($raw, 28);
+    $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+    return ($plain !== false && $plain !== '') ? $plain : null;
+}
+
+function pf_mask_token(string $plain): string {
+    $len = strlen($plain);
+    if ($len <= 10) {
+        return str_repeat('•', max(4, $len));
+    }
+    return substr($plain, 0, 6) . '••••••' . substr($plain, -4);
+}
+
+function pf_ensure_token_enc_column(PDO $pdo, string $table): void {
+    if (!in_array($table, ['pf_printer_agents', 'pf_sms_tokens'], true)) {
+        return;
+    }
+    try {
+        $chk = $pdo->query("SHOW COLUMNS FROM `{$table}` LIKE 'token_enc'");
+        if ($chk && !$chk->fetch()) {
+            $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `token_enc` VARCHAR(255) NULL AFTER `token_hash`");
+        }
+    } catch (Throwable $e) {
+        // Ignore if table lacks ALTER privilege
+    }
+}
+
+$tokenVaultKey = pf_token_cipher_key($config);
+
 // Ensure pf_printer_agents table exists automatically to prevent 500 errors
 try {
     $pdo->exec("
@@ -63,6 +129,7 @@ try {
          shop_id BIGINT UNSIGNED NOT NULL,
          agent_name VARCHAR(120) NOT NULL,
          token_hash CHAR(64) NOT NULL UNIQUE,
+         token_enc VARCHAR(255) NULL,
          computer_name VARCHAR(150) NULL,
          last_seen_at DATETIME NULL,
          status ENUM('active','revoked') NOT NULL DEFAULT 'active',
@@ -73,6 +140,8 @@ try {
     // ignore if table creation fails or already exists
 }
 pf_sms_ensure_tables($pdo);
+pf_ensure_token_enc_column($pdo, 'pf_printer_agents');
+pf_ensure_token_enc_column($pdo, 'pf_sms_tokens');
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -314,12 +383,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $plainToken = 'pf_ag_' . bin2hex(random_bytes(16));
             $tokenHash = hash('sha256', $plainToken);
+            $tokenEnc = pf_encrypt_token($plainToken, $tokenVaultKey);
 
-            $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, status) VALUES (?, ?, ?, "active")');
-            $stmt->execute([$shopId, $agentName, $tokenHash]);
+            try {
+                $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, token_enc, status) VALUES (?, ?, ?, ?, "active")');
+                $stmt->execute([$shopId, $agentName, $tokenHash, $tokenEnc]);
+            } catch (Throwable $colErr) {
+                $stmt = $pdo->prepare('INSERT INTO pf_printer_agents (shop_id, agent_name, token_hash, status) VALUES (?, ?, ?, "active")');
+                $stmt->execute([$shopId, $agentName, $tokenHash]);
+            }
 
             $_SESSION['pf_new_plain_token'] = $plainToken;
-            $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! নিচ থেকে টোকেনটি কপি করে নিন।";
+            $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! যেকোনো সময় কপি করতে পারবেন।";
         } elseif ($action === 'revoke_agent') {
             $agentId = (int)($_POST['agent_id'] ?? 0);
             if ($agentId > 0) {
@@ -376,12 +451,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $plainSmsToken = 'pf_sms_' . bin2hex(random_bytes(16));
             $tokenHash = hash('sha256', $plainSmsToken);
+            $tokenEnc = pf_encrypt_token($plainSmsToken, $tokenVaultKey);
 
-            $stmt = $pdo->prepare('INSERT INTO pf_sms_tokens (shop_id, token_name, token_hash, status) VALUES (?, ?, ?, "active")');
-            $stmt->execute([$shopId, $tokenName, $tokenHash]);
+            try {
+                $stmt = $pdo->prepare('INSERT INTO pf_sms_tokens (shop_id, token_name, token_hash, token_enc, status) VALUES (?, ?, ?, ?, "active")');
+                $stmt->execute([$shopId, $tokenName, $tokenHash, $tokenEnc]);
+            } catch (Throwable $colErr) {
+                $stmt = $pdo->prepare('INSERT INTO pf_sms_tokens (shop_id, token_name, token_hash, status) VALUES (?, ?, ?, "active")');
+                $stmt->execute([$shopId, $tokenName, $tokenHash]);
+            }
 
             $_SESSION['pf_new_sms_token'] = $plainSmsToken;
-            $_SESSION['pf_flash'] = 'নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে! নিচ থেকে এখনই কপি করে নিন।';
+            $_SESSION['pf_flash'] = 'নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে! যেকোনো সময় কপি করতে পারবেন।';
         } elseif ($action === 'revoke_sms_token') {
             $tokenId = (int)($_POST['token_id'] ?? 0);
             if ($tokenId > 0) {
@@ -607,6 +688,12 @@ a:hover{text-decoration:underline}
 .btn-danger:hover{background:#b91c1c}
 .action-stack{display:flex;flex-direction:column;gap:5px;min-width:136px}
 .btn-sm{display:block;width:100%;padding:6px 8px;font-size:11px;text-align:center;border-radius:6px}
+.btn-copy{background:#0f766e}
+.btn-copy:hover{background:#115e59}
+.btn-view{background:#475569}
+.btn-view:hover{background:#334155}
+.token-cell{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.token-code{display:inline-block;background:#f1f5f9;border:1px solid #cbd5e1;color:#0f172a;padding:3px 7px;border-radius:5px;font-size:11px;user-select:all;word-break:break-all;max-width:260px}
 </style>
 </head>
 <body>
@@ -623,8 +710,11 @@ a:hover{text-decoration:underline}
 <?php if ($newPlainToken): ?>
 <div class="alert-token">
   <strong>অভিনন্দন! নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে।</strong><br>
-  নিচের গোপন টোকেনটি কপি করে আপনার পাইথন স্ক্রিপ্টের (`print_agent.py`) `AGENT_TOKEN` ভেরিয়েবলে বসিয়ে দিন। <em>(এই টোকেনটি আর কখনো সম্পূর্ণ দেখানো হবে না, তাই এখনই কপি করে নিন!)</em><br>
-  <code style="display:block;background:#fff;padding:10px;margin-top:8px;font-size:15px;color:#111;user-select:all"><?= h($newPlainToken) ?></code>
+  নিচের টোকেনটি কপি করে আপনার পাইথন স্ক্রিপ্টের (<code>print_agent.py</code>) <code>AGENT_TOKEN</code>-এ বসিয়ে দিন। <em>(নিচের তালিকা থেকেও যেকোনো সময় কপি করতে পারবেন।)</em>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <code style="flex:1;min-width:220px;background:#fff;padding:10px;border-radius:6px;font-size:14px;color:#111;user-select:all;word-break:break-all"><?= h($newPlainToken) ?></code>
+    <button type="button" class="btn-copy js-copy-btn" data-copy="<?= h($newPlainToken) ?>">কপি করুন</button>
+  </div>
 </div>
 <?php endif; ?>
 
@@ -664,6 +754,7 @@ a:hover{text-decoration:underline}
     <thead>
       <tr>
         <th>এজেন্টের নাম</th>
+        <th>টোকেন (কপি করুন)</th>
         <th>স্ট্যাটাস</th>
         <th>সর্বশেষ কানেক্ট (Last Seen)</th>
         <th>তৈরির তারিখ</th>
@@ -671,9 +762,22 @@ a:hover{text-decoration:underline}
       </tr>
     </thead>
     <tbody>
-      <?php foreach ($agents as $ag): ?>
+      <?php foreach ($agents as $ag):
+        $agPlain = pf_decrypt_token($ag['token_enc'] ?? null, $tokenVaultKey);
+      ?>
       <tr>
         <td><strong><?= h((string)$ag['agent_name']) ?></strong></td>
+        <td>
+          <?php if ($agPlain !== null): ?>
+            <div class="token-cell">
+              <code class="token-code js-token-display" data-masked="<?= h(pf_mask_token($agPlain)) ?>" data-full="<?= h($agPlain) ?>" data-shown="0"><?= h(pf_mask_token($agPlain)) ?></code>
+              <button type="button" class="btn-view btn-xs js-toggle-token">দেখুন</button>
+              <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="<?= h($agPlain) ?>">কপি করুন</button>
+            </div>
+          <?php else: ?>
+            <span style="font-size:11px;color:#94a3b8">পুরাতন টোকেন — কপি করতে নতুন ১টি তৈরি করুন</span>
+          <?php endif; ?>
+        </td>
         <td>
           <?php if ($ag['status'] === 'active'): ?>
             <span style="color:#059669;font-weight:700">সক্রিয় (Active)</span>
@@ -722,9 +826,15 @@ a:hover{text-decoration:underline}
   <?php if ($newSmsToken !== ''): ?>
   <div class="alert-token" style="margin-top:12px">
     <strong>নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে!</strong><br>
-    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>telecom.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(এই টোকেন আর কখনো দেখানো হবে না, এখনই কপি করে নিন!)</em>
-    <code style="display:block;background:#fff;padding:10px;margin-top:8px;font-size:14px;color:#111;user-select:all"><?= h($newSmsToken) ?></code>
-    <div style="font-size:12px;margin-top:6px">Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code> (Header: <code>Authorization: Bearer টোকেন</code>)</div>
+    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>telecom.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(নিচের তালিকা থেকেও যেকোনো সময় কপি করতে পারবেন।)</em>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <code style="flex:1;min-width:220px;background:#fff;padding:10px;border-radius:6px;font-size:14px;color:#111;user-select:all;word-break:break-all"><?= h($newSmsToken) ?></code>
+      <button type="button" class="btn-copy js-copy-btn" data-copy="<?= h($newSmsToken) ?>">কপি করুন</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-top:8px">
+      <span>Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></span>
+      <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="https://localmarket247.top/print/sms_verify.php">URL কপি</button>
+    </div>
   </div>
   <?php endif; ?>
 
@@ -748,14 +858,31 @@ a:hover{text-decoration:underline}
         <input type="text" name="token_name" value="Android SMS Forwarder" required style="flex:1;min-width:160px">
         <button type="submit">নতুন টোকেন তৈরি</button>
       </form>
-      <p style="margin:8px 0 0;font-size:12px;color:#64748b">Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></p>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:#64748b">
+        <span>Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></span>
+        <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="https://localmarket247.top/print/sms_verify.php">URL কপি</button>
+      </div>
       <?php if (!empty($smsTokens)): ?>
+      <div style="overflow-x:auto">
       <table style="margin-top:10px;font-size:12px">
-        <thead><tr><th>নাম</th><th>স্ট্যাটাস</th><th>শেষ ব্যবহার</th><th>অ্যাকশন</th></tr></thead>
+        <thead><tr><th>নাম</th><th>টোকেন (কপি করুন)</th><th>স্ট্যাটাস</th><th>শেষ ব্যবহার</th><th>অ্যাকশন</th></tr></thead>
         <tbody>
-          <?php foreach ($smsTokens as $tk): ?>
+          <?php foreach ($smsTokens as $tk):
+            $tkPlain = pf_decrypt_token($tk['token_enc'] ?? null, $tokenVaultKey);
+          ?>
           <tr>
             <td><strong><?= h((string)$tk['token_name']) ?></strong></td>
+            <td>
+              <?php if ($tkPlain !== null): ?>
+                <div class="token-cell">
+                  <code class="token-code js-token-display" data-masked="<?= h(pf_mask_token($tkPlain)) ?>" data-full="<?= h($tkPlain) ?>" data-shown="0"><?= h(pf_mask_token($tkPlain)) ?></code>
+                  <button type="button" class="btn-view btn-xs js-toggle-token">দেখুন</button>
+                  <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="<?= h($tkPlain) ?>">কপি করুন</button>
+                </div>
+              <?php else: ?>
+                <span style="font-size:11px;color:#94a3b8">পুরাতন টোকেন — নতুন ১টি তৈরি করুন</span>
+              <?php endif; ?>
+            </td>
             <td>
               <?php if (($tk['status'] ?? '') === 'active'): ?>
                 <span style="color:#059669;font-weight:700">সক্রিয়</span>
@@ -786,6 +913,7 @@ a:hover{text-decoration:underline}
           <?php endforeach; ?>
         </tbody>
       </table>
+      </div>
       <?php endif; ?>
     </div>
   </div>
@@ -982,5 +1110,60 @@ a:hover{text-decoration:underline}
   </div>
 </div>
 </main>
+<script>
+(function () {
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  document.addEventListener('click', function (e) {
+    var copyBtn = e.target.closest('.js-copy-btn');
+    if (copyBtn) {
+      var val = copyBtn.getAttribute('data-copy') || '';
+      if (!val) return;
+      var orig = copyBtn.textContent;
+      var done = function () {
+        copyBtn.textContent = 'কপি হয়েছে!';
+        setTimeout(function () { copyBtn.textContent = orig; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(done).catch(function () {
+          fallbackCopy(val);
+          done();
+        });
+      } else {
+        fallbackCopy(val);
+        done();
+      }
+      return;
+    }
+
+    var toggleBtn = e.target.closest('.js-toggle-token');
+    if (toggleBtn) {
+      var cell = toggleBtn.closest('.token-cell');
+      var codeEl = cell ? cell.querySelector('.js-token-display') : null;
+      if (!codeEl) return;
+      var shown = codeEl.getAttribute('data-shown') === '1';
+      if (shown) {
+        codeEl.textContent = codeEl.getAttribute('data-masked') || '';
+        codeEl.setAttribute('data-shown', '0');
+        toggleBtn.textContent = 'দেখুন';
+      } else {
+        codeEl.textContent = codeEl.getAttribute('data-full') || '';
+        codeEl.setAttribute('data-shown', '1');
+        toggleBtn.textContent = 'লুকান';
+      }
+    }
+  });
+})();
+</script>
 </body>
 </html>

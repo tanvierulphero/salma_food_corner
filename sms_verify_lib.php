@@ -14,6 +14,7 @@ function pf_sms_ensure_tables(PDO $pdo): void {
              shop_id BIGINT UNSIGNED NOT NULL,
              token_name VARCHAR(120) NOT NULL,
              token_hash CHAR(64) NOT NULL UNIQUE,
+             token_enc VARCHAR(255) NULL,
              last_used_at DATETIME NULL,
              status ENUM('active','revoked') NOT NULL DEFAULT 'active',
              created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
