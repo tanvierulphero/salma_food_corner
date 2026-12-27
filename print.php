@@ -5,6 +5,7 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/sms_verify_lib.php';
 
 $shopId = (int)($config['app']['shop_id'] ?? 1);
 $storageRoot = rtrim((string)($config['app']['storage_path'] ?? ''), DIRECTORY_SEPARATOR);
@@ -71,6 +72,7 @@ try {
 } catch (Throwable $e) {
     // ignore if table creation fails or already exists
 }
+pf_sms_ensure_tables($pdo);
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -325,6 +327,88 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $stmt->execute([$agentId, $shopId]);
                 $_SESSION['pf_flash'] = "প্রিন্টার এজেন্ট বাতিল (Revoked) করা হয়েছে।";
             }
+        } elseif ($action === 'delete_agent') {
+            $agentId = (int)($_POST['agent_id'] ?? 0);
+            if ($agentId > 0) {
+                $chk = $pdo->prepare('SELECT id, agent_name FROM pf_printer_agents WHERE id = ? AND shop_id = ?');
+                $chk->execute([$agentId, $shopId]);
+                $agRow = $chk->fetch();
+
+                if (!$agRow) {
+                    $_SESSION['pf_flash_type'] = 'error';
+                    $_SESSION['pf_flash'] = 'প্রিন্টার এজেন্ট টোকেনটি খুঁজে পাওয়া যায়নি।';
+                } else {
+                    $pdo->beginTransaction();
+                    // Detach any printers linked to this agent to satisfy foreign key constraints
+                    $detach = $pdo->prepare('UPDATE pf_printers SET agent_id = NULL WHERE agent_id = ? AND shop_id = ?');
+                    $detach->execute([$agentId, $shopId]);
+
+                    $del = $pdo->prepare('DELETE FROM pf_printer_agents WHERE id = ? AND shop_id = ?');
+                    $del->execute([$agentId, $shopId]);
+                    $pdo->commit();
+
+                    $_SESSION['pf_flash'] = 'এজেন্ট টোকেন "' . $agRow['agent_name'] . '" ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।';
+                }
+            }
+        } elseif ($action === 'bulk_delete_revoked_agents') {
+            $pdo->beginTransaction();
+            $detach = $pdo->prepare(
+                'UPDATE pf_printers p
+                 JOIN pf_printer_agents a ON a.id = p.agent_id
+                 SET p.agent_id = NULL
+                 WHERE p.shop_id = ? AND a.shop_id = ? AND a.status = "revoked"'
+            );
+            $detach->execute([$shopId, $shopId]);
+
+            $del = $pdo->prepare('DELETE FROM pf_printer_agents WHERE shop_id = ? AND status = "revoked"');
+            $del->execute([$shopId]);
+            $deletedAgents = $del->rowCount();
+            $pdo->commit();
+
+            if ($deletedAgents > 0) {
+                $_SESSION['pf_flash'] = "পুরাতন ও বাতিল {$deletedAgents}টি এজেন্ট টোকেন ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।";
+            } else {
+                $_SESSION['pf_flash'] = 'মুছে ফেলার মতো কোনো বাতিল এজেন্ট টোকেন নেই।';
+            }
+        } elseif ($action === 'create_sms_token') {
+            $tokenName = trim((string)($_POST['token_name'] ?? 'Mobile SMS Forwarder'));
+            if ($tokenName === '') $tokenName = 'Mobile SMS Forwarder';
+
+            $plainSmsToken = 'pf_sms_' . bin2hex(random_bytes(16));
+            $tokenHash = hash('sha256', $plainSmsToken);
+
+            $stmt = $pdo->prepare('INSERT INTO pf_sms_tokens (shop_id, token_name, token_hash, status) VALUES (?, ?, ?, "active")');
+            $stmt->execute([$shopId, $tokenName, $tokenHash]);
+
+            $_SESSION['pf_new_sms_token'] = $plainSmsToken;
+            $_SESSION['pf_flash'] = 'নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে! নিচ থেকে এখনই কপি করে নিন।';
+        } elseif ($action === 'revoke_sms_token') {
+            $tokenId = (int)($_POST['token_id'] ?? 0);
+            if ($tokenId > 0) {
+                $stmt = $pdo->prepare('UPDATE pf_sms_tokens SET status = "revoked" WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$tokenId, $shopId]);
+                $_SESSION['pf_flash'] = 'SMS টোকেন বাতিল (Revoked) করা হয়েছে।';
+            }
+        } elseif ($action === 'delete_sms_token') {
+            $tokenId = (int)($_POST['token_id'] ?? 0);
+            if ($tokenId > 0) {
+                $stmt = $pdo->prepare('DELETE FROM pf_sms_tokens WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$tokenId, $shopId]);
+                $_SESSION['pf_flash'] = 'SMS টোকেন ডাটাবেজ থেকে মুছে ফেলা হয়েছে।';
+            }
+        } elseif ($action === 'manual_sms_verify') {
+            $smsText = trim((string)($_POST['sms_message'] ?? ''));
+            $smsSender = trim((string)($_POST['sms_sender'] ?? ''));
+            if ($smsText === '') {
+                $_SESSION['pf_flash_type'] = 'error';
+                $_SESSION['pf_flash'] = 'পেমেন্ট SMS-এর লেখা পেস্ট করুন।';
+            } else {
+                $res = pf_sms_ingest_and_match($pdo, $shopId, $smsText, $smsSender);
+                if (!$res['ok']) {
+                    $_SESSION['pf_flash_type'] = 'error';
+                }
+                $_SESSION['pf_flash'] = (string)($res['message'] ?? 'SMS যাচাই সম্পন্ন।');
+            }
         }
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -371,20 +455,40 @@ $orders = [];
 $completedFilesCount = 0;
 try {
     $stmt = $pdo->prepare('
-        SELECT o.*, i.id AS item_id, i.copies, i.paper_size, i.color_mode, i.sides,
-               d.original_name, d.file_size, d.id AS doc_id, d.storage_path, d.status AS doc_status,
+        SELECT o.*,
                (SELECT p.method FROM pf_payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS pay_method,
                (SELECT p.provider_reference FROM pf_payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS pay_trx,
                (SELECT p.status FROM pf_payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS pay_status
         FROM pf_orders o
-        LEFT JOIN pf_order_items i ON i.order_id = o.id
-        LEFT JOIN pf_documents d ON d.id = i.document_id
         WHERE o.shop_id = ?
         ORDER BY o.created_at DESC
         LIMIT 100
     ');
     $stmt->execute([$shopId]);
     $orders = $stmt->fetchAll();
+
+    if (!empty($orders)) {
+        $orderIds = array_map(static fn(array $row): int => (int)$row['id'], $orders);
+        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+        $itemsStmt = $pdo->prepare("
+            SELECT i.order_id, i.id AS item_id, i.copies, i.paper_size, i.color_mode, i.sides,
+                   d.original_name, d.file_size, d.id AS doc_id, d.storage_path, d.status AS doc_status
+            FROM pf_order_items i
+            LEFT JOIN pf_documents d ON d.id = i.document_id
+            WHERE i.order_id IN ($placeholders)
+            ORDER BY i.id ASC
+        ");
+        $itemsStmt->execute($orderIds);
+        $itemsByOrder = [];
+        foreach ($itemsStmt->fetchAll() as $it) {
+            $oid = (int)$it['order_id'];
+            $itemsByOrder[$oid][] = $it;
+        }
+        foreach ($orders as &$ord) {
+            $ord['items'] = $itemsByOrder[(int)$ord['id']] ?? [];
+        }
+        unset($ord);
+    }
 
     $cleanupCountStmt = $pdo->prepare(
         'SELECT COUNT(DISTINCT d.id)
@@ -419,14 +523,46 @@ try {
 
 // Fetch registered printer agents safely
 $agents = [];
+$activeAgentsCount = 0;
+$revokedAgentsCount = 0;
 try {
     $agentsStmt = $pdo->prepare('SELECT * FROM pf_printer_agents WHERE shop_id = ? ORDER BY created_at DESC');
     $agentsStmt->execute([$shopId]);
     $agents = $agentsStmt->fetchAll();
+    foreach ($agents as $agItem) {
+        if (($agItem['status'] ?? '') === 'active') {
+            $activeAgentsCount++;
+        } else {
+            $revokedAgentsCount++;
+        }
+    }
 } catch (Throwable $e) {}
 
 $newPlainToken = $_SESSION['pf_new_plain_token'] ?? '';
 unset($_SESSION['pf_new_plain_token']);
+
+$newSmsToken = $_SESSION['pf_new_sms_token'] ?? '';
+unset($_SESSION['pf_new_sms_token']);
+
+// Fetch SMS tokens & latest incoming SMS logs safely
+$smsTokens = [];
+$smsLogs = [];
+try {
+    $stStmt = $pdo->prepare('SELECT * FROM pf_sms_tokens WHERE shop_id = ? ORDER BY created_at DESC');
+    $stStmt->execute([$shopId]);
+    $smsTokens = $stStmt->fetchAll();
+
+    $slStmt = $pdo->prepare(
+        'SELECT l.*, o.order_number
+         FROM pf_sms_logs l
+         LEFT JOIN pf_orders o ON o.id = l.matched_order_id
+         WHERE l.shop_id = ?
+         ORDER BY l.received_at DESC
+         LIMIT 10'
+    );
+    $slStmt->execute([$shopId]);
+    $smsLogs = $slStmt->fetchAll();
+} catch (Throwable $e) {}
 
 $flashMsg = $_SESSION['pf_flash'] ?? '';
 $flashType = $_SESSION['pf_flash_type'] ?? 'info';
@@ -456,6 +592,11 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .note-error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
 .alert-token{background:#d1fae5;border:1px solid #a7f3d0;color:#065f46;padding:14px;border-radius:8px;font-size:14px;margin-bottom:16px}
 .badge-deleted{display:inline-block;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600}
+.badge-count{display:inline-block;background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;margin-left:4px}
+.order-file-list{display:flex;flex-direction:column;gap:8px;min-width:240px}
+.order-file-row{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px}
+.order-file-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px}
+.btn-xs{display:inline-block;width:auto;padding:3px 8px;font-size:11px;border-radius:5px;font-weight:600}
 a{color:#146c43;text-decoration:none;font-weight:600}
 a:hover{text-decoration:underline}
 .btn-print{background:#0369a1}
@@ -475,6 +616,10 @@ a:hover{text-decoration:underline}
 </header>
 <main>
 
+<?php if ($flashMsg !== ''): ?>
+  <div class="note <?= $flashType === 'error' ? 'note-error' : '' ?>" style="margin-top:0"><?= h($flashMsg) ?></div>
+<?php endif; ?>
+
 <?php if ($newPlainToken): ?>
 <div class="alert-token">
   <strong>অভিনন্দন! নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে।</strong><br>
@@ -485,8 +630,26 @@ a:hover{text-decoration:underline}
 
 <!-- Printer Agents Management Card -->
 <div class="card">
-  <h3 style="margin:0 0 4px">অটো প্রিন্টার এজেন্ট ও টোকেন ম্যানেজমেন্ট</h3>
-  <p style="margin:0;color:#64748b;font-size:13px">সিপ্যানেলে না ঢুকে সরাসরি এখান থেকে নতুন প্রিন্টার এজেন্টের জন্য গোপন টোকেন তৈরি করুন।</p>
+  <div class="card-head">
+    <div>
+      <h3 style="margin:0 0 4px">অটো প্রিন্টার এজেন্ট ও টোকেন ম্যানেজমেন্ট</h3>
+      <p style="margin:0;color:#64748b;font-size:13px">সিপ্যানেলে না ঢুকে সরাসরি এখান থেকে নতুন টোকেন তৈরি, বাতিল বা পুরাতন টোকেন স্থায়ীভাবে মুছে ফেলুন।</p>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <?php if (!empty($agents)): ?>
+      <span class="stats-pill">
+        মোট: <?= count($agents) ?>টি · সক্রিয়: <?= $activeAgentsCount ?>টি · বাতিল: <?= $revokedAgentsCount ?>টি
+      </span>
+      <?php endif; ?>
+      <?php if ($revokedAgentsCount > 0): ?>
+      <form action="print.php" method="post" onsubmit="return confirm('বাতিল (Revoked) হয়ে থাকা সব <?= $revokedAgentsCount ?>টি পুরাতন এজেন্ট টোকেন ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান?')">
+        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+        <input type="hidden" name="action" value="bulk_delete_revoked_agents">
+        <button type="submit" class="btn-danger">বাতিল সব টোকেন মুছুন (<?= $revokedAgentsCount ?>টি)</button>
+      </form>
+      <?php endif; ?>
+    </div>
+  </div>
 
   <form action="print.php" method="post" style="display:flex;gap:10px;align-items:center;margin-top:12px;max-width:500px;flex-wrap:wrap">
     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
@@ -521,19 +684,136 @@ a:hover{text-decoration:underline}
         <td style="font-size:12px;color:#64748b"><?= h((string)($ag['last_seen_at'] ?? 'কখনো নয়')) ?></td>
         <td style="font-size:12px;color:#64748b"><?= h((string)$ag['created_at']) ?></td>
         <td>
-          <?php if ($ag['status'] === 'active'): ?>
-          <form action="print.php" method="post" onsubmit="return confirm('আপনি কি এই এজেন্টটি বাতিল করতে চান?')">
-            <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-            <input type="hidden" name="action" value="revoke_agent">
-            <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
-            <button type="submit" class="btn-danger" style="padding:4px 8px;font-size:11px">বাতিল করুন</button>
-          </form>
-          <?php endif; ?>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <?php if ($ag['status'] === 'active'): ?>
+            <form action="print.php" method="post" onsubmit="return confirm('আপনি কি এই এজেন্টটি বাতিল (Revoke) করতে চান?')">
+              <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+              <input type="hidden" name="action" value="revoke_agent">
+              <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
+              <button type="submit" class="btn-warn" style="padding:4px 8px;font-size:11px">বাতিল করুন</button>
+            </form>
+            <?php endif; ?>
+            <form action="print.php" method="post" onsubmit="return confirm('এই এজেন্ট টোকেনটি ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান?')">
+              <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+              <input type="hidden" name="action" value="delete_agent">
+              <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
+              <button type="submit" class="btn-danger" style="padding:4px 8px;font-size:11px">ডিলিট</button>
+            </form>
+          </div>
         </td>
       </tr>
       <?php endforeach; ?>
     </tbody>
   </table>
+  </div>
+  <?php endif; ?>
+</div>
+
+<!-- Auto SMS Payment Verification Card -->
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h3 style="margin:0 0 4px">অটো SMS পেমেন্ট ভেরিফিকেশন (বিকাশ / নগদ / রকেট)</h3>
+      <p style="margin:0;color:#64748b;font-size:13px">মোবাইলে আসা টাকা রিসিভের SMS স্বয়ংক্রিয়ভাবে অথবা <strong>telecom.html</strong> থেকে পেস্ট করে পেমেন্ট যাচাই করুন—TrxID মিললে অর্ডার নিজে থেকেই <strong>Paid</strong> ও <strong>Confirmed</strong> হয়ে যাবে।</p>
+    </div>
+    <span class="stats-pill">Webhook: <code>sms_verify.php</code></span>
+  </div>
+
+  <?php if ($newSmsToken !== ''): ?>
+  <div class="alert-token" style="margin-top:12px">
+    <strong>নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে!</strong><br>
+    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>telecom.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(এই টোকেন আর কখনো দেখানো হবে না, এখনই কপি করে নিন!)</em>
+    <code style="display:block;background:#fff;padding:10px;margin-top:8px;font-size:14px;color:#111;user-select:all"><?= h($newSmsToken) ?></code>
+    <div style="font-size:12px;margin-top:6px">Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code> (Header: <code>Authorization: Bearer টোকেন</code>)</div>
+  </div>
+  <?php endif; ?>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:14px">
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px">
+      <h4 style="margin:0 0 8px;font-size:14px">১. দ্রুত SMS পেস্ট করে যাচাই করুন</h4>
+      <form action="print.php" method="post">
+        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+        <input type="hidden" name="action" value="manual_sms_verify">
+        <input type="text" name="sms_sender" placeholder="প্রেরক (ঐচ্ছিক, যেমন: bKash / NAGAD / 16216)" style="width:100%;margin-bottom:8px">
+        <textarea name="sms_message" rows="3" placeholder="বিকাশ/নগদ/রকেটের আসা SMS এখানে পেস্ট করুন..." required style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:13px"></textarea>
+        <button type="submit" style="margin-top:8px">SMS যাচাই ও স্ট্যাটাস আপডেট করুন</button>
+      </form>
+    </div>
+
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px">
+      <h4 style="margin:0 0 8px;font-size:14px">২. SMS ফরওয়ার্ডার / মোবাইল অ্যাপ টোকেন</h4>
+      <form action="print.php" method="post" style="display:flex;gap:8px;flex-wrap:wrap">
+        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+        <input type="hidden" name="action" value="create_sms_token">
+        <input type="text" name="token_name" value="Android SMS Forwarder" required style="flex:1;min-width:160px">
+        <button type="submit">নতুন টোকেন তৈরি</button>
+      </form>
+      <p style="margin:8px 0 0;font-size:12px;color:#64748b">Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></p>
+      <?php if (!empty($smsTokens)): ?>
+      <table style="margin-top:10px;font-size:12px">
+        <thead><tr><th>নাম</th><th>স্ট্যাটাস</th><th>শেষ ব্যবহার</th><th>অ্যাকশন</th></tr></thead>
+        <tbody>
+          <?php foreach ($smsTokens as $tk): ?>
+          <tr>
+            <td><strong><?= h((string)$tk['token_name']) ?></strong></td>
+            <td>
+              <?php if (($tk['status'] ?? '') === 'active'): ?>
+                <span style="color:#059669;font-weight:700">সক্রিয়</span>
+              <?php else: ?>
+                <span style="color:#dc2626;font-weight:700">বাতিল</span>
+              <?php endif; ?>
+            </td>
+            <td style="color:#64748b"><?= h((string)($tk['last_used_at'] ?? 'কখনো নয়')) ?></td>
+            <td>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <?php if (($tk['status'] ?? '') === 'active'): ?>
+                <form action="print.php" method="post">
+                  <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                  <input type="hidden" name="action" value="revoke_sms_token">
+                  <input type="hidden" name="token_id" value="<?= (int)$tk['id'] ?>">
+                  <button type="submit" class="btn-warn" style="padding:3px 7px;font-size:11px">বাতিল</button>
+                </form>
+                <?php endif; ?>
+                <form action="print.php" method="post" onsubmit="return confirm('এই SMS টোকেনটি স্থায়ীভাবে মুছে ফেলতে চান?')">
+                  <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                  <input type="hidden" name="action" value="delete_sms_token">
+                  <input type="hidden" name="token_id" value="<?= (int)$tk['id'] ?>">
+                  <button type="submit" class="btn-danger" style="padding:3px 7px;font-size:11px">ডিলিট</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+      <?php endif; ?>
+    </div>
+  </div>
+
+  <?php if (!empty($smsLogs)): ?>
+  <div style="overflow-x:auto;margin-top:14px">
+    <h4 style="margin:0 0 4px;font-size:14px">সর্বশেষ প্রাপ্ত পেমেন্ট SMS লগ</h4>
+    <table style="margin-top:6px;font-size:13px">
+      <thead><tr><th>মাধ্যম</th><th>TrxID</th><th>পরিমাণ</th><th>প্রেরক নম্বর</th><th>স্ট্যাটাস</th><th>সময়</th></tr></thead>
+      <tbody>
+        <?php foreach ($smsLogs as $sl): ?>
+        <tr>
+          <td><strong><?= h(strtoupper((string)$sl['method'])) ?></strong></td>
+          <td><code><?= h((string)$sl['trx_id']) ?></code></td>
+          <td>৳ <?= number_format((float)$sl['amount'], 2) ?></td>
+          <td style="font-size:12px;color:#64748b"><?= h((string)($sl['sender_phone'] ?? '—')) ?></td>
+          <td>
+            <?php if (($sl['status'] ?? '') === 'matched'): ?>
+              <span style="color:#059669;font-weight:700">যাচাই হয়েছে<?= !empty($sl['order_number']) ? ' (' . h((string)$sl['order_number']) . ')' : '' ?></span>
+            <?php else: ?>
+              <span style="color:#b45309;font-weight:700">অপেক্ষমাণ</span>
+            <?php endif; ?>
+          </td>
+          <td style="font-size:12px;color:#64748b"><?= h((string)$sl['received_at']) ?></td>
+        </tr>
+        <?php endforeach; ?>
+      </tbody>
+    </table>
   </div>
   <?php endif; ?>
 </div>
@@ -559,10 +839,6 @@ a:hover{text-decoration:underline}
     </div>
   </div>
 
-  <?php if ($flashMsg !== ''): ?>
-    <div class="note <?= $flashType === 'error' ? 'note-error' : '' ?>"><?= h($flashMsg) ?></div>
-  <?php endif; ?>
-
   <div style="overflow-x:auto">
     <table>
       <thead>
@@ -581,12 +857,22 @@ a:hover{text-decoration:underline}
           <tr><td colspan="7" style="text-align:center;color:#64748b;padding:30px">এখনো কোনো অর্ডার জমা হয়নি।</td></tr>
         <?php else: ?>
           <?php foreach ($orders as $o):
-            $hasDoc = !empty($o['doc_id']);
-            $isDocActive = $hasDoc && (($o['doc_status'] ?? '') === 'active');
-            $isDocDeleted = $hasDoc && (($o['doc_status'] ?? '') === 'deleted');
+            $orderItems = $o['items'] ?? [];
+            $totalItems = count($orderItems);
+            $activeItemsCount = 0;
+            foreach ($orderItems as $chkItem) {
+              if (!empty($chkItem['doc_id']) && ($chkItem['doc_status'] ?? '') === 'active') {
+                $activeItemsCount++;
+              }
+            }
           ?>
             <tr>
-              <td><strong><?= h((string)$o['order_number']) ?></strong></td>
+              <td>
+                <strong><?= h((string)$o['order_number']) ?></strong>
+                <?php if ($totalItems > 1): ?>
+                  <div><span class="badge-count" style="margin-left:0;margin-top:4px"><?= $totalItems ?>টি ফাইল</span></div>
+                <?php endif; ?>
+              </td>
               <td style="font-size:12px;color:#64748b;white-space:nowrap"><?= h((string)$o['created_at']) ?></td>
               <td>
                 <div><strong><?= h((string)($o['customer_name'] ?? 'অজানা')) ?></strong></div>
@@ -594,19 +880,47 @@ a:hover{text-decoration:underline}
                 <div style="font-size:11px"><a href="pay.php?order=<?= h((string)$o['order_number']) ?>" target="_blank">পেমেন্ট লিংক</a></div>
               </td>
               <td>
-                <?php if ($isDocActive): ?>
-                  <a href="print.php?download_doc=<?= (int)$o['doc_id'] ?>"><?= h((string)$o['original_name']) ?></a>
-                  <div style="font-size:11px;color:#64748b;margin-top:2px">
-                    <?= (int)$o['copies'] ?> কপি · <?= h((string)$o['paper_size']) ?> · <?= h($o['color_mode'] === 'color' ? 'কালার' : 'সাদা-কালো') ?> · <?= h(pf_format_bytes((int)($o['file_size'] ?? 0))) ?>
-                  </div>
-                <?php elseif ($isDocDeleted): ?>
-                  <div style="color:#64748b;font-size:12px;text-decoration:line-through"><?= h((string)$o['original_name']) ?></div>
-                  <div style="margin-top:3px"><span class="badge-deleted">ফাইল cPanel থেকে মুছে ফেলা হয়েছে</span></div>
-                  <div style="font-size:11px;color:#64748b;margin-top:2px">
-                    <?= (int)$o['copies'] ?> কপি · <?= h((string)$o['paper_size']) ?> · <?= h($o['color_mode'] === 'color' ? 'কালার' : 'সাদা-কালো') ?>
-                  </div>
-                <?php else: ?>
+                <?php if (empty($orderItems)): ?>
                   <span style="color:#94a3b8">ফাইল নেই</span>
+                <?php else: ?>
+                  <div class="order-file-list">
+                    <?php foreach ($orderItems as $fIdx => $it):
+                      $hasDoc = !empty($it['doc_id']);
+                      $isDocActive = $hasDoc && (($it['doc_status'] ?? '') === 'active');
+                      $isDocDeleted = $hasDoc && (($it['doc_status'] ?? '') === 'deleted');
+                    ?>
+                      <div class="order-file-row">
+                        <?php if ($isDocActive): ?>
+                          <div>
+                            <?php if ($totalItems > 1): ?><span style="color:#64748b;font-size:12px"><?= ($fIdx + 1) ?>.</span> <?php endif; ?>
+                            <a href="print.php?download_doc=<?= (int)$it['doc_id'] ?>"><?= h((string)$it['original_name']) ?></a>
+                          </div>
+                          <div style="font-size:11px;color:#64748b;margin-top:2px">
+                            <?= (int)$it['copies'] ?> কপি · <?= h((string)$it['paper_size']) ?> · <?= h($it['color_mode'] === 'color' ? 'কালার' : 'সাদা-কালো') ?> · <?= h(pf_format_bytes((int)($it['file_size'] ?? 0))) ?>
+                          </div>
+                          <div class="order-file-actions">
+                            <a href="print.php?download_doc=<?= (int)$it['doc_id'] ?>" class="btn-xs" style="background:#e0f2fe;color:#0369a1">ডাউনলোড</a>
+                            <form action="print.php" method="post" style="display:inline" onsubmit="return confirm('শুধু এই ফাইলটি cPanel স্টোরেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান? অর্ডারের হিসাব সংরক্ষিত থাকবে।')">
+                              <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                              <input type="hidden" name="action" value="delete_file">
+                              <input type="hidden" name="doc_id" value="<?= (int)$it['doc_id'] ?>">
+                              <button type="submit" class="btn-warn btn-xs">ফাইল মুছুন</button>
+                            </form>
+                          </div>
+                        <?php elseif ($isDocDeleted): ?>
+                          <div style="color:#64748b;font-size:12px;text-decoration:line-through">
+                            <?php if ($totalItems > 1): ?><?= ($fIdx + 1) ?>. <?php endif; ?><?= h((string)$it['original_name']) ?>
+                          </div>
+                          <div style="margin-top:3px"><span class="badge-deleted">ফাইল cPanel থেকে মুছে ফেলা হয়েছে</span></div>
+                          <div style="font-size:11px;color:#64748b;margin-top:2px">
+                            <?= (int)$it['copies'] ?> কপি · <?= h((string)$it['paper_size']) ?> · <?= h($it['color_mode'] === 'color' ? 'কালার' : 'সাদা-কালো') ?>
+                          </div>
+                        <?php else: ?>
+                          <span style="color:#94a3b8">ফাইল নেই</span>
+                        <?php endif; ?>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
                 <?php endif; ?>
               </td>
               <td>
@@ -642,22 +956,17 @@ a:hover{text-decoration:underline}
               </td>
               <td>
                 <div class="action-stack">
-                  <?php if ($isDocActive): ?>
-                    <a href="print.php?download_doc=<?= (int)$o['doc_id'] ?>" class="btn-sm" style="background:#e0f2fe;color:#0369a1">ডাউনলোড</a>
+                  <?php if ($activeItemsCount > 0): ?>
                     <form action="print.php" method="post">
                       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
                       <input type="hidden" name="action" value="enqueue_print">
                       <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                      <button type="submit" class="btn-print btn-sm">প্রিন্ট কিউ-তে পাঠান</button>
-                    </form>
-                    <form action="print.php" method="post" onsubmit="return confirm('শুধু এই ফাইলটি cPanel স্টোরেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান? অর্ডারের হিসাব সংরক্ষিত থাকবে।')">
-                      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                      <input type="hidden" name="action" value="delete_file">
-                      <input type="hidden" name="doc_id" value="<?= (int)$o['doc_id'] ?>">
-                      <button type="submit" class="btn-warn btn-sm">ফাইল মুছুন</button>
+                      <button type="submit" class="btn-print btn-sm">
+                        <?= $activeItemsCount > 1 ? "সব প্রিন্ট কিউ-তে পাঠান ({$activeItemsCount}টি)" : 'প্রিন্ট কিউ-তে পাঠান' ?>
+                      </button>
                     </form>
                   <?php endif; ?>
-                  <form action="print.php" method="post" onsubmit="return confirm('সতর্কতা: অর্ডার <?= h((string)$o['order_number']) ?> এবং এর সাথে থাকা ফাইল ও সব ডাটা cPanel থেকে স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?')">
+                  <form action="print.php" method="post" onsubmit="return confirm('সতর্কতা: অর্ডার <?= h((string)$o['order_number']) ?> এবং এর সাথে থাকা সব ফাইল ও ডাটা cPanel থেকে স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?')">
                     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
                     <input type="hidden" name="action" value="delete_order">
                     <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">

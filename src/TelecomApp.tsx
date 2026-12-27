@@ -78,6 +78,7 @@ import {
 import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
 import { StockReminderCenter } from './components/telecom/StockReminderCenter';
 import { ShopQrModal } from './components/telecom/ShopQrModal';
+import { SmsVerifyModal } from './components/telecom/SmsVerifyModal';
 import type { CustomerEntryInput } from './components/telecom/TelecomBakiLoanTab';
 
 const TelecomLedgerTab = lazy(() =>
@@ -491,6 +492,7 @@ export default function TelecomApp() {
 
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [shopQrModalOpen, setShopQrModalOpen] = useState(false);
+  const [smsVerifyModalOpen, setSmsVerifyModalOpen] = useState(false);
   const [toolForm, setToolForm] = useState({
     name: '',
     purchaseDate: todayStr,
@@ -1713,6 +1715,13 @@ export default function TelecomApp() {
             </button>
             <button
               type="button"
+              onClick={() => setSmsVerifyModalOpen(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 sm:px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap"
+            >
+              <span>💬 SMS যাচাই</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShopQrModalOpen(true)}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-2.5 sm:px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
             >
@@ -1762,6 +1771,7 @@ export default function TelecomApp() {
       </header>
 
       <ShopQrModal isOpen={shopQrModalOpen} onClose={() => setShopQrModalOpen(false)} />
+      <SmsVerifyModal isOpen={smsVerifyModalOpen} onClose={() => setSmsVerifyModalOpen(false)} />
 
       {/* Toast Banner */}
       {toast && (
