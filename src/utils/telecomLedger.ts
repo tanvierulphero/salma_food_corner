@@ -1844,6 +1844,7 @@ export interface TelecomPeriodBreakdownRow {
   dateKey: string;
   income: number;
   expense: number;
+  householdExpense: number;
   netProfit: number;
   savingsDeposit: number;
 }
@@ -1882,6 +1883,9 @@ export interface TelecomPeriodReport {
   netSavingsInPeriod: number;
   totalLossInPeriod: number;
   lossCountInPeriod: number;
+  householdCountInPeriod: number;
+  householdCategoryBreakdown: Array<{ category: string; amount: number; count: number }>;
+  householdTransactionsInPeriod: TelecomTx[];
   transactionCount: number;
   totalSalesInPeriod: number;
   cashSalesInPeriod: number;
@@ -2438,6 +2442,8 @@ export function buildTelecomPeriodReport(params: {
   let dailyExpense = 0;
   let householdExpense = 0;
   let toolsExpense = 0;
+  const householdTransactionsInPeriod: TelecomTx[] = [];
+  const householdCatMap = new Map<string, { amount: number; count: number }>();
 
   for (const tx of periodTransactions) {
     const amt = Math.max(0, Number(tx.amount) || 0);
@@ -2450,6 +2456,10 @@ export function buildTelecomPeriodReport(params: {
     } else if (tx.kind === 'expense') {
       if (isHouseholdTx(tx)) {
         householdExpense += amt;
+        householdTransactionsInPeriod.push(tx);
+        const catKey = (tx.householdCategory || 'সংসারের অন্যান্য').trim() || 'সংসারের অন্যান্য';
+        const prev = householdCatMap.get(catKey) || { amount: 0, count: 0 };
+        householdCatMap.set(catKey, { amount: prev.amount + amt, count: prev.count + 1 });
       } else {
         dailyExpense += amt;
       }
@@ -2541,12 +2551,14 @@ export function buildTelecomPeriodReport(params: {
       const day = shiftYmd(startDate, i);
       let inc = 0;
       let exp = 0;
+      let hhExp = 0;
       let savDep = 0;
       for (const tx of periodTransactions) {
         if (tx.date !== day) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else if (!isHouseholdTx(tx)) exp += amt;
+        else if (isHouseholdTx(tx)) hhExp += amt;
+        else exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date === day && s.action === 'deposit') {
@@ -2558,6 +2570,7 @@ export function buildTelecomPeriodReport(params: {
         dateKey: day,
         income: inc,
         expense: exp,
+        householdExpense: hhExp,
         netProfit: inc - exp,
         savingsDeposit: savDep,
       });
@@ -2580,12 +2593,14 @@ export function buildTelecomPeriodReport(params: {
       const wEnd = `${ym}-${String(dEnd).padStart(2, '0')}`;
       let inc = 0;
       let exp = 0;
+      let hhExp = 0;
       let savDep = 0;
       for (const tx of periodTransactions) {
         if (tx.date < wStart || tx.date > wEnd) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else if (!isHouseholdTx(tx)) exp += amt;
+        else if (isHouseholdTx(tx)) hhExp += amt;
+        else exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date >= wStart && s.date <= wEnd && s.action === 'deposit') {
@@ -2597,6 +2612,7 @@ export function buildTelecomPeriodReport(params: {
         dateKey: wStart,
         income: inc,
         expense: exp,
+        householdExpense: hhExp,
         netProfit: inc - exp,
         savingsDeposit: savDep,
       });
@@ -2607,12 +2623,14 @@ export function buildTelecomPeriodReport(params: {
       const ym = `${yr}-${String(m).padStart(2, '0')}`;
       let inc = 0;
       let exp = 0;
+      let hhExp = 0;
       let savDep = 0;
       for (const tx of periodTransactions) {
         if (!tx.date.startsWith(ym)) continue;
         const amt = Math.max(0, Number(tx.amount) || 0);
         if (isPositiveKind(tx.kind)) inc += amt;
-        else if (!isHouseholdTx(tx)) exp += amt;
+        else if (isHouseholdTx(tx)) hhExp += amt;
+        else exp += amt;
       }
       for (const s of periodSavings) {
         if (s.date.startsWith(ym) && s.action === 'deposit') {
@@ -2624,6 +2642,7 @@ export function buildTelecomPeriodReport(params: {
         dateKey: ym,
         income: inc,
         expense: exp,
+        householdExpense: hhExp,
         netProfit: inc - exp,
         savingsDeposit: savDep,
       });
@@ -2697,6 +2716,11 @@ export function buildTelecomPeriodReport(params: {
     netSavingsInPeriod: savingsDepositedInPeriod - savingsWithdrawnInPeriod,
     totalLossInPeriod,
     lossCountInPeriod: periodLosses.length,
+    householdCountInPeriod: householdTransactionsInPeriod.length,
+    householdCategoryBreakdown: Array.from(householdCatMap.entries())
+      .map(([category, v]) => ({ category, amount: v.amount, count: v.count }))
+      .sort((a, b) => b.amount - a.amount),
+    householdTransactionsInPeriod,
     transactionCount: periodTransactions.length,
     totalSalesInPeriod,
     cashSalesInPeriod,
@@ -2796,11 +2820,24 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
     ['সঞ্চয় উত্তোলন', report.savingsWithdrawnInPeriod].map(esc).join(','),
     ['আর্থিক ক্ষতি', report.totalLossInPeriod].map(esc).join(','),
     '',
-    ['সময়কাল বিভাজন', 'আয়', 'খরচ', 'নিট লাভ', 'সঞ্চয় জমা'].map(esc).join(','),
+    ['সময়কাল বিভাজন', 'আয়', 'খরচ', 'সংসার খরচ', 'নিট লাভ', 'সঞ্চয় জমা'].map(esc).join(','),
     ...report.timelineRows.map((row) =>
-      [row.label, row.income, row.expense, row.netProfit, row.savingsDeposit].map(esc).join(',')
+      [row.label, row.income, row.expense, row.householdExpense, row.netProfit, row.savingsDeposit]
+        .map(esc)
+        .join(',')
     ),
   ];
+
+  if (report.householdCategoryBreakdown.length > 0) {
+    lines.push(
+      '',
+      ['সংসার খরচের খাতভিত্তিক হিসাব (তানভীর)', report.rangeLabel].map(esc).join(','),
+      ['খাত', 'এন্ট্রি সংখ্যা', 'মোট খরচ (BDT)'].map(esc).join(','),
+      ...report.householdCategoryBreakdown.map((item) =>
+        [item.category, item.count, item.amount].map(esc).join(',')
+      )
+    );
+  }
 
   if (report.topSellingProducts.items.length > 0) {
     lines.push(

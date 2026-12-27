@@ -11,6 +11,7 @@ import {
   Download,
   Package,
   Printer,
+  Users,
 } from 'lucide-react';
 import { formatDateDMY, formatMonthMY, resolveTxTime } from '../../utils/dateFormatter';
 import { DateInputDMY } from '../DateInputDMY';
@@ -226,6 +227,35 @@ export const TelecomReportsTab: React.FC<Props> = ({
     triggerCsvDownload(csv, `document-computer-low-stock-${todayStr}.csv`);
   };
 
+  const handleDownloadHouseholdCsv = () => {
+    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const lines: string[] = [
+      ['ডকুমেন্ট কম্পিউটার - সংসার খরচের হিসাব (তানভীর)', report.rangeLabel].map(esc).join(','),
+      ['মোট সংসার খরচ (BDT)', report.householdExpense].map(esc).join(','),
+      ['মোট এন্ট্রি', report.householdCountInPeriod].map(esc).join(','),
+      '',
+      ['খাত', 'এন্ট্রি সংখ্যা', 'মোট খরচ (BDT)'].map(esc).join(','),
+      ...report.householdCategoryBreakdown.map((item) =>
+        [item.category, item.count, item.amount].map(esc).join(',')
+      ),
+      '',
+      ['তারিখ', 'সময়', 'খাত', 'বিবরণ', 'নোট', 'পরিমাণ (BDT)'].map(esc).join(','),
+      ...report.householdTransactionsInPeriod.map((tx) =>
+        [
+          formatDateDMY(tx.date),
+          resolveTxTime(tx.time, tx.createdAt),
+          tx.householdCategory || 'সংসারের অন্যান্য',
+          tx.title,
+          tx.note || '',
+          tx.amount,
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+    triggerCsvDownload('\uFEFF' + lines.join('\n'), `document-computer-household-${period}-${report.endDate}.csv`);
+  };
+
   const maxTimelineBar = useMemo(() => {
     let maxVal = 0;
     for (const row of report.timelineRows) {
@@ -406,8 +436,8 @@ export const TelecomReportsTab: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* 4 KPI Summary Cards */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* 5 KPI Summary Cards */}
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">মোট আয় ({PERIOD_LABELS[period]})</p>
           <p className="mt-1.5 text-xl font-bold text-emerald-700 tabular-nums sm:text-2xl">
@@ -419,13 +449,24 @@ export const TelecomReportsTab: React.FC<Props> = ({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">মোট খরচ</p>
+          <p className="text-xs font-medium text-slate-500">মোট ব্যবসা খরচ</p>
           <p className="mt-1.5 text-xl font-bold text-rose-700 tabular-nums sm:text-2xl">
             ৳ {report.totalExpense.toLocaleString('en-US')}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
             দৈনিক: ৳ {report.dailyExpense.toLocaleString('en-US')} · টুলস: ৳{' '}
             {report.toolsExpense.toLocaleString('en-US')}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-sky-200 bg-sky-50/50 p-4">
+          <p className="text-xs font-semibold text-sky-800">সংসার খরচ (তানভীর)</p>
+          <p className="mt-1.5 text-xl font-bold text-rose-700 tabular-nums sm:text-2xl">
+            ৳ {report.householdExpense.toLocaleString('en-US')}
+          </p>
+          <p className="mt-1 text-[11px] text-sky-700 tabular-nums">
+            মোট {report.householdCountInPeriod}টি এন্ট্রি · চলতি মাস: ৳{' '}
+            {currentMonthSummary.householdExpense.toLocaleString('en-US')}
           </p>
         </div>
 
@@ -438,10 +479,10 @@ export const TelecomReportsTab: React.FC<Props> = ({
           >
             ৳ {report.netOperatingProfit.toLocaleString('en-US')}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">আয় ও খরচের পার্থক্য</p>
+          <p className="mt-1 text-[11px] text-slate-500">আয় ও ব্যবসা খরচের পার্থক্য</p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 col-span-2 md:col-span-1">
           <p className="text-xs font-medium text-slate-500">সঞ্চয় জমা (নিট)</p>
           <p className="mt-1.5 text-xl font-bold text-sky-700 tabular-nums sm:text-2xl">
             ৳ {report.netSavingsInPeriod.toLocaleString('en-US')}
@@ -566,6 +607,133 @@ export const TelecomReportsTab: React.FC<Props> = ({
           </div>
         </section>
       </div>
+
+      {/* Dedicated Household Expense Report Section (তানভীরের সংসার খরচ) */}
+      <section
+        data-testid="reports-household-section"
+        className="rounded-2xl border border-sky-200 bg-white p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-sky-700" />
+              <h3 className="text-base font-bold text-slate-900">সংসার খরচের হিসাব (তানভীর)</h3>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              সময়কাল: <span className="font-semibold text-slate-700">{report.rangeLabel}</span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-1.5 text-right tabular-nums">
+              <p className="text-[11px] font-medium text-sky-800">মোট সংসার খরচ ({PERIOD_LABELS[period]})</p>
+              <p className="text-lg font-bold text-rose-700">
+                ৳ {report.householdExpense.toLocaleString('en-US')}
+              </p>
+            </div>
+            {report.householdCountInPeriod > 0 && (
+              <button
+                type="button"
+                onClick={handleDownloadHouseholdCsv}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 print:hidden"
+              >
+                <Download className="h-3.5 w-3.5 text-sky-700" />
+                <span>CSV</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">নির্বাচিত সময়কালে এন্ট্রি</p>
+            <p className="mt-0.5 text-base font-bold text-slate-900 tabular-nums">
+              {report.householdCountInPeriod}টি
+            </p>
+          </div>
+          <div className="rounded-xl bg-sky-50/70 p-3">
+            <p className="text-[11px] text-sky-800">চলতি মাসের সংসার খরচ ({currentMonthLabel})</p>
+            <p className="mt-0.5 text-base font-bold text-rose-700 tabular-nums">
+              ৳ {currentMonthSummary.householdExpense.toLocaleString('en-US')}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3 col-span-2 sm:col-span-1">
+            <p className="text-[11px] text-slate-500">মোট খাত ব্যবহৃত</p>
+            <p className="mt-0.5 text-base font-bold text-slate-900 tabular-nums">
+              {report.householdCategoryBreakdown.length}টি খাত
+            </p>
+          </div>
+        </div>
+
+        {report.householdTransactionsInPeriod.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+            নির্বাচিত সময়কালে কোনো সংসার খরচের এন্ট্রি পাওয়া যায়নি।
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {/* Category Breakdown */}
+            <div>
+              <h4 className="text-xs font-bold text-slate-700">খাতভিত্তিক সংসার খরচ</h4>
+              <div className="mt-2.5 space-y-2.5">
+                {report.householdCategoryBreakdown.map((item) => {
+                  const pct =
+                    report.householdExpense > 0
+                      ? Math.round((item.amount / report.householdExpense) * 100)
+                      : 0;
+                  return (
+                    <div key={item.category} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-800">
+                          {item.category}{' '}
+                          <span className="font-normal text-slate-500">({item.count}টি)</span>
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap font-bold text-rose-700 tabular-nums">
+                          ৳ {item.amount.toLocaleString('en-US')} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-sky-600"
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Individual Household Expense Entries */}
+            <div>
+              <h4 className="text-xs font-bold text-slate-700">
+                বিস্তারিত তালিকা ({report.householdCountInPeriod}টি এন্ট্রি)
+              </h4>
+              <div className="mt-2 max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/40 print:max-h-none print:overflow-visible">
+                {report.householdTransactionsInPeriod.map((tx) => {
+                  const txTime = resolveTxTime(tx.time, tx.createdAt);
+                  return (
+                    <div key={tx.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-slate-900">{tx.title}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {tx.householdCategory || 'সংসারের অন্যান্য'} · {formatDateDMY(tx.date)}
+                          {txTime ? ` · ${txTime}` : ''}
+                        </p>
+                        {tx.note && (
+                          <p className="mt-0.5 truncate text-[11px] text-slate-400">{tx.note}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap text-xs font-bold text-rose-700 tabular-nums">
+                        - ৳ {tx.amount.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Product Sales & Low Stock Reports */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -888,12 +1056,13 @@ export const TelecomReportsTab: React.FC<Props> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[540px] text-left text-sm">
+          <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b border-slate-100 bg-slate-50 text-xs font-semibold text-slate-600">
               <tr>
                 <th className="px-4 py-3">সময়কাল</th>
                 <th className="px-4 py-3 text-right">আয়</th>
-                <th className="px-4 py-3 text-right">খরচ</th>
+                <th className="px-4 py-3 text-right">ব্যবসা খরচ</th>
+                <th className="px-4 py-3 text-right">সংসার খরচ</th>
                 <th className="px-4 py-3 text-right">নিট লাভ</th>
                 <th className="px-4 py-3 text-right">সঞ্চয় জমা</th>
               </tr>
@@ -920,6 +1089,9 @@ export const TelecomReportsTab: React.FC<Props> = ({
                     <td className="px-4 py-3 text-right font-semibold text-rose-700 tabular-nums whitespace-nowrap">
                       ৳ {row.expense.toLocaleString('en-US')}
                     </td>
+                    <td className="px-4 py-3 text-right font-semibold text-sky-800 tabular-nums whitespace-nowrap">
+                      ৳ {row.householdExpense.toLocaleString('en-US')}
+                    </td>
                     <td
                       className={`px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap ${
                         row.netProfit >= 0 ? 'text-slate-900' : 'text-rose-700'
@@ -942,6 +1114,9 @@ export const TelecomReportsTab: React.FC<Props> = ({
                 </td>
                 <td className="px-4 py-3 text-right text-rose-700 tabular-nums whitespace-nowrap">
                   ৳ {report.totalExpense.toLocaleString('en-US')}
+                </td>
+                <td className="px-4 py-3 text-right text-sky-800 tabular-nums whitespace-nowrap">
+                  ৳ {report.householdExpense.toLocaleString('en-US')}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
                   ৳ {report.netOperatingProfit.toLocaleString('en-US')}

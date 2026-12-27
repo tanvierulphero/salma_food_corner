@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Monitor,
   Package,
   PiggyBank,
   Receipt,
@@ -1661,13 +1662,23 @@ export default function TelecomApp() {
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-10 print:bg-white print:pb-0">
       {/* Two-Row Sticky Header on Desktop, Compact App Bar on Mobile */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md print:hidden">
-        {/* Row 1: Brand + Action Buttons */}
-        <div className="mx-auto flex min-h-[56px] max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:py-0">
+        {/* Row 1: Expanded Brand + Action Buttons */}
+        <div className="mx-auto flex min-h-[60px] max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:py-2">
           <a
             href="/telecom"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex w-full min-w-0 items-center gap-3 rounded-xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-transparent px-3.5 py-2 transition-colors hover:border-emerald-300 sm:w-auto sm:flex-1"
           >
-            ডকুমেন্ট কম্পিউটার
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs sm:h-10 sm:w-10">
+              <Monitor className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-xl font-bold tracking-wide text-slate-900 sm:text-2xl">
+                ডকুমেন্ট কম্পিউটার
+              </span>
+              <span className="block truncate text-[11px] font-medium text-emerald-700">
+                অনলাইন প্রিন্ট, সার্ভিস, ইনভেন্টরি ও হিসাব ম্যানেজমেন্ট প্যানেল
+              </span>
+            </span>
           </a>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
