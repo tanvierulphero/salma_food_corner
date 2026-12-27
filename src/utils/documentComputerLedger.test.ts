@@ -6,15 +6,15 @@ import {
   applyLoanRepayment,
   buildLowStockCsv,
   buildLowStockReport,
-  buildTelecomPeriodReport,
-  buildTelecomReportCsv,
+  buildDocumentComputerPeriodReport,
+  buildDocumentComputerReportCsv,
   buildTopSellerStockReminders,
   buildTopSellingProductsCsv,
   buildTopSellingProductsReport,
   calculateLossSummary,
   calculateHouseholdSummary,
   calculateSavingsByFund,
-  calculateTelecomSummary,
+  calculateDocumentComputerSummary,
   canDeleteInventoryItem,
   computeCustomerBakiAllocations,
   computeCustomerLedgerRows,
@@ -38,16 +38,16 @@ import {
   removeCustomerBakiIncomeTransactions,
   shiftYearMonth,
   shiftYmd,
-  stripTelecomDemoData,
+  stripDocumentComputerDemoData,
   syncCustomerBakiIncomeTransactions,
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
-  addTelecomTool,
+  addDocumentComputerTool,
   calculateToolPerformance,
-  deleteTelecomTool,
-  normalizeTelecomTools,
-  resolveTelecomTxTitle,
+  deleteDocumentComputerTool,
+  normalizeDocumentComputerTools,
+  resolveDocumentComputerTxTitle,
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
@@ -57,9 +57,9 @@ import {
   type LossRecord,
   type SavingsFundItem,
   type SavingsRecord,
-  type TelecomTx,
-  type TelecomToolItem,
-} from './telecomLedger';
+  type DocumentComputerTx,
+  type DocumentComputerToolItem,
+} from './documentComputerLedger';
 
 test('inventory categories, recharge commissions, and shop services exclude MFS', () => {
   const joined = [
@@ -166,7 +166,7 @@ test('summary calculates shop services, recharge commissions, tools profit, baki
       updatedAt: 1,
     },
   ];
-  const transactions: TelecomTx[] = [
+  const transactions: DocumentComputerTx[] = [
     { id: 't1', kind: 'income', title: 'Sale', category: 'পণ্য বিক্রি', amount: 1000, date: '2026-11-30', createdAt: 1 },
     { id: 't2', kind: 'tools_income', title: 'Unlock', category: 'টুলস সার্ভিস', amount: 800, date: '2026-11-30', createdAt: 2 },
     { id: 't3', kind: 'tools_expense', title: 'Credit', category: 'টুলস খরচ', amount: 200, date: '2026-11-30', createdAt: 3 },
@@ -195,7 +195,7 @@ test('summary calculates shop services, recharge commissions, tools profit, baki
     { id: 's2', fundId: 'sf-1', fundName: 'ব্যাংক ডিপিএস', action: 'withdraw', amount: 200, date: '2026-11-30', createdAt: 2 },
   ];
 
-  const summary = calculateTelecomSummary({
+  const summary = calculateDocumentComputerSummary({
     inventory,
     transactions,
     bakiRecords,
@@ -236,7 +236,7 @@ test('summary calculates shop services, recharge commissions, tools profit, baki
   assert.equal(funds[1].balance, 0);
 });
 
-test('stripTelecomDemoData clears all demo seed items while preserving real user records', () => {
+test('stripDocumentComputerDemoData clears all demo seed items while preserving real user records', () => {
   const realProduct: InventoryItem = {
     id: 'inv-1760000000000',
     name: 'Real Cable',
@@ -247,7 +247,7 @@ test('stripTelecomDemoData clears all demo seed items while preserving real user
     lowStockAlert: 2,
     updatedAt: 1,
   };
-  const realTx: TelecomTx = {
+  const realTx: DocumentComputerTx = {
     id: 'tx-1760000000000',
     kind: 'service_income',
     title: 'ফটোকপি',
@@ -258,7 +258,7 @@ test('stripTelecomDemoData clears all demo seed items while preserving real user
     createdAt: 1,
   };
 
-  const cleaned = stripTelecomDemoData({
+  const cleaned = stripDocumentComputerDemoData({
     inventory: [...createSeedInventory('2026-11-30'), realProduct],
     transactions: [...createSeedTransactions('2026-11-30'), realTx],
     bakiRecords: createSeedBaki('2026-11-30'),
@@ -275,7 +275,7 @@ test('stripTelecomDemoData clears all demo seed items while preserving real user
   assert.equal(cleaned.loans.length, 0);
   assert.equal(cleaned.savings.length, 0);
 
-  const zeroSummary = calculateTelecomSummary({
+  const zeroSummary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: [],
     bakiRecords: [],
@@ -287,8 +287,8 @@ test('stripTelecomDemoData clears all demo seed items while preserving real user
   assert.equal(zeroSummary.inventoryCostValue, 0);
 });
 
-test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and timeline rows accurately', () => {
-  const transactions: TelecomTx[] = [
+test('buildDocumentComputerPeriodReport aggregates weekly, monthly, and yearly data and timeline rows accurately', () => {
+  const transactions: DocumentComputerTx[] = [
     { id: 't1', kind: 'service_income', title: 'ফটোকপি', category: 'ফটোকপি', serviceType: 'ফটোকপি', amount: 200, date: '2026-12-01', createdAt: 10 },
     { id: 't2', kind: 'recharge_income', title: 'অফার', category: 'অফার বিক্রয়ের কমিশন', commissionType: 'অফার বিক্রয়ের কমিশন', amount: 300, date: '2026-11-27', createdAt: 9 },
     { id: 't3', kind: 'tools_income', title: 'UnlockTool', category: 'টুলস সার্ভিস', amount: 500, date: '2026-11-10', createdAt: 8 },
@@ -332,7 +332,7 @@ test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and t
   ];
 
   // Weekly ending 2026-12-01 (covers 2026-11-25 .. 2026-12-01)
-  const weekly = buildTelecomPeriodReport({
+  const weekly = buildDocumentComputerPeriodReport({
     period: 'weekly',
     anchorDate: '2026-12-01',
     transactions,
@@ -356,7 +356,7 @@ test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and t
   );
 
   // Monthly for 2026-11
-  const monthly = buildTelecomPeriodReport({
+  const monthly = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-01',
     anchorMonth: '2026-11',
@@ -375,7 +375,7 @@ test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and t
   );
 
   // Yearly for 2026
-  const yearly = buildTelecomPeriodReport({
+  const yearly = buildDocumentComputerPeriodReport({
     period: 'yearly',
     anchorDate: '2026-12-01',
     anchorYear: '2026',
@@ -394,7 +394,7 @@ test('buildTelecomPeriodReport aggregates weekly, monthly, and yearly data and t
   assert.equal(shiftYmd('2026-12-01', -6), '2026-11-25');
   assert.equal(shiftYearMonth('2026-01', -1), '2025-12');
 
-  const csv = buildTelecomReportCsv(weekly);
+  const csv = buildDocumentComputerReportCsv(weekly);
   assert.equal(csv.includes('মোট আয়'), true);
   assert.equal(csv.includes('500'), true);
 });
@@ -412,7 +412,7 @@ test('sold inventory items are permanently protected from deletion across cash a
   };
 
   // Restock-only expense does not count as a sale
-  const restockOnlyTx: TelecomTx[] = [
+  const restockOnlyTx: DocumentComputerTx[] = [
     {
       id: 'tx-exp',
       kind: 'expense',
@@ -438,7 +438,7 @@ test('sold inventory items are permanently protected from deletion across cash a
   assert.ok(delCheck.error);
 
   // Legacy cash sale transaction or baki sale record without soldCount also blocks deletion
-  const legacyCashTx: TelecomTx[] = [
+  const legacyCashTx: DocumentComputerTx[] = [
     {
       id: 'tx-sale',
       kind: 'income',
@@ -524,7 +524,7 @@ test('financial loss validation, summary metrics, and period report aggregation 
   assert.equal(lossSummary.thisMonthLoss, 1500);
   assert.equal(lossSummary.lossCount, 3);
 
-  const fullSummary = calculateTelecomSummary({
+  const fullSummary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: [],
     bakiRecords: [],
@@ -536,7 +536,7 @@ test('financial loss validation, summary metrics, and period report aggregation 
   assert.equal(fullSummary.lossCount, 3);
   assert.equal(fullSummary.cashInHand, 0);
 
-  const decReport = buildTelecomPeriodReport({
+  const decReport = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-01',
     anchorMonth: '2026-12',
@@ -549,7 +549,7 @@ test('financial loss validation, summary metrics, and period report aggregation 
   assert.equal(decReport.totalLossInPeriod, 1500);
   assert.equal(decReport.lossCountInPeriod, 2);
 
-  const csv = buildTelecomReportCsv(decReport);
+  const csv = buildDocumentComputerReportCsv(decReport);
   assert.equal(csv.includes('আর্থিক ক্ষতি'), true);
   assert.equal(csv.includes('1500'), true);
 });
@@ -640,17 +640,17 @@ test('customer-centric baki khata organizes due/gave and partial/full payments u
 
   // 6) Update customer profile
   const renamed = updateBakiCustomerProfile(deleted.updatedRecords, custId, {
-    customerName: 'করিম টেলিকম',
+    customerName: 'করিম এন্টারপ্রাইজ',
     phone: '01755001122',
     address: 'নতুন বাজার',
   });
   assert.equal(renamed.ok, true);
-  assert.equal(renamed.updatedRecords[0].customerName, 'করিম টেলিকম');
+  assert.equal(renamed.updatedRecords[0].customerName, 'করিম এন্টারপ্রাইজ');
 
   // 7) Inventory baki sale attaches directly to existing customer + protects inventory item
   const soldRes = recordBakiSaleForCustomer(renamed.updatedRecords, {
     customerId: custId,
-    customerName: 'করিম টেলিকম',
+    customerName: 'করিম এন্টারপ্রাইজ',
     phone: '01755001122',
     productName: 'Earphone',
     quantity: 1,
@@ -682,7 +682,7 @@ test('customer-centric baki khata organizes due/gave and partial/full payments u
   );
 
   // 8) Period report accurately scopes per-entry dates within a customer
-  const dec5Report = buildTelecomPeriodReport({
+  const dec5Report = buildDocumentComputerPeriodReport({
     period: 'weekly',
     anchorDate: '2026-12-05',
     transactions: [],
@@ -728,7 +728,7 @@ test('customer-centric baki khata organizes due/gave and partial/full payments u
 test('filterBakiCustomers searches by name, phone (with/without dashes), address, entry description, and status', () => {
   const c1: BakiRecord = {
     id: 'c1',
-    customerName: 'করিম টেলিকম',
+    customerName: 'করিম এন্টারপ্রাইজ',
     phone: '01755-001122',
     address: 'চৌরাস্তা বাজার',
     description: 'নিয়মিত ক্রেতা',
@@ -767,11 +767,11 @@ test('filterBakiCustomers searches by name, phone (with/without dashes), address
   assert.equal(filterBakiCustomers([c1, c2], '', 'settled').map((c) => c.id).join(','), 'c2');
 });
 
-test('addTelecomTool and deleteTelecomTool manage software and hardware tools correctly', () => {
+test('addDocumentComputerTool and deleteDocumentComputerTool manage software and hardware tools correctly', () => {
   const initial = [
     { id: 't1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3500, createdAt: 1 },
   ];
-  const added = addTelecomTool(initial, {
+  const added = addDocumentComputerTool(initial, {
     name: 'Miracle Box',
     purchaseDate: '2026-12-01',
     purchaseCost: 2000,
@@ -782,7 +782,7 @@ test('addTelecomTool and deleteTelecomTool manage software and hardware tools co
   assert.equal(added.updatedTools[0].name, 'Miracle Box');
 
   // Prevent duplicate names
-  const dup = addTelecomTool(added.updatedTools, {
+  const dup = addDocumentComputerTool(added.updatedTools, {
     name: 'unlocktool',
     purchaseDate: '2026-12-01',
     purchaseCost: 100,
@@ -790,20 +790,20 @@ test('addTelecomTool and deleteTelecomTool manage software and hardware tools co
   assert.equal(dup.ok, false);
 
   // Delete tool
-  const del = deleteTelecomTool(added.updatedTools, 't1');
+  const del = deleteDocumentComputerTool(added.updatedTools, 't1');
   assert.equal(del.ok, true);
   assert.equal(del.updatedTools.length, 1);
   assert.ok(del.updatedTools[0].id.startsWith('tool-'));
 });
 
 test('calculateToolPerformance tracks cost recovery, avoids double-counting initial purchase tx, and detects profit', () => {
-  const tools: TelecomToolItem[] = [
+  const tools: DocumentComputerToolItem[] = [
     { id: 't1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3000, createdAt: 1 },
     { id: 't2', name: 'Chimera Tool', purchaseDate: '2026-02-01', purchaseCost: 4000, createdAt: 2 },
     { id: 't3', name: 'EFT Pro', purchaseDate: '2026-03-01', purchaseCost: 1500, createdAt: 3 },
   ];
 
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     // Auto-logged purchase expense for UnlockTool (should not double count with purchaseCost 3000)
     {
       id: 'tx1',
@@ -888,8 +888,8 @@ test('calculateToolPerformance tracks cost recovery, avoids double-counting init
   assert.equal(perf.recoveredCount, 2);
 });
 
-test('calculateTelecomSummary scopes income, expense, breakdowns, and losses to monthFilter while keeping live cashInHand', () => {
-  const txs: TelecomTx[] = [
+test('calculateDocumentComputerSummary scopes income, expense, breakdowns, and losses to monthFilter while keeping live cashInHand', () => {
+  const txs: DocumentComputerTx[] = [
     {
       id: 'm-prev-1',
       kind: 'service_income',
@@ -956,7 +956,7 @@ test('calculateTelecomSummary scopes income, expense, breakdowns, and losses to 
     { id: 'l-cur', whatLost: 'নতুন ক্ষতি', reason: 'নষ্ট', amount: 200, date: '2026-12-02', createdAt: 2 },
   ];
 
-  const monthly = calculateTelecomSummary({
+  const monthly = calculateDocumentComputerSummary({
     inventory: [],
     transactions: txs,
     bakiRecords: [],
@@ -1033,30 +1033,30 @@ test('applyLoanRepayment assigns sequential installmentNumber and resolves legac
   assert.equal(getNextLoanInstallmentNumber(legacyRepayments), 3);
 });
 
-test('resolveTelecomTxTitle automatically derives transaction titles when title field is omitted', () => {
+test('resolveDocumentComputerTxTitle automatically derives transaction titles when title field is omitted', () => {
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'service_income', serviceType: 'অনলাইন আবেদন' }),
+    resolveDocumentComputerTxTitle({ kind: 'service_income', serviceType: 'অনলাইন আবেদন' }),
     'অনলাইন আবেদন'
   );
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'recharge_income', commissionType: 'অফার বিক্রয়ের কমিশন' }),
+    resolveDocumentComputerTxTitle({ kind: 'recharge_income', commissionType: 'অফার বিক্রয়ের কমিশন' }),
     'অফার বিক্রয়ের কমিশন'
   );
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'tools_income', toolName: 'UnlockTool' }),
+    resolveDocumentComputerTxTitle({ kind: 'tools_income', toolName: 'UnlockTool' }),
     'UnlockTool সার্ভিস'
   );
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'tools_expense', toolName: 'Chimera Tool' }),
+    resolveDocumentComputerTxTitle({ kind: 'tools_expense', toolName: 'Chimera Tool' }),
     'Chimera Tool ক্রেডিট / খরচ'
   );
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'expense', note: 'দোকান ভাড়া' }),
+    resolveDocumentComputerTxTitle({ kind: 'expense', note: 'দোকান ভাড়া' }),
     'দোকান ভাড়া'
   );
-  assert.equal(resolveTelecomTxTitle({ kind: 'expense' }), 'দৈনিক খরচ');
+  assert.equal(resolveDocumentComputerTxTitle({ kind: 'expense' }), 'দৈনিক খরচ');
   assert.equal(
-    resolveTelecomTxTitle({ kind: 'income', existingTitle: 'চার্জার বিক্রি (2 পিস)' }),
+    resolveDocumentComputerTxTitle({ kind: 'income', existingTitle: 'চার্জার বিক্রি (2 পিস)' }),
     'চার্জার বিক্রি (2 পিস)'
   );
 });
@@ -1122,7 +1122,7 @@ test('baki entries, baki payments, baki inventory sales, and loan repayments aut
 });
 
 test('savings deposit reduces cashInHand, regular withdraw does not add to cash, and to_cash explicitly adds back to cashInHand', () => {
-  const baseTx: TelecomTx[] = [
+  const baseTx: DocumentComputerTx[] = [
     {
       id: 'tx-cash-in',
       kind: 'service_income',
@@ -1137,7 +1137,7 @@ test('savings deposit reduces cashInHand, regular withdraw does not add to cash,
   const fundsList: SavingsFundItem[] = [{ id: 'sf-brac', name: 'ব্র্যাক এনজিও', createdAt: 1 }];
 
   // 1) Deposit 4000 into savings -> cashInHand drops 10000 -> 6000, savings balance = 4000
-  const afterDeposit = calculateTelecomSummary({
+  const afterDeposit = calculateDocumentComputerSummary({
     inventory: [],
     transactions: baseTx,
     bakiRecords: [],
@@ -1150,7 +1150,7 @@ test('savings deposit reduces cashInHand, regular withdraw does not add to cash,
   assert.equal(afterDeposit.netSavingsBalance, 4000);
 
   // 2) Regular withdraw 1000 (external use) -> savings drops 4000 -> 3000, cashInHand STAYS 6000
-  const afterWithdraw = calculateTelecomSummary({
+  const afterWithdraw = calculateDocumentComputerSummary({
     inventory: [],
     transactions: baseTx,
     bakiRecords: [],
@@ -1170,7 +1170,7 @@ test('savings deposit reduces cashInHand, regular withdraw does not add to cash,
     { id: 's2', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'withdraw', amount: 1000, date: '2026-12-04', createdAt: 2 },
     { id: 's3', fundId: 'sf-brac', fundName: 'ব্র্যাক এনজিও', action: 'to_cash', amount: 1500, date: '2026-12-04', createdAt: 3 },
   ];
-  const afterToCash = calculateTelecomSummary({
+  const afterToCash = calculateDocumentComputerSummary({
     inventory: [],
     transactions: baseTx,
     bakiRecords: [],
@@ -1189,7 +1189,7 @@ test('savings deposit reduces cashInHand, regular withdraw does not add to cash,
 });
 
 test('household expense (সংসার খরচ) reduces cashInHand without skewing business dailyExpense or operatingProfit', () => {
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     {
       id: 't-inc',
       kind: 'service_income',
@@ -1227,7 +1227,7 @@ test('household expense (সংসার খরচ) reduces cashInHand without s
   assert.equal(isHouseholdTx(txs[1]), false);
   assert.equal(isHouseholdTx(txs[2]), true);
 
-  const summary = calculateTelecomSummary({
+  const summary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: txs,
     bakiRecords: [],
@@ -1240,7 +1240,7 @@ test('household expense (সংসার খরচ) reduces cashInHand without s
   assert.equal(summary.operatingProfit, 4200); // 5000 - 800
   assert.equal(summary.cashInHand, 3000); // 5000 - 800 - 1200
 
-  const report = buildTelecomPeriodReport({
+  const report = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-05',
     anchorMonth: '2026-12',
@@ -1258,13 +1258,13 @@ test('household expense (সংসার খরচ) reduces cashInHand without s
     800
   );
 
-  const csv = buildTelecomReportCsv(report);
+  const csv = buildDocumentComputerReportCsv(report);
   assert.equal(csv.includes('সংসার খরচ (তানভীর)'), true);
   assert.equal(csv.includes('1200'), true);
 });
 
 test('calculateHouseholdSummary and filterHouseholdTransactions compute period totals and search filters accurately', () => {
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     {
       id: 'h-today',
       kind: 'expense',
@@ -1345,7 +1345,7 @@ test('calculateHouseholdSummary and filterHouseholdTransactions compute period t
 });
 
 test('inventory cash sale credits full sellingPrice to cashInHand while counting profit as income', () => {
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     // Purchased 2 items at 300 each = 600 expense
     {
       id: 'inv-buy',
@@ -1371,7 +1371,7 @@ test('inventory cash sale credits full sellingPrice to cashInHand while counting
     },
   ];
 
-  const summary = calculateTelecomSummary({
+  const summary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: txs,
     bakiRecords: [],
@@ -1422,7 +1422,7 @@ test('buildTopSellingProductsReport ranks products across cash and baki sales fo
     },
   ];
 
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     // Cash sale inside last 7 days (2026-12-18 .. 2026-12-24)
     {
       id: 'tx-usb-1',
@@ -1503,7 +1503,7 @@ test('buildTopSellingProductsReport ranks products across cash and baki sales fo
   assert.equal(sevenDayReport.totalUnitsSold, 12);
 
   // Monthly report (2026-12): includes Wired Earphone (5 pcs) as #2
-  const monthReport = buildTelecomPeriodReport({
+  const monthReport = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-24',
     anchorMonth: '2026-12',
@@ -1534,7 +1534,7 @@ test('buildTopSellingProductsReport ranks products across cash and baki sales fo
   const lowCsv = buildLowStockCsv(lowReport);
   assert.equal(lowCsv.includes('Wired Earphone'), true);
   assert.equal(lowCsv.includes('স্টক শেষ'), true);
-  const fullCsv = buildTelecomReportCsv(monthReport);
+  const fullCsv = buildDocumentComputerReportCsv(monthReport);
   assert.equal(fullCsv.includes('সর্বোচ্চ বিক্রয়কৃত প্রডাক্টের তালিকা'), true);
   assert.equal(fullCsv.includes('লো স্টক তালিকা'), true);
 });
@@ -1598,7 +1598,7 @@ test('buildTopSellerStockReminders prioritizes out-of-stock, low-stock, and fast
     },
   ];
 
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     {
       id: 'tx-fast',
       kind: 'income',
@@ -1721,7 +1721,7 @@ test('service baki collection adds 100% collected amount to serviceIncome withou
   assert.equal(dueRes.ok, true);
 
   // Before collection: serviceIncome = 0, cashInHand = 0
-  const beforeSummary = calculateTelecomSummary({
+  const beforeSummary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: [],
     bakiRecords: dueRes.updatedRecords,
@@ -1753,7 +1753,7 @@ test('service baki collection adds 100% collected amount to serviceIncome withou
   assert.equal(synced.updatedTransactions[0].serviceType, 'মোবাইল সার্ভিস');
   assert.equal(synced.updatedTransactions[0].amount, 600);
 
-  const afterSummary = calculateTelecomSummary({
+  const afterSummary = calculateDocumentComputerSummary({
     inventory: [],
     transactions: synced.updatedTransactions,
     bakiRecords: payRes.updatedRecords,
@@ -1773,7 +1773,7 @@ test('service baki collection adds 100% collected amount to serviceIncome withou
   assert.equal(afterSummary.totalBakiRemaining, 400);
 
   // Period report counts 600 in serviceIncome & totalIncome
-  const report = buildTelecomPeriodReport({
+  const report = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-21',
     anchorMonth: '2026-12',
@@ -1822,7 +1822,7 @@ test('product baki sale & collection adds exact proportional profit to dailyInco
   }).updatedTransactions;
 
   // 300 / 1200 * 500 = 125 upfront profit
-  const step1Summary = calculateTelecomSummary({
+  const step1Summary = calculateDocumentComputerSummary({
     inventory,
     transactions: txs,
     bakiRecords: saleRes.updatedRecords,
@@ -1861,7 +1861,7 @@ test('product baki sale & collection adds exact proportional profit to dailyInco
     inventory,
   }).updatedTransactions;
 
-  const finalSummary = calculateTelecomSummary({
+  const finalSummary = calculateDocumentComputerSummary({
     inventory,
     transactions: txs,
     bakiRecords: pay3Res.updatedRecords,
@@ -2008,7 +2008,7 @@ test('untagged legacy due supports collectionSourceOverride when collecting paym
   assert.equal(previewWithOverride.totalIncomeToAdd, 180);
 });
 
-test('calculateTelecomSummary and buildTelecomPeriodReport calculate current month and period sales volume accurately without double-counting', () => {
+test('calculateDocumentComputerSummary and buildDocumentComputerPeriodReport calculate current month and period sales volume accurately without double-counting', () => {
   const inventory: InventoryItem[] = [
     {
       id: 'inv-c1',
@@ -2022,7 +2022,7 @@ test('calculateTelecomSummary and buildTelecomPeriodReport calculate current mon
     },
   ];
 
-  const txs: TelecomTx[] = [
+  const txs: DocumentComputerTx[] = [
     // Previous month sale (should be ignored for 2026-12)
     {
       id: 'sale-nov',
@@ -2113,7 +2113,7 @@ test('calculateTelecomSummary and buildTelecomPeriodReport calculate current mon
     },
   ];
 
-  const decSummary = calculateTelecomSummary({
+  const decSummary = calculateDocumentComputerSummary({
     inventory,
     transactions: txs,
     bakiRecords,
@@ -2128,7 +2128,7 @@ test('calculateTelecomSummary and buildTelecomPeriodReport calculate current mon
   assert.equal(decSummary.productSalesAmount, 1250);
   assert.equal(decSummary.productSalesUnits, 5);
 
-  const decReport = buildTelecomPeriodReport({
+  const decReport = buildDocumentComputerPeriodReport({
     period: 'monthly',
     anchorDate: '2026-12-24',
     anchorMonth: '2026-12',
@@ -2144,7 +2144,7 @@ test('calculateTelecomSummary and buildTelecomPeriodReport calculate current mon
   assert.equal(decReport.totalSalesInPeriod, 1250);
   assert.equal(decReport.unitsSoldInPeriod, 5);
 
-  const csv = buildTelecomReportCsv(decReport);
+  const csv = buildDocumentComputerReportCsv(decReport);
   assert.ok(csv.includes('মোট পণ্য বিক্রয় (নগদ + বাকি)'));
   assert.ok(csv.includes('"1250"'));
 });

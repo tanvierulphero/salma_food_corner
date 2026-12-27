@@ -16,7 +16,7 @@ import type {
   TopSellerReminderSeverity,
   TopSellerStockReminderItem,
   TopSellerStockReminderReport,
-} from '../../utils/telecomLedger';
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   open: boolean;

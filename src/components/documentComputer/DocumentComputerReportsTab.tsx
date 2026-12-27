@@ -18,11 +18,11 @@ import { DateInputDMY } from '../DateInputDMY';
 import {
   buildLowStockCsv,
   buildLowStockReport,
-  buildTelecomPeriodReport,
-  buildTelecomReportCsv,
+  buildDocumentComputerPeriodReport,
+  buildDocumentComputerReportCsv,
   buildTopSellingProductsCsv,
   buildTopSellingProductsReport,
-  calculateTelecomSummary,
+  calculateDocumentComputerSummary,
   shiftYearMonth,
   shiftYmd,
   type BakiRecord,
@@ -30,14 +30,14 @@ import {
   type LoanRecord,
   type LossRecord,
   type SavingsRecord,
-  type TelecomReportPeriod,
-  type TelecomTx,
-  type TelecomTxKind,
-} from '../../utils/telecomLedger';
+  type DocumentComputerReportPeriod,
+  type DocumentComputerTx,
+  type DocumentComputerTxKind,
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   todayStr: string;
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
@@ -46,7 +46,7 @@ interface Props {
   onRestockProduct?: (id: string, addedQty: number, recordAsExpense: boolean) => void;
 }
 
-const KIND_LABELS: Record<TelecomTxKind, string> = {
+const KIND_LABELS: Record<DocumentComputerTxKind, string> = {
   income: 'দৈনিক আয়',
   expense: 'দৈনিক খরচ',
   tools_income: 'টুলস আয়',
@@ -55,13 +55,13 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   service_income: 'দোকানের সার্ভিস',
 };
 
-const PERIOD_LABELS: Record<TelecomReportPeriod, string> = {
+const PERIOD_LABELS: Record<DocumentComputerReportPeriod, string> = {
   weekly: 'সাপ্তাহিক রিপোর্ট',
   monthly: 'মাসিক রিপোর্ট',
   yearly: 'বাৎসরিক রিপোর্ট',
 };
 
-export const TelecomReportsTab: React.FC<Props> = ({
+export const DocumentComputerReportsTab: React.FC<Props> = ({
   todayStr,
   transactions,
   bakiRecords,
@@ -71,7 +71,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
   inventory = [],
   onRestockProduct,
 }) => {
-  const [period, setPeriod] = useState<TelecomReportPeriod>('weekly');
+  const [period, setPeriod] = useState<DocumentComputerReportPeriod>('weekly');
   const [anchorDate, setAnchorDate] = useState<string>(todayStr);
   const [anchorMonth, setAnchorMonth] = useState<string>(todayStr.slice(0, 7));
   const [anchorYear, setAnchorYear] = useState<string>(todayStr.slice(0, 4));
@@ -98,7 +98,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
 
   const report = useMemo(
     () =>
-      buildTelecomPeriodReport({
+      buildDocumentComputerPeriodReport({
         period,
         anchorDate,
         anchorMonth,
@@ -118,7 +118,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
 
   const currentMonthSummary = useMemo(
     () =>
-      calculateTelecomSummary({
+      calculateDocumentComputerSummary({
         inventory,
         transactions,
         bakiRecords,
@@ -213,7 +213,7 @@ export const TelecomReportsTab: React.FC<Props> = ({
   };
 
   const handleDownloadCsv = () => {
-    const csv = buildTelecomReportCsv(report);
+    const csv = buildDocumentComputerReportCsv(report);
     triggerCsvDownload(csv, `document-computer-${period}-${report.endDate}.csv`);
   };
 

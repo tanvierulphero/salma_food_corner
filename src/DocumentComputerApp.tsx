@@ -32,13 +32,13 @@ import {
   INVENTORY_CATEGORIES,
   RECHARGE_COMMISSION_TYPES,
   SHOP_SERVICE_TYPES,
-  TELECOM_OPERATORS,
+  MOBILE_OPERATORS,
   isHouseholdTx,
   addCustomerBakiEntry,
   applyLoanRepayment,
   buildTopSellerStockReminders,
   calculateSavingsByFund,
-  calculateTelecomSummary,
+  calculateDocumentComputerSummary,
   canDeleteInventoryItem,
   createBakiCustomer,
   createSeedSavingsFunds,
@@ -48,15 +48,15 @@ import {
   normalizeCustomerBakiRecords,
   recordBakiSaleForCustomer,
   removeCustomerBakiIncomeTransactions,
-  stripTelecomDemoData,
+  stripDocumentComputerDemoData,
   syncCustomerBakiIncomeTransactions,
   updateBakiCustomerProfile,
   updateCustomerBakiEntry,
   validateLossInput,
-  addTelecomTool,
-  deleteTelecomTool,
-  normalizeTelecomTools,
-  resolveTelecomTxTitle,
+  addDocumentComputerTool,
+  deleteDocumentComputerTool,
+  normalizeDocumentComputerTools,
+  resolveDocumentComputerTxTitle,
   type BakiDueSource,
   type BakiRecord,
   type InventoryCategory,
@@ -71,56 +71,56 @@ import {
   type SavingsRecord,
   type ShopServiceType,
   type TopSellerReminderSeverity,
-  type TelecomTx,
-  type TelecomTxKind,
-  type TelecomToolItem,
-} from './utils/telecomLedger';
-import { TelecomDashboardTab } from './components/telecom/TelecomDashboardTab';
-import { StockReminderCenter } from './components/telecom/StockReminderCenter';
-import { ShopQrModal } from './components/telecom/ShopQrModal';
-import { SmsVerifyModal } from './components/telecom/SmsVerifyModal';
-import type { CustomerEntryInput } from './components/telecom/TelecomBakiLoanTab';
+  type DocumentComputerTx,
+  type DocumentComputerTxKind,
+  type DocumentComputerToolItem,
+} from './utils/documentComputerLedger';
+import { DocumentComputerDashboardTab } from './components/documentComputer/DocumentComputerDashboardTab';
+import { StockReminderCenter } from './components/documentComputer/StockReminderCenter';
+import { ShopQrModal } from './components/documentComputer/ShopQrModal';
+import { SmsVerifyModal } from './components/documentComputer/SmsVerifyModal';
+import type { CustomerEntryInput } from './components/documentComputer/DocumentComputerBakiLoanTab';
 
-const TelecomLedgerTab = lazy(() =>
-  import('./components/telecom/TelecomLedgerTab').then((m) => ({ default: m.TelecomLedgerTab }))
+const DocumentComputerLedgerTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerLedgerTab').then((m) => ({ default: m.DocumentComputerLedgerTab }))
 );
-const TelecomInventoryTab = lazy(() =>
-  import('./components/telecom/TelecomInventoryTab').then((m) => ({ default: m.TelecomInventoryTab }))
+const DocumentComputerInventoryTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerInventoryTab').then((m) => ({ default: m.DocumentComputerInventoryTab }))
 );
-const TelecomBakiLoanTab = lazy(() =>
-  import('./components/telecom/TelecomBakiLoanTab').then((m) => ({ default: m.TelecomBakiLoanTab }))
+const DocumentComputerBakiLoanTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerBakiLoanTab').then((m) => ({ default: m.DocumentComputerBakiLoanTab }))
 );
-const TelecomSavingsTab = lazy(() =>
-  import('./components/telecom/TelecomSavingsTab').then((m) => ({ default: m.TelecomSavingsTab }))
+const DocumentComputerSavingsTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerSavingsTab').then((m) => ({ default: m.DocumentComputerSavingsTab }))
 );
-const TelecomLossTab = lazy(() =>
-  import('./components/telecom/TelecomLossTab').then((m) => ({ default: m.TelecomLossTab }))
+const DocumentComputerLossTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerLossTab').then((m) => ({ default: m.DocumentComputerLossTab }))
 );
-const TelecomReportsTab = lazy(() =>
-  import('./components/telecom/TelecomReportsTab').then((m) => ({ default: m.TelecomReportsTab }))
+const DocumentComputerReportsTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerReportsTab').then((m) => ({ default: m.DocumentComputerReportsTab }))
 );
-const TelecomToolsTab = lazy(() =>
-  import('./components/telecom/TelecomToolsTab').then((m) => ({ default: m.TelecomToolsTab }))
+const DocumentComputerToolsTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerToolsTab').then((m) => ({ default: m.DocumentComputerToolsTab }))
 );
-const TelecomHouseholdTab = lazy(() =>
-  import('./components/telecom/TelecomHouseholdTab').then((m) => ({
-    default: m.TelecomHouseholdTab,
+const DocumentComputerHouseholdTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerHouseholdTab').then((m) => ({
+    default: m.DocumentComputerHouseholdTab,
   }))
 );
 
-const TELECOM_AUTH_KEY = 'tanvir_telecom_auth';
-const TELECOM_INVENTORY_KEY = 'tanvir_telecom_inventory';
-const TELECOM_TX_KEY = 'tanvir_telecom_transactions';
-const TELECOM_BAKI_KEY = 'tanvir_telecom_baki';
-const TELECOM_LOANS_KEY = 'tanvir_telecom_loans';
-const TELECOM_SAVINGS_KEY = 'tanvir_telecom_savings';
-const TELECOM_SAVINGS_FUNDS_KEY = 'tanvir_telecom_savings_funds';
-const TELECOM_LOSSES_KEY = 'tanvir_telecom_losses';
-const TELECOM_TOOLS_KEY = 'tanvir_telecom_tools';
-const TELECOM_DEMO_RESET_KEY = 'tanvir_telecom_demo_cleared_v1';
-const TELECOM_REMINDER_DISMISSED_KEY = 'tanvir_telecom_reminder_dismissed_v1';
+const DOCUMENT_COMPUTER_AUTH_KEY = 'document_computer_auth';
+const DOCUMENT_COMPUTER_INVENTORY_KEY = 'document_computer_inventory';
+const DOCUMENT_COMPUTER_TX_KEY = 'document_computer_transactions';
+const DOCUMENT_COMPUTER_BAKI_KEY = 'document_computer_baki';
+const DOCUMENT_COMPUTER_LOANS_KEY = 'document_computer_loans';
+const DOCUMENT_COMPUTER_SAVINGS_KEY = 'document_computer_savings';
+const DOCUMENT_COMPUTER_SAVINGS_FUNDS_KEY = 'document_computer_savings_funds';
+const DOCUMENT_COMPUTER_LOSSES_KEY = 'document_computer_losses';
+const DOCUMENT_COMPUTER_TOOLS_KEY = 'document_computer_tools';
+const DOCUMENT_COMPUTER_DEMO_RESET_KEY = 'document_computer_demo_cleared_v1';
+const DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY = 'document_computer_reminder_dismissed_v1';
 
-type TelecomTab =
+type DocumentComputerTab =
   | 'dashboard'
   | 'ledger'
   | 'inventory'
@@ -144,16 +144,16 @@ function loadStoredArray<T>(key: string, fallback: () => T[]): T[] {
   return fallback();
 }
 
-export default function TelecomApp() {
+export default function DocumentComputerApp() {
   const todayStr = new Date().toISOString().split('T')[0];
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem(TELECOM_AUTH_KEY) === 'true';
+    return localStorage.getItem(DOCUMENT_COMPUTER_AUTH_KEY) === 'true';
   });
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<TelecomTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<DocumentComputerTab>('dashboard');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [stockAlertBanner, setStockAlertBanner] = useState<{
@@ -172,7 +172,7 @@ export default function TelecomApp() {
     signature: string;
   } | null>(() => {
     try {
-      const raw = localStorage.getItem(TELECOM_REMINDER_DISMISSED_KEY);
+      const raw = localStorage.getItem(DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed.date === 'string' && typeof parsed.signature === 'string') {
@@ -186,12 +186,12 @@ export default function TelecomApp() {
   });
 
   const [initialState] = useState(() => {
-    const rawInventory = loadStoredArray<InventoryItem>(TELECOM_INVENTORY_KEY, () => []);
-    const rawTransactions = loadStoredArray<TelecomTx>(TELECOM_TX_KEY, () => []);
-    const rawBaki = loadStoredArray<BakiRecord>(TELECOM_BAKI_KEY, () => []);
-    const rawLoans = loadStoredArray<LoanRecord>(TELECOM_LOANS_KEY, () => []);
-    const rawSavings = loadStoredArray<SavingsRecord>(TELECOM_SAVINGS_KEY, () => []);
-    const needsReset = localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true';
+    const rawInventory = loadStoredArray<InventoryItem>(DOCUMENT_COMPUTER_INVENTORY_KEY, () => []);
+    const rawTransactions = loadStoredArray<DocumentComputerTx>(DOCUMENT_COMPUTER_TX_KEY, () => []);
+    const rawBaki = loadStoredArray<BakiRecord>(DOCUMENT_COMPUTER_BAKI_KEY, () => []);
+    const rawLoans = loadStoredArray<LoanRecord>(DOCUMENT_COMPUTER_LOANS_KEY, () => []);
+    const rawSavings = loadStoredArray<SavingsRecord>(DOCUMENT_COMPUTER_SAVINGS_KEY, () => []);
+    const needsReset = localStorage.getItem(DOCUMENT_COMPUTER_DEMO_RESET_KEY) !== 'true';
     if (!needsReset) {
       return {
         inventory: rawInventory,
@@ -202,7 +202,7 @@ export default function TelecomApp() {
         demoStripped: false,
       };
     }
-    const stripped = stripTelecomDemoData({
+    const stripped = stripDocumentComputerDemoData({
       inventory: rawInventory,
       transactions: rawTransactions,
       bakiRecords: rawBaki,
@@ -220,63 +220,63 @@ export default function TelecomApp() {
   });
 
   const [inventory, setInventory] = useState<InventoryItem[]>(initialState.inventory);
-  const [transactions, setTransactions] = useState<TelecomTx[]>(initialState.transactions);
+  const [transactions, setTransactions] = useState<DocumentComputerTx[]>(initialState.transactions);
   const [bakiRecords, setBakiRecords] = useState<BakiRecord[]>(initialState.bakiRecords);
   const [loans, setLoans] = useState<LoanRecord[]>(initialState.loans);
   const [savings, setSavings] = useState<SavingsRecord[]>(initialState.savings);
   const [savingsFunds, setSavingsFunds] = useState<SavingsFundItem[]>(() =>
-    loadStoredArray(TELECOM_SAVINGS_FUNDS_KEY, () => createSeedSavingsFunds())
+    loadStoredArray(DOCUMENT_COMPUTER_SAVINGS_FUNDS_KEY, () => createSeedSavingsFunds())
   );
   const [losses, setLosses] = useState<LossRecord[]>(() =>
-    loadStoredArray<LossRecord>(TELECOM_LOSSES_KEY, () => [])
+    loadStoredArray<LossRecord>(DOCUMENT_COMPUTER_LOSSES_KEY, () => [])
   );
-  const [tools, setTools] = useState<TelecomToolItem[]>(() =>
-    normalizeTelecomTools(loadStoredArray<TelecomToolItem>(TELECOM_TOOLS_KEY, () => []))
+  const [tools, setTools] = useState<DocumentComputerToolItem[]>(() =>
+    normalizeDocumentComputerTools(loadStoredArray<DocumentComputerToolItem>(DOCUMENT_COMPUTER_TOOLS_KEY, () => []))
   );
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_TOOLS_KEY, JSON.stringify(tools));
+    localStorage.setItem(DOCUMENT_COMPUTER_TOOLS_KEY, JSON.stringify(tools));
   }, [tools]);
 
   useEffect(() => {
-    if (localStorage.getItem(TELECOM_DEMO_RESET_KEY) !== 'true') {
-      localStorage.setItem(TELECOM_DEMO_RESET_KEY, 'true');
+    if (localStorage.getItem(DOCUMENT_COMPUTER_DEMO_RESET_KEY) !== 'true') {
+      localStorage.setItem(DOCUMENT_COMPUTER_DEMO_RESET_KEY, 'true');
       if (initialState.demoStripped) {
-        saveToCpanelDb(TELECOM_INVENTORY_KEY, initialState.inventory);
-        saveToCpanelDb(TELECOM_TX_KEY, initialState.transactions);
-        saveToCpanelDb(TELECOM_BAKI_KEY, initialState.bakiRecords);
-        saveToCpanelDb(TELECOM_LOANS_KEY, initialState.loans);
-        saveToCpanelDb(TELECOM_SAVINGS_KEY, initialState.savings);
+        saveToCpanelDb(DOCUMENT_COMPUTER_INVENTORY_KEY, initialState.inventory);
+        saveToCpanelDb(DOCUMENT_COMPUTER_TX_KEY, initialState.transactions);
+        saveToCpanelDb(DOCUMENT_COMPUTER_BAKI_KEY, initialState.bakiRecords);
+        saveToCpanelDb(DOCUMENT_COMPUTER_LOANS_KEY, initialState.loans);
+        saveToCpanelDb(DOCUMENT_COMPUTER_SAVINGS_KEY, initialState.savings);
       }
     }
   }, [initialState]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_INVENTORY_KEY, JSON.stringify(inventory));
+    localStorage.setItem(DOCUMENT_COMPUTER_INVENTORY_KEY, JSON.stringify(inventory));
   }, [inventory]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_TX_KEY, JSON.stringify(transactions));
+    localStorage.setItem(DOCUMENT_COMPUTER_TX_KEY, JSON.stringify(transactions));
   }, [transactions]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_BAKI_KEY, JSON.stringify(bakiRecords));
+    localStorage.setItem(DOCUMENT_COMPUTER_BAKI_KEY, JSON.stringify(bakiRecords));
   }, [bakiRecords]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_LOANS_KEY, JSON.stringify(loans));
+    localStorage.setItem(DOCUMENT_COMPUTER_LOANS_KEY, JSON.stringify(loans));
   }, [loans]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_SAVINGS_KEY, JSON.stringify(savings));
+    localStorage.setItem(DOCUMENT_COMPUTER_SAVINGS_KEY, JSON.stringify(savings));
   }, [savings]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_SAVINGS_FUNDS_KEY, JSON.stringify(savingsFunds));
+    localStorage.setItem(DOCUMENT_COMPUTER_SAVINGS_FUNDS_KEY, JSON.stringify(savingsFunds));
   }, [savingsFunds]);
 
   useEffect(() => {
-    localStorage.setItem(TELECOM_LOSSES_KEY, JSON.stringify(losses));
+    localStorage.setItem(DOCUMENT_COMPUTER_LOSSES_KEY, JSON.stringify(losses));
   }, [losses]);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
@@ -312,7 +312,7 @@ export default function TelecomApp() {
   const notifyIfTopSellerStockLow = (
     soldInventoryId: string,
     nextInventory: InventoryItem[],
-    nextTransactions: TelecomTx[],
+    nextTransactions: DocumentComputerTx[],
     nextBakiRecords: BakiRecord[]
   ) => {
     const nextReminders = buildTopSellerStockReminders({
@@ -347,7 +347,7 @@ export default function TelecomApp() {
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [txForm, setTxForm] = useState<{
-    kind: TelecomTxKind;
+    kind: DocumentComputerTxKind;
     title: string;
     amount: string;
     date: string;
@@ -365,7 +365,7 @@ export default function TelecomApp() {
     date: todayStr,
     toolName: tools[0]?.name || 'UnlockTool',
     commissionType: RECHARGE_COMMISSION_TYPES[0],
-    operatorName: TELECOM_OPERATORS[0],
+    operatorName: MOBILE_OPERATORS[0],
     serviceType: SHOP_SERVICE_TYPES[0],
     inventoryId: '',
     quantity: '1',
@@ -512,7 +512,7 @@ export default function TelecomApp() {
 
   const summary = useMemo(
     () =>
-      calculateTelecomSummary({
+      calculateDocumentComputerSummary({
         inventory,
         transactions,
         bakiRecords,
@@ -527,7 +527,7 @@ export default function TelecomApp() {
 
   const monthlySummary = useMemo(
     () =>
-      calculateTelecomSummary({
+      calculateDocumentComputerSummary({
         inventory,
         transactions,
         bakiRecords,
@@ -546,7 +546,7 @@ export default function TelecomApp() {
 
   const todaySummary = useMemo(
     () =>
-      calculateTelecomSummary({
+      calculateDocumentComputerSummary({
         inventory,
         transactions,
         bakiRecords,
@@ -589,7 +589,7 @@ export default function TelecomApp() {
     const payload = { date: todayStr, signature: topSellerReminders.signature };
     setDismissedReminder(payload);
     try {
-      localStorage.setItem(TELECOM_REMINDER_DISMISSED_KEY, JSON.stringify(payload));
+      localStorage.setItem(DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage failure
     }
@@ -598,7 +598,7 @@ export default function TelecomApp() {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     if (pinInput.trim() === '1234' || pinInput.trim() === '2026') {
-      localStorage.setItem(TELECOM_AUTH_KEY, 'true');
+      localStorage.setItem(DOCUMENT_COMPUTER_AUTH_KEY, 'true');
       setIsAuthenticated(true);
       setPinError('');
     } else {
@@ -607,14 +607,14 @@ export default function TelecomApp() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem(TELECOM_AUTH_KEY);
+    localStorage.removeItem(DOCUMENT_COMPUTER_AUTH_KEY);
     setIsAuthenticated(false);
     setPinInput('');
   };
 
   const openTxModal = (
-    defaultKind: TelecomTxKind = 'service_income',
-    existing?: TelecomTx,
+    defaultKind: DocumentComputerTxKind = 'service_income',
+    existing?: DocumentComputerTx,
     defaultToolName?: string
   ) => {
     const fallbackTool = defaultToolName || tools[0]?.name || DEFAULT_TOOL_NAMES[0];
@@ -627,7 +627,7 @@ export default function TelecomApp() {
         date: existing.date,
         toolName: existing.toolName || fallbackTool,
         commissionType: existing.commissionType || RECHARGE_COMMISSION_TYPES[0],
-        operatorName: existing.operatorName || TELECOM_OPERATORS[0],
+        operatorName: existing.operatorName || MOBILE_OPERATORS[0],
         serviceType: existing.serviceType || SHOP_SERVICE_TYPES[0],
         inventoryId: '',
         quantity: String(existing.quantity || 1),
@@ -649,7 +649,7 @@ export default function TelecomApp() {
         date: todayStr,
         toolName: fallbackTool,
         commissionType: RECHARGE_COMMISSION_TYPES[0],
-        operatorName: TELECOM_OPERATORS[0],
+        operatorName: MOBILE_OPERATORS[0],
         serviceType: SHOP_SERVICE_TYPES[0],
         inventoryId: '',
         quantity: '1',
@@ -706,7 +706,7 @@ export default function TelecomApp() {
                 ? txForm.serviceType
                 : txForm.commissionType;
 
-    const resolvedTitle = resolveTelecomTxTitle({
+    const resolvedTitle = resolveDocumentComputerTxTitle({
       kind: txForm.kind,
       serviceType: txForm.serviceType,
       commissionType: txForm.commissionType,
@@ -739,7 +739,7 @@ export default function TelecomApp() {
       );
       showToast('লেনদেন আপডেট হয়েছে।');
     } else {
-      const newTx: TelecomTx = {
+      const newTx: DocumentComputerTx = {
         id: `tx-${Date.now()}`,
         kind: txForm.kind,
         title: resolvedTitle,
@@ -844,7 +844,7 @@ export default function TelecomApp() {
 
       if (purchasePrice > 0 && stock > 0) {
         const costTotal = purchasePrice * stock;
-        const expTx: TelecomTx = {
+        const expTx: DocumentComputerTx = {
           id: `tx-${Date.now()}`,
           kind: 'expense',
           title: `${newItem.name} প্রাথমিক স্টক ক্রয় (${stock} পিস)`,
@@ -877,7 +877,7 @@ export default function TelecomApp() {
 
     if (recordAsExpense && target.purchasePrice > 0) {
       const costTotal = target.purchasePrice * addedQty;
-      const expTx: TelecomTx = {
+      const expTx: DocumentComputerTx = {
         id: `tx-${Date.now()}`,
         kind: 'expense',
         title: `${target.name} স্টক ক্রয় (${addedQty} পিস)`,
@@ -932,7 +932,7 @@ export default function TelecomApp() {
 
     if (sellForm.paymentMode === 'cash') {
       setInventory(stockRes.updatedInventory);
-      const saleTx: TelecomTx = {
+      const saleTx: DocumentComputerTx = {
         id: `tx-${Date.now()}`,
         kind: 'income',
         title: `${sellItem.name} বিক্রি (${qty} পিস)`,
@@ -1439,7 +1439,7 @@ export default function TelecomApp() {
     setLossModalOpen(false);
   };
 
-  const openHouseholdModal = (existing?: TelecomTx) => {
+  const openHouseholdModal = (existing?: DocumentComputerTx) => {
     if (existing) {
       setEditingHouseholdId(existing.id);
       setHouseholdForm({
@@ -1493,7 +1493,7 @@ export default function TelecomApp() {
       );
       showToast('সংসার খরচ আপডেট হয়েছে।');
     } else {
-      const newTx: TelecomTx = {
+      const newTx: DocumentComputerTx = {
         id: `tx-hh-${Date.now()}`,
         kind: 'expense',
         title: resolvedTitle,
@@ -1520,7 +1520,7 @@ export default function TelecomApp() {
   };
 
   const handleQuickAction = (
-    action: TelecomTxKind | 'savings_deposit' | 'baki_add' | 'household_expense'
+    action: DocumentComputerTxKind | 'savings_deposit' | 'baki_add' | 'household_expense'
   ) => {
     if (action === 'savings_deposit') {
       openSavingsModal('deposit');
@@ -1547,11 +1547,11 @@ export default function TelecomApp() {
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
             <div>
-              <label htmlFor="telecom-pin" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="document-computer-pin" className="block text-xs font-semibold text-slate-700">
                 সিকিউরিটি পিন কোড
               </label>
               <input
-                id="telecom-pin"
+                id="document-computer-pin"
                 type="password"
                 inputMode="numeric"
                 value={pinInput}
@@ -1600,7 +1600,7 @@ export default function TelecomApp() {
 
   const handleSaveTool = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addTelecomTool(tools, {
+    const res = addDocumentComputerTool(tools, {
       name: toolForm.name,
       purchaseDate: toolForm.purchaseDate,
       purchaseCost: parseAmountValue(toolForm.purchaseCost),
@@ -1614,7 +1614,7 @@ export default function TelecomApp() {
 
     const cost = parseAmountValue(toolForm.purchaseCost);
     if (toolForm.recordExpense && cost > 0) {
-      const newTx: TelecomTx = {
+      const newTx: DocumentComputerTx = {
         id: `tx-${Date.now()}`,
         kind: 'tools_expense',
         title: `টুলস ক্রয়: ${toolForm.name.trim()}`,
@@ -1634,7 +1634,7 @@ export default function TelecomApp() {
   };
 
   const handleDeleteTool = (id: string) => {
-    const res = deleteTelecomTool(tools, id);
+    const res = deleteDocumentComputerTool(tools, id);
     if (!res.ok) {
       showToast(res.error || 'টুলস মোছা যায়নি।', 'error');
       return;
@@ -1644,7 +1644,7 @@ export default function TelecomApp() {
   };
 
   const navItems: Array<{
-    id: TelecomTab;
+    id: DocumentComputerTab;
     label: string;
     mobileLabel?: string;
     icon: React.ComponentType<{ className?: string }>;
@@ -1667,7 +1667,7 @@ export default function TelecomApp() {
         {/* Row 1: Expanded Brand + Action Buttons */}
         <div className="mx-auto flex min-h-[60px] max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:py-2">
           <a
-            href="/telecom"
+            href="/document-computer"
             className="flex w-full min-w-0 items-center gap-3 rounded-xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-transparent px-3.5 py-2 transition-colors hover:border-emerald-300 sm:w-auto sm:flex-1"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs sm:h-10 sm:w-10">
@@ -1844,7 +1844,7 @@ export default function TelecomApp() {
           }
         >
           {activeTab === 'dashboard' && (
-            <TelecomDashboardTab
+            <DocumentComputerDashboardTab
               summary={summary}
               monthlySummary={monthlySummary}
               todaySummary={todaySummary}
@@ -1860,7 +1860,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'ledger' && (
-            <TelecomLedgerTab
+            <DocumentComputerLedgerTab
               transactions={transactions}
               onAddNew={(kind) => openTxModal(kind)}
               onEdit={(tx) => (isHouseholdTx(tx) ? openHouseholdModal(tx) : openTxModal(tx.kind, tx))}
@@ -1872,7 +1872,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'inventory' && (
-            <TelecomInventoryTab
+            <DocumentComputerInventoryTab
               inventory={inventory}
               soldProductIds={soldProductIds}
               topSellerReminders={topSellerReminders}
@@ -1897,7 +1897,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'baki_loan' && (
-            <TelecomBakiLoanTab
+            <DocumentComputerBakiLoanTab
               todayStr={todayStr}
               bakiRecords={bakiRecords}
               inventory={inventory}
@@ -1921,7 +1921,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'savings' && (
-            <TelecomSavingsTab
+            <DocumentComputerSavingsTab
               savings={savings}
               savingsFunds={savingsFunds}
               onAddSavings={(action, defaultFundName) => openSavingsModal(action, defaultFundName)}
@@ -1935,7 +1935,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'household' && (
-            <TelecomHouseholdTab
+            <DocumentComputerHouseholdTab
               todayStr={todayStr}
               transactions={transactions}
               onAddHousehold={() => openHouseholdModal()}
@@ -1945,7 +1945,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'loss' && (
-            <TelecomLossTab
+            <DocumentComputerLossTab
               todayStr={todayStr}
               losses={losses}
               onAddLoss={() => openLossModal()}
@@ -1958,7 +1958,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'reports' && (
-            <TelecomReportsTab
+            <DocumentComputerReportsTab
               todayStr={todayStr}
               transactions={transactions}
               bakiRecords={bakiRecords}
@@ -1971,7 +1971,7 @@ export default function TelecomApp() {
           )}
 
           {activeTab === 'tools' && (
-            <TelecomToolsTab
+            <DocumentComputerToolsTab
               todayStr={todayStr}
               tools={tools}
               transactions={transactions}
@@ -2034,7 +2034,7 @@ export default function TelecomApp() {
                   id="tx-kind"
                   value={txForm.kind}
                   onChange={(e) => {
-                    const nextKind = e.target.value as TelecomTxKind;
+                    const nextKind = e.target.value as DocumentComputerTxKind;
                     setTxForm((prev) => {
                       const wasAutoTitle =
                         !prev.title.trim() ||
@@ -2199,7 +2199,7 @@ export default function TelecomApp() {
                       }
                       className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900"
                     >
-                      {TELECOM_OPERATORS.map((op) => (
+                      {MOBILE_OPERATORS.map((op) => (
                         <option key={op} value={op}>
                           {op}
                         </option>

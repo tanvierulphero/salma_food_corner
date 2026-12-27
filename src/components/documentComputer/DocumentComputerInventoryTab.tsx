@@ -17,7 +17,7 @@ import {
   type InventoryItem,
   type TopSellerStockReminderItem,
   type TopSellerStockReminderReport,
-} from '../../utils/telecomLedger';
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   inventory: InventoryItem[];
@@ -30,7 +30,7 @@ interface Props {
   onSellProduct: (item: InventoryItem) => void;
 }
 
-export const TelecomInventoryTab: React.FC<Props> = ({
+export const DocumentComputerInventoryTab: React.FC<Props> = ({
   inventory,
   soldProductIds,
   topSellerReminders,

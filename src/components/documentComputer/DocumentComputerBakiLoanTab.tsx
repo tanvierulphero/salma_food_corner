@@ -34,7 +34,7 @@ import {
   type InventoryItem,
   type LoanRecord,
   type ShopServiceType,
-} from '../../utils/telecomLedger';
+} from '../../utils/documentComputerLedger';
 
 export interface CustomerEntryInput {
   type: BakiTxType;
@@ -76,7 +76,7 @@ interface Props {
   onDeleteLoan: (loanId: string) => void;
 }
 
-export const TelecomBakiLoanTab: React.FC<Props> = ({
+export const DocumentComputerBakiLoanTab: React.FC<Props> = ({
   todayStr,
   bakiRecords,
   inventory = [],

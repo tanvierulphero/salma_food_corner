@@ -160,6 +160,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if ($orderId > 0 && in_array($orderStatus, $allowedOrderStatuses, true) && in_array($paymentStatus, $allowedPaymentStatuses, true)) {
                 $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = ?, payment_status = ? WHERE id = ? AND shop_id = ?');
                 $stmt->execute([$orderStatus, $paymentStatus, $orderId, $shopId]);
+
+                // Keep pf_payments.status in sync so both print.php and pay.php reflect the updated payment status
+                try {
+                    if ($paymentStatus === 'paid') {
+                        $pStmt = $pdo->prepare(
+                            'UPDATE pf_payments
+                             SET status = "verified", verified_at = COALESCE(verified_at, NOW())
+                             WHERE order_id = ? AND shop_id = ? AND status IN ("pending", "initiated", "failed")'
+                        );
+                        $pStmt->execute([$orderId, $shopId]);
+                    } elseif ($paymentStatus === 'pending' || $paymentStatus === 'unpaid') {
+                        $pStmt = $pdo->prepare(
+                            'UPDATE pf_payments
+                             SET status = "pending", verified_at = NULL
+                             WHERE order_id = ? AND shop_id = ? AND status = "verified"'
+                        );
+                        $pStmt->execute([$orderId, $shopId]);
+                    } elseif ($paymentStatus === 'refunded' || $paymentStatus === 'failed') {
+                        $pStmt = $pdo->prepare(
+                            'UPDATE pf_payments
+                             SET status = ?
+                             WHERE order_id = ? AND shop_id = ?'
+                        );
+                        $pStmt->execute([$paymentStatus, $orderId, $shopId]);
+                    }
+                } catch (Throwable $e) {
+                    // Ignore ENUM differences on legacy pf_payments schemas
+                }
+
                 $_SESSION['pf_flash'] = "অর্ডার #{$orderId} সফলভাবে আপডেট করা হয়েছে।";
             }
         } elseif ($action === 'enqueue_print') {
@@ -818,7 +847,7 @@ a:hover{text-decoration:underline}
   <div class="card-head">
     <div>
       <h3 style="margin:0 0 4px">অটো SMS পেমেন্ট ভেরিফিকেশন (বিকাশ / নগদ / রকেট)</h3>
-      <p style="margin:0;color:#64748b;font-size:13px">মোবাইলে আসা টাকা রিসিভের SMS স্বয়ংক্রিয়ভাবে অথবা <strong>telecom.html</strong> থেকে পেস্ট করে পেমেন্ট যাচাই করুন—TrxID মিললে অর্ডার নিজে থেকেই <strong>Paid</strong> ও <strong>Confirmed</strong> হয়ে যাবে।</p>
+      <p style="margin:0;color:#64748b;font-size:13px">মোবাইলে আসা টাকা রিসিভের SMS স্বয়ংক্রিয়ভাবে অথবা <strong>document-computer.html</strong> থেকে পেস্ট করে পেমেন্ট যাচাই করুন—TrxID মিললে অর্ডার নিজে থেকেই <strong>Paid</strong> ও <strong>Confirmed</strong> হয়ে যাবে।</p>
     </div>
     <span class="stats-pill">Webhook: <code>sms_verify.php</code></span>
   </div>
@@ -826,7 +855,7 @@ a:hover{text-decoration:underline}
   <?php if ($newSmsToken !== ''): ?>
   <div class="alert-token" style="margin-top:12px">
     <strong>নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে!</strong><br>
-    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>telecom.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(নিচের তালিকা থেকেও যেকোনো সময় কপি করতে পারবেন।)</em>
+    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>document-computer.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(নিচের তালিকা থেকেও যেকোনো সময় কপি করতে পারবেন।)</em>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
       <code style="flex:1;min-width:220px;background:#fff;padding:10px;border-radius:6px;font-size:14px;color:#111;user-select:all;word-break:break-all"><?= h($newSmsToken) ?></code>
       <button type="button" class="btn-copy js-copy-btn" data-copy="<?= h($newSmsToken) ?>">কপি করুন</button>
@@ -1053,9 +1082,24 @@ a:hover{text-decoration:underline}
               </td>
               <td>
                 <?php if (!empty($o['pay_trx'])): ?>
+                  <?php
+                    $ps = strtolower((string)($o['pay_status'] ?? 'pending'));
+                    $psMeta = [
+                        'verified' => ['নিশ্চিত (Verified)', '#d1fae5', '#065f46'],
+                        'paid' => ['পরিশোধিত (Paid)', '#d1fae5', '#065f46'],
+                        'pending' => ['যাচাইাধীন (Pending)', '#fef3c7', '#92400e'],
+                        'initiated' => ['শুরু হয়েছে', '#dbeafe', '#1e40af'],
+                        'refunded' => ['রিফান্ড (Refunded)', '#f1f5f9', '#334155'],
+                        'failed' => ['ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
+                    ][$ps] ?? [strtoupper((string)$o['pay_status']), '#f1f5f9', '#334155'];
+                  ?>
                   <div><strong><?= h(strtoupper((string)$o['pay_method'])) ?></strong></div>
                   <div style="font-size:12px">TrxID: <code><?= h((string)$o['pay_trx']) ?></code></div>
-                  <div style="font-size:11px;color:#64748b">স্ট্যাটাস: <?= h((string)$o['pay_status']) ?></div>
+                  <div style="margin-top:3px">
+                    <span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:<?= $psMeta[1] ?>;color:<?= $psMeta[2] ?>">
+                      <?= h($psMeta[0]) ?>
+                    </span>
+                  </div>
                 <?php else: ?>
                   <span style="color:#94a3b8;font-size:12px">পেমেন্ট জমা হয়নি</span>
                 <?php endif; ?>

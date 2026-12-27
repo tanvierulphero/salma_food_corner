@@ -10,16 +10,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
-import { isHouseholdTx, type TelecomTx, type TelecomTxKind } from '../../utils/telecomLedger';
+import { isHouseholdTx, type DocumentComputerTx, type DocumentComputerTxKind } from '../../utils/documentComputerLedger';
 
 interface Props {
-  transactions: TelecomTx[];
-  onAddNew: (defaultKind?: TelecomTxKind) => void;
-  onEdit: (tx: TelecomTx) => void;
+  transactions: DocumentComputerTx[];
+  onAddNew: (defaultKind?: DocumentComputerTxKind) => void;
+  onEdit: (tx: DocumentComputerTx) => void;
   onDelete: (id: string) => void;
 }
 
-const KIND_LABELS: Record<TelecomTxKind, string> = {
+const KIND_LABELS: Record<DocumentComputerTxKind, string> = {
   income: 'দৈনিক আয়',
   expense: 'দৈনিক খরচ',
   tools_income: 'টুলস আয়',
@@ -28,13 +28,13 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   service_income: 'দোকানের সার্ভিস',
 };
 
-export const TelecomLedgerTab: React.FC<Props> = ({
+export const DocumentComputerLedgerTab: React.FC<Props> = ({
   transactions,
   onAddNew,
   onEdit,
   onDelete,
 }) => {
-  const [filterKind, setFilterKind] = useState<'all' | 'household' | TelecomTxKind>('all');
+  const [filterKind, setFilterKind] = useState<'all' | 'household' | DocumentComputerTxKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 

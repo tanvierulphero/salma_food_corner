@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateDMY, resolveTxTime } from '../../utils/dateFormatter';
-import { calculateLossSummary, type LossRecord } from '../../utils/telecomLedger';
+import { calculateLossSummary, type LossRecord } from '../../utils/documentComputerLedger';
 
 interface Props {
   todayStr: string;
@@ -19,7 +19,7 @@ interface Props {
   onDeleteLoss: (id: string) => void;
 }
 
-export const TelecomLossTab: React.FC<Props> = ({
+export const DocumentComputerLossTab: React.FC<Props> = ({
   todayStr,
   losses,
   onAddLoss,

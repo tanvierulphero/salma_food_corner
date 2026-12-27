@@ -11,20 +11,20 @@ import {
 import { formatDateDMY } from '../../utils/dateFormatter';
 import {
   calculateToolPerformance,
-  type TelecomToolItem,
-  type TelecomTx,
-} from '../../utils/telecomLedger';
+  type DocumentComputerToolItem,
+  type DocumentComputerTx,
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   todayStr: string;
-  tools: TelecomToolItem[];
-  transactions: TelecomTx[];
+  tools: DocumentComputerToolItem[];
+  transactions: DocumentComputerTx[];
   onOpenAddTool: () => void;
   onQuickToolIncome: (toolName: string) => void;
   onDeleteTool: (id: string) => void;
 }
 
-export const TelecomToolsTab: React.FC<Props> = ({
+export const DocumentComputerToolsTab: React.FC<Props> = ({
   tools,
   transactions,
   onOpenAddTool,

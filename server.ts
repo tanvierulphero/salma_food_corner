@@ -134,7 +134,9 @@ function loadServerDbFromDisk(): Record<string, any> {
 
 function saveServerDbToDisk(data: Record<string, any>): void {
   try {
-    fs.writeFileSync(serverDbFilePath, JSON.stringify(data, null, 2), 'utf-8');
+    const tmpPath = `${serverDbFilePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, serverDbFilePath);
   } catch (err) {
     console.error('Failed to write .salma_preview_db.json:', err);
   }
@@ -232,12 +234,12 @@ async function setupServer() {
     }
   });
 
-  app.get(['/telecom', '/telecom.html'], (_req, res) => {
+  app.get(['/document-computer', '/document-computer.html'], (_req, res) => {
     if (process.env.NODE_ENV !== 'production') {
-      res.sendFile(path.resolve(appRoot, 'telecom.html'));
+      res.sendFile(path.resolve(appRoot, 'document-computer.html'));
     } else {
       const distPath = path.resolve(appRoot, 'dist');
-      res.sendFile(path.join(distPath, 'telecom.html'));
+      res.sendFile(path.join(distPath, 'document-computer.html'));
     }
   });
 

@@ -69,7 +69,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
   const buildHeaders = useCallback(
     (includeJson = false): Record<string, string> => {
       const headers: Record<string, string> = {
-        'X-Requested-With': 'TelecomApp',
+        'X-Requested-With': 'DocumentComputerApp',
       };
       if (includeJson) {
         headers['Content-Type'] = 'application/json';
@@ -93,7 +93,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
     fetch(WEBHOOK_URL, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'X-Requested-With': 'TelecomApp' },
+      headers: { 'X-Requested-With': 'DocumentComputerApp' },
     })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
@@ -179,7 +179,7 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'TelecomApp',
+          'X-Requested-With': 'DocumentComputerApp',
         },
         body: JSON.stringify({ action: 'clear_token' }),
       });

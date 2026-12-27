@@ -442,7 +442,7 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`phone`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_inventory` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_inventory` (
       `id` varchar(64) NOT NULL,
       `name` varchar(255) NOT NULL,
       `category` varchar(100) NOT NULL,
@@ -455,7 +455,7 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_transactions` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_transactions` (
       `id` varchar(64) NOT NULL,
       `kind` varchar(32) NOT NULL,
       `title` varchar(255) NOT NULL,
@@ -475,11 +475,11 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    ensureColumn($conn, 'telecom_transactions', 'commission_type', "varchar(128) DEFAULT NULL");
-    ensureColumn($conn, 'telecom_transactions', 'operator_name', "varchar(64) DEFAULT NULL");
-    ensureColumn($conn, 'telecom_transactions', 'service_type', "varchar(128) DEFAULT NULL");
+    ensureColumn($conn, 'document_computer_transactions', 'commission_type', "varchar(128) DEFAULT NULL");
+    ensureColumn($conn, 'document_computer_transactions', 'operator_name', "varchar(64) DEFAULT NULL");
+    ensureColumn($conn, 'document_computer_transactions', 'service_type', "varchar(128) DEFAULT NULL");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_baki` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_baki` (
       `id` varchar(64) NOT NULL,
       `customer_name` varchar(255) NOT NULL,
       `phone` varchar(32) DEFAULT NULL,
@@ -496,10 +496,10 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    ensureColumn($conn, 'telecom_baki', 'address', "varchar(255) DEFAULT NULL");
-    ensureColumn($conn, 'telecom_baki', 'entries_json', "longtext");
+    ensureColumn($conn, 'document_computer_baki', 'address', "varchar(255) DEFAULT NULL");
+    ensureColumn($conn, 'document_computer_baki', 'entries_json', "longtext");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_loans` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_loans` (
       `id` varchar(64) NOT NULL,
       `lender_name` varchar(255) NOT NULL,
       `lender_type` varchar(64) NOT NULL,
@@ -515,7 +515,7 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_savings_funds` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_savings_funds` (
       `id` varchar(64) NOT NULL,
       `name` varchar(255) NOT NULL,
       `created_at_ms` bigint(20) DEFAULT NULL,
@@ -523,7 +523,7 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_savings` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_savings` (
       `id` varchar(64) NOT NULL,
       `fund_id` varchar(64) DEFAULT NULL,
       `fund_name` varchar(255) NOT NULL,
@@ -536,9 +536,9 @@ function initMysqlTables($conn) {
       PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    ensureColumn($conn, 'telecom_savings', 'fund_id', "varchar(64) DEFAULT NULL");
+    ensureColumn($conn, 'document_computer_savings', 'fund_id', "varchar(64) DEFAULT NULL");
 
-    $conn->query("CREATE TABLE IF NOT EXISTS `telecom_losses` (
+    $conn->query("CREATE TABLE IF NOT EXISTS `document_computer_losses` (
       `id` varchar(64) NOT NULL,
       `what_lost` varchar(255) NOT NULL,
       `reason` text,
@@ -694,8 +694,8 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $execSql("REPLACE INTO `customers` (`phone`,`name`,`address`,`loyalty_points`,`registered_at`,`total_orders`,`total_spent`)
                 VALUES ('$phone','$name','$addr',$pts,'$reg',$tOrd,$tSpent)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_inventory') {
-        $execSql("DELETE FROM `telecom_inventory`");
+    } elseif ($rawKey === 'document_computer_inventory') {
+        $execSql("DELETE FROM `document_computer_inventory`");
         foreach ($parsed as $item) {
             if (!is_array($item)) continue;
             $id = $conn->real_escape_string((string)($item['id'] ?? ('inv-' . uniqid())));
@@ -706,11 +706,11 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $stock = intval($item['stock'] ?? 0);
             $alert = intval($item['lowStockAlert'] ?? 5);
             $uMs = isset($item['updatedAt']) ? intval($item['updatedAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_inventory` (`id`,`name`,`category`,`purchase_price`,`selling_price`,`stock`,`low_stock_alert`,`updated_at_ms`)
+            $execSql("REPLACE INTO `document_computer_inventory` (`id`,`name`,`category`,`purchase_price`,`selling_price`,`stock`,`low_stock_alert`,`updated_at_ms`)
                 VALUES ('$id','$name','$cat',$buy,$sell,$stock,$alert,$uMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_transactions') {
-        $execSql("DELETE FROM `telecom_transactions`");
+    } elseif ($rawKey === 'document_computer_transactions') {
+        $execSql("DELETE FROM `document_computer_transactions`");
         foreach ($parsed as $tx) {
             if (!is_array($tx)) continue;
             $id = $conn->real_escape_string((string)($tx['id'] ?? ('tx-' . uniqid())));
@@ -728,11 +728,11 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $eDate = $conn->real_escape_string((string)($tx['date'] ?? date('Y-m-d')));
             $note = $conn->real_escape_string((string)($tx['note'] ?? ''));
             $cMs = isset($tx['createdAt']) ? intval($tx['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`commission_type`,`operator_name`,`service_type`,`entry_date`,`note`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_transactions` (`id`,`kind`,`title`,`category`,`amount`,`quantity`,`unit_cost`,`inventory_id`,`tool_name`,`commission_type`,`operator_name`,`service_type`,`entry_date`,`note`,`created_at_ms`)
                 VALUES ('$id','$kind','$title','$cat',$amt,$qty,$uCost,$invId,$tool,$commType,$opName,$svcType,'$eDate','$note',$cMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_baki') {
-        $execSql("DELETE FROM `telecom_baki`");
+    } elseif ($rawKey === 'document_computer_baki') {
+        $execSql("DELETE FROM `document_computer_baki`");
         foreach ($parsed as $b) {
             if (!is_array($b)) continue;
             $id = $conn->real_escape_string((string)($b['id'] ?? ('baki-' . uniqid())));
@@ -747,11 +747,11 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $pJson = $conn->real_escape_string(json_encode($b['payments'] ?? [], JSON_UNESCAPED_UNICODE));
             $eJson = isset($b['entries']) ? "'" . $conn->real_escape_string(json_encode($b['entries'], JSON_UNESCAPED_UNICODE)) . "'" : 'NULL';
             $cMs = isset($b['createdAt']) ? intval($b['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_baki` (`id`,`customer_name`,`phone`,`address`,`description`,`total_amount`,`paid_amount`,`due_date`,`entry_date`,`payments_json`,`entries_json`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_baki` (`id`,`customer_name`,`phone`,`address`,`description`,`total_amount`,`paid_amount`,`due_date`,`entry_date`,`payments_json`,`entries_json`,`created_at_ms`)
                 VALUES ('$id','$cName','$phone','$addr','$desc',$tot,$paid,'$dDate','$eDate','$pJson',$eJson,$cMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_loans') {
-        $execSql("DELETE FROM `telecom_loans`");
+    } elseif ($rawKey === 'document_computer_loans') {
+        $execSql("DELETE FROM `document_computer_loans`");
         foreach ($parsed as $l) {
             if (!is_array($l)) continue;
             $id = $conn->real_escape_string((string)($l['id'] ?? ('loan-' . uniqid())));
@@ -765,21 +765,21 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $note = $conn->real_escape_string((string)($l['note'] ?? ''));
             $rJson = $conn->real_escape_string(json_encode($l['repayments'] ?? [], JSON_UNESCAPED_UNICODE));
             $cMs = isset($l['createdAt']) ? intval($l['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_loans` (`id`,`lender_name`,`lender_type`,`principal_amount`,`total_payable`,`paid_amount`,`installment_type`,`start_date`,`note`,`repayments_json`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_loans` (`id`,`lender_name`,`lender_type`,`principal_amount`,`total_payable`,`paid_amount`,`installment_type`,`start_date`,`note`,`repayments_json`,`created_at_ms`)
                 VALUES ('$id','$lName','$lType',$prin,$pay,$paid,'$inst','$sDate','$note','$rJson',$cMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_savings_funds') {
-        $execSql("DELETE FROM `telecom_savings_funds`");
+    } elseif ($rawKey === 'document_computer_savings_funds') {
+        $execSql("DELETE FROM `document_computer_savings_funds`");
         foreach ($parsed as $sf) {
             if (!is_array($sf)) continue;
             $id = $conn->real_escape_string((string)($sf['id'] ?? ('sf-' . uniqid())));
             $name = $conn->real_escape_string((string)($sf['name'] ?? ''));
             $cMs = isset($sf['createdAt']) ? intval($sf['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_savings_funds` (`id`,`name`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_savings_funds` (`id`,`name`,`created_at_ms`)
                 VALUES ('$id','$name',$cMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_savings') {
-        $execSql("DELETE FROM `telecom_savings`");
+    } elseif ($rawKey === 'document_computer_savings') {
+        $execSql("DELETE FROM `document_computer_savings`");
         foreach ($parsed as $s) {
             if (!is_array($s)) continue;
             $id = $conn->real_escape_string((string)($s['id'] ?? ('sav-' . uniqid())));
@@ -790,11 +790,11 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $eDate = $conn->real_escape_string((string)($s['date'] ?? date('Y-m-d')));
             $note = $conn->real_escape_string((string)($s['note'] ?? ''));
             $cMs = isset($s['createdAt']) ? intval($s['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_savings` (`id`,`fund_id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_savings` (`id`,`fund_id`,`fund_name`,`action`,`amount`,`entry_date`,`note`,`created_at_ms`)
                 VALUES ('$id',$fId,'$fName','$act',$amt,'$eDate','$note',$cMs)");
         }
-    } elseif ($rawKey === 'tanvir_telecom_losses') {
-        $execSql("DELETE FROM `telecom_losses`");
+    } elseif ($rawKey === 'document_computer_losses') {
+        $execSql("DELETE FROM `document_computer_losses`");
         foreach ($parsed as $loss) {
             if (!is_array($loss)) continue;
             $id = $conn->real_escape_string((string)($loss['id'] ?? ('loss-' . uniqid())));
@@ -803,7 +803,7 @@ function syncKeyToRelationalTables($conn, $rawKey, $valJson) {
             $amt = floatval($loss['amount'] ?? 0);
             $eDate = $conn->real_escape_string((string)($loss['date'] ?? date('Y-m-d')));
             $cMs = isset($loss['createdAt']) ? intval($loss['createdAt']) : 'NULL';
-            $execSql("REPLACE INTO `telecom_losses` (`id`,`what_lost`,`reason`,`amount`,`entry_date`,`created_at_ms`)
+            $execSql("REPLACE INTO `document_computer_losses` (`id`,`what_lost`,`reason`,`amount`,`entry_date`,`created_at_ms`)
                 VALUES ('$id','$what','$reason',$amt,'$eDate',$cMs)");
         }
     }
@@ -1005,18 +1005,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'load' || $action === '
 
         // ৩) যদি কোনো রিলেশনাল টেবিলে (menu_items, orders, ledger_entries, due_entries, customers) ডাটার তুলনায় রো কম থাকে বা action=status কল করা হয়, তবে স্বয়ংক্রিয়ভাবে পপুলেট করা
         $relationalMap = [
-            'salma_menu_items'            => 'menu_items',
-            'salma_orders'                => 'orders',
-            'salma_ledger'                => 'ledger_entries',
-            'salma_due_ledger'            => 'due_entries',
-            'salma_customers'             => 'customers',
-            'tanvir_telecom_inventory'    => 'telecom_inventory',
-            'tanvir_telecom_transactions' => 'telecom_transactions',
-            'tanvir_telecom_baki'          => 'telecom_baki',
-            'tanvir_telecom_loans'         => 'telecom_loans',
-            'tanvir_telecom_savings_funds' => 'telecom_savings_funds',
-            'tanvir_telecom_savings'       => 'telecom_savings',
-            'tanvir_telecom_losses'        => 'telecom_losses',
+            'salma_menu_items'                 => 'menu_items',
+            'salma_orders'                     => 'orders',
+            'salma_ledger'                     => 'ledger_entries',
+            'salma_due_ledger'                 => 'due_entries',
+            'salma_customers'                  => 'customers',
+            'document_computer_inventory'      => 'document_computer_inventory',
+            'document_computer_transactions'   => 'document_computer_transactions',
+            'document_computer_baki'           => 'document_computer_baki',
+            'document_computer_loans'          => 'document_computer_loans',
+            'document_computer_savings_funds'  => 'document_computer_savings_funds',
+            'document_computer_savings'        => 'document_computer_savings',
+            'document_computer_losses'         => 'document_computer_losses',
         ];
         $tableCounts = [];
         $syncErrors = [];

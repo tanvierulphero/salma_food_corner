@@ -17,27 +17,27 @@ import {
 import { formatDateDMY, formatMonthMY, resolveTxTime } from '../../utils/dateFormatter';
 import {
   isHouseholdTx,
-  type TelecomSummary,
-  type TelecomTx,
-  type TelecomTxKind,
+  type DocumentComputerSummary,
+  type DocumentComputerTx,
+  type DocumentComputerTxKind,
   type TopSellerStockReminderReport,
-} from '../../utils/telecomLedger';
+} from '../../utils/documentComputerLedger';
 
 interface Props {
-  summary: TelecomSummary;
-  monthlySummary: TelecomSummary;
-  todaySummary: TelecomSummary;
+  summary: DocumentComputerSummary;
+  monthlySummary: DocumentComputerSummary;
+  todaySummary: DocumentComputerSummary;
   currentMonthPrefix: string;
-  recentTransactions: TelecomTx[];
+  recentTransactions: DocumentComputerTx[];
   topSellerReminders?: TopSellerStockReminderReport;
   reminderBannerDismissed?: boolean;
   onDismissReminderBanner?: () => void;
   onOpenReminderCenter?: () => void;
-  onQuickAction: (action: TelecomTxKind | 'savings_deposit' | 'baki_add' | 'household_expense') => void;
+  onQuickAction: (action: DocumentComputerTxKind | 'savings_deposit' | 'baki_add' | 'household_expense') => void;
   onNavigateTab: (tab: 'dashboard' | 'ledger' | 'inventory' | 'baki_loan' | 'savings' | 'household' | 'loss' | 'reports' | 'tools') => void;
 }
 
-const KIND_LABELS: Record<TelecomTxKind, string> = {
+const KIND_LABELS: Record<DocumentComputerTxKind, string> = {
   income: 'দৈনিক আয়',
   expense: 'দৈনিক খরচ',
   tools_income: 'টুলস আয়',
@@ -46,7 +46,7 @@ const KIND_LABELS: Record<TelecomTxKind, string> = {
   service_income: 'দোকানের সার্ভিস',
 };
 
-export const TelecomDashboardTab: React.FC<Props> = ({
+export const DocumentComputerDashboardTab: React.FC<Props> = ({
   summary,
   monthlySummary,
   todaySummary,

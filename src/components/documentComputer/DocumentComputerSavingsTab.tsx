@@ -15,7 +15,7 @@ import {
   type SavingsAction,
   type SavingsFundItem,
   type SavingsRecord,
-} from '../../utils/telecomLedger';
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   savings: SavingsRecord[];
@@ -26,7 +26,7 @@ interface Props {
   onDeleteSavings: (id: string) => void;
 }
 
-export const TelecomSavingsTab: React.FC<Props> = ({
+export const DocumentComputerSavingsTab: React.FC<Props> = ({
   savings,
   savingsFunds,
   onAddSavings,

@@ -23,14 +23,14 @@ export const SYNCED_KEYS = new Set([
   'salma_sms_logs',
   'salma_active_offer',
   'salma_menu_categories',
-  'tanvir_telecom_inventory',
-  'tanvir_telecom_transactions',
-  'tanvir_telecom_baki',
-  'tanvir_telecom_loans',
-  'tanvir_telecom_savings',
-  'tanvir_telecom_savings_funds',
-  'tanvir_telecom_losses',
-  'tanvir_telecom_tools'
+  'document_computer_inventory',
+  'document_computer_transactions',
+  'document_computer_baki',
+  'document_computer_loans',
+  'document_computer_savings',
+  'document_computer_savings_funds',
+  'document_computer_losses',
+  'document_computer_tools'
 ]);
 
 const SYNC_META_STORAGE_KEY = 'salma_sync_meta_ts';
@@ -39,7 +39,7 @@ const AUTO_BACKUP_STORAGE_KEY = 'salma_auto_backup_v1';
 const SESSION_KEYS = new Set([
   'salma_logged_customer',
   'salma_admin_auth',
-  'tanvir_telecom_auth'
+  'document_computer_auth'
 ]);
 
 const memoryStore = new Map<string, string>();
@@ -144,8 +144,8 @@ function notifyStatusListeners() {
 function getApiUrl(action: string): string {
   if (typeof window !== 'undefined') {
     const path = window.location.pathname || '/';
-    // If URL is /admin/ or /telecom/ with trailing slash, step up one level so we always hit root api.php
-    if (/\/(admin|telecom)\/$/i.test(path)) {
+    // If URL is /admin/ or /document-computer/ with trailing slash, step up one level so we always hit root api.php
+    if (/\/(admin|document-computer)\/$/i.test(path)) {
       return `../api.php?action=${action}&_t=${Date.now()}`;
     }
     if (/^\/checkout(\/|$)/i.test(path)) {

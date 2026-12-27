@@ -31,6 +31,30 @@ if ($paymentNumber === '') {
 if ($paymentNumber === '') {
     $paymentNumber = '01840684615';
 }
+$rocketNumber = trim((string)($config['app']['rocket_number'] ?? ''));
+
+function pf_ensure_rocket_payment_method(PDO $pdo): bool {
+    try {
+        $col = $pdo->query("SHOW COLUMNS FROM pf_payments LIKE 'method'")->fetch();
+        if (!$col || empty($col['Type'])) {
+            return true;
+        }
+        $type = strtolower((string)$col['Type']);
+        if (strpos($type, 'enum(') !== 0 || strpos($type, "'rocket'") !== false) {
+            return true;
+        }
+        if (preg_match('/^enum\((.+)\)$/i', (string)$col['Type'], $m)) {
+            $newEnum = 'ENUM(' . $m[1] . ",'rocket')";
+            $nullSql = strtoupper((string)($col['Null'] ?? 'NO')) === 'YES' ? 'NULL' : 'NOT NULL';
+            $defaultSql = ($col['Default'] !== null) ? ' DEFAULT ' . $pdo->quote((string)$col['Default']) : '';
+            $pdo->exec("ALTER TABLE pf_payments MODIFY COLUMN method {$newEnum} {$nullSql}{$defaultSql}");
+            return true;
+        }
+    } catch (Throwable $e) {
+        return false;
+    }
+    return false;
+}
 
 // Fetch order items (files) so customer can verify their order details
 $itemsStmt = $pdo->prepare(
@@ -56,9 +80,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $trxId = 'CASH-' . $order['order_number'] . '-' . strtoupper(bin2hex(random_bytes(2)));
     }
 
-    if (!in_array($method, ['cash', 'bkash', 'nagad', 'sslcommerz', 'other'], true) || $trxId === '' || $amount === false || $amount <= 0) {
+    if (!in_array($method, ['cash', 'bkash', 'nagad', 'rocket', 'sslcommerz', 'other'], true) || $trxId === '' || $amount === false || $amount <= 0) {
         $error = 'সঠিক পেমেন্ট মাধ্যম, TrxID ও টাকার পরিমাণ দিন।';
     } else {
+        $dbMethod = $method;
+        // Run optional ALTER TABLE outside any transaction (DDL causes implicit commit in MySQL)
+        if ($method === 'rocket' && !pf_ensure_rocket_payment_method($pdo)) {
+            $dbMethod = 'other';
+        }
+
         try {
             $pdo->beginTransaction();
 
@@ -66,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'INSERT INTO pf_payments (shop_id, order_id, method, provider_reference, amount, status)
                  VALUES (?, ?, ?, ?, ?, "pending")'
             );
-            $ins->execute([(int)$order['shop_id'], (int)$order['id'], $method, $trxId, $amount]);
+            $ins->execute([(int)$order['shop_id'], (int)$order['id'], $dbMethod, $trxId, $amount]);
             $paymentId = (int)$pdo->lastInsertId();
 
             $upd = $pdo->prepare('UPDATE pf_orders SET payment_status = "pending" WHERE id = ? AND shop_id = ?');
@@ -120,6 +150,22 @@ $payStatusLabels = [
     'failed' => ['ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
 ];
 $curStatus = $payStatusLabels[(string)($order['payment_status'] ?? 'unpaid')] ?? ['অজানা', '#f1f5f9', '#334155'];
+$methodLabels = [
+    'bkash' => 'বিকাশ (bKash)',
+    'nagad' => 'নগদ (Nagad)',
+    'rocket' => 'রকেট (Rocket)',
+    'cash' => 'ক্যাশ (Cash)',
+    'sslcommerz' => 'কার্ড / গেটওয়ে',
+    'other' => 'অন্যান্য',
+];
+$paymentRowStatusLabels = [
+    'verified' => ['নিশ্চিত (Verified)', '#d1fae5', '#065f46'],
+    'paid' => ['পরিশোধিত (Paid)', '#d1fae5', '#065f46'],
+    'pending' => ['যাচাইাধীন (Pending)', '#fef3c7', '#92400e'],
+    'initiated' => ['শুরু হয়েছে', '#dbeafe', '#1e40af'],
+    'refunded' => ['রিফান্ড (Refunded)', '#f1f5f9', '#334155'],
+    'failed' => ['ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
+];
 ?>
 <!doctype html>
 <html lang="bn">
@@ -183,12 +229,19 @@ a:hover{text-decoration:underline}
 <?php endif; ?>
 
 <div class="note">
-  <strong>বিকাশ / নগদ পেমেন্ট নম্বর (Send Money / Payment):</strong>
+  <strong>বিকাশ / নগদ / রকেট পেমেন্ট নম্বর (Send Money / Payment):</strong>
   <div class="pay-num-row">
     <code id="payNumber" class="pay-num"><?= h($paymentNumber) ?></code>
     <button type="button" id="copyNumBtn" class="copy-btn">কপি করুন</button>
   </div>
-  টাকা পাঠিয়ে নিচের ছকে পেমেন্ট মাধ্যম, ট্রানজেকশন আইডি (TrxID) ও টাকার পরিমাণ লিখে জমা দিন।
+  <?php if ($rocketNumber !== '' && $rocketNumber !== $paymentNumber): ?>
+  <div class="pay-num-row" style="margin-top:8px">
+    <span style="font-size:13px;font-weight:600">রকেট:</span>
+    <code id="rocketNumber" class="pay-num"><?= h($rocketNumber) ?></code>
+    <button type="button" id="copyRocketBtn" class="copy-btn">কপি করুন</button>
+  </div>
+  <?php endif; ?>
+  টাকা পাঠিয়ে নিচের ছকে পেমেন্ট মাধ্যম, ট্রানজেকশন আইডি (TrxID / TxnId) ও টাকার পরিমাণ লিখে জমা দিন।
 </div>
 
 <?php if ($error !== ''): ?><div class="error"><?= h($error) ?></div><?php endif; ?>
@@ -202,6 +255,7 @@ a:hover{text-decoration:underline}
   <select id="method" name="method">
     <option value="bkash">বিকাশ (bKash)</option>
     <option value="nagad">নগদ (Nagad)</option>
+    <option value="rocket">রকেট (Rocket)</option>
     <option value="cash">ক্যাশ (Cash on Pickup)</option>
     <option value="sslcommerz">অনলাইন কার্ড / গেটওয়ে</option>
   </select>
@@ -222,11 +276,15 @@ a:hover{text-decoration:underline}
 <thead><tr><th>মাধ্যম</th><th>TrxID</th><th>পরিমাণ</th><th>স্ট্যাটাস</th></tr></thead>
 <tbody>
 <?php foreach ($payments as $p): ?>
+<?php
+  $rowSt = strtolower((string)($p['status'] ?? 'pending'));
+  $rowStMeta = $paymentRowStatusLabels[$rowSt] ?? [strtoupper($rowSt), '#f1f5f9', '#334155'];
+?>
 <tr>
-  <td><?= h(strtoupper((string)$p['method'])) ?></td>
+  <td><?= h($methodLabels[(string)$p['method']] ?? strtoupper((string)$p['method'])) ?></td>
   <td><code><?= h((string)$p['provider_reference']) ?></code></td>
   <td>৳ <?= number_format((float)$p['amount'], 2) ?></td>
-  <td><strong><?= h((string)$p['status']) ?></strong></td>
+  <td><span class="status-pill" style="background:<?= $rowStMeta[1] ?>;color:<?= $rowStMeta[2] ?>"><?= h($rowStMeta[0]) ?></span></td>
 </tr>
 <?php endforeach; ?>
 </tbody>
@@ -244,28 +302,34 @@ a:hover{text-decoration:underline}
   var trxHint = document.getElementById('trxHint');
   var copyBtn = document.getElementById('copyNumBtn');
   var payNumEl = document.getElementById('payNumber');
+  var copyRocketBtn = document.getElementById('copyRocketBtn');
+  var rocketNumEl = document.getElementById('rocketNumber');
 
   function syncTrxField() {
     var isCash = methodEl.value === 'cash';
+    var isRocket = methodEl.value === 'rocket';
     trxEl.required = !isCash;
-    trxLabel.textContent = isCash ? 'রেফারেন্স / নোট (ঐচ্ছিক)' : 'ট্রানজেকশন আইডি (TrxID)';
-    trxEl.placeholder = isCash ? 'যেমন: দোকানে এসে দেব' : 'যেমন: 9G87H654F32';
+    trxLabel.textContent = isCash ? 'রেফারেন্স / নোট (ঐচ্ছিক)' : (isRocket ? 'ট্রানজেকশন আইডি (TxnId)' : 'ট্রানজেকশন আইডি (TrxID)');
+    trxEl.placeholder = isCash ? 'যেমন: দোকানে এসে দেব' : (isRocket ? 'যেমন: 1234567890' : 'যেমন: 9G87H654F32');
     trxHint.style.display = isCash ? 'block' : 'none';
   }
   methodEl.addEventListener('change', syncTrxField);
   syncTrxField();
 
-  if (copyBtn && payNumEl) {
-    copyBtn.addEventListener('click', function () {
-      var num = payNumEl.textContent.trim();
+  function bindCopy(btn, el) {
+    if (!btn || !el) return;
+    btn.addEventListener('click', function () {
+      var num = el.textContent.trim();
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(num).then(function () {
-          copyBtn.textContent = 'কপি হয়েছে';
-          setTimeout(function () { copyBtn.textContent = 'কপি করুন'; }, 1600);
+          btn.textContent = 'কপি হয়েছে';
+          setTimeout(function () { btn.textContent = 'কপি করুন'; }, 1600);
         });
       }
     });
   }
+  bindCopy(copyBtn, payNumEl);
+  bindCopy(copyRocketBtn, rocketNumEl);
 })();
 </script>
 </body>

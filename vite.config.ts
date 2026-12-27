@@ -17,7 +17,7 @@ export default defineConfig(() => {
         input: {
           main: path.resolve(import.meta.dirname || '.', 'index.html'),
           admin: path.resolve(import.meta.dirname || '.', 'admin.html'),
-          telecom: path.resolve(import.meta.dirname || '.', 'telecom.html'),
+          documentComputer: path.resolve(import.meta.dirname || '.', 'document-computer.html'),
         },
         output: {
           manualChunks(id) {

@@ -19,7 +19,7 @@ export interface InventoryItem {
   updatedAt: number;
 }
 
-export type TelecomTxKind =
+export type DocumentComputerTxKind =
   | 'income'
   | 'expense'
   | 'tools_income'
@@ -43,9 +43,9 @@ export type ShopServiceType =
 
 export type BakiDueSource = 'service' | 'product' | 'general';
 
-export interface TelecomTx {
+export interface DocumentComputerTx {
   id: string;
-  kind: TelecomTxKind;
+  kind: DocumentComputerTxKind;
   title: string;
   category: string;
   amount: number;
@@ -81,7 +81,7 @@ export const HOUSEHOLD_CATEGORIES = [
 ] as const;
 
 export function isHouseholdTx(
-  tx: Pick<TelecomTx, 'isHousehold' | 'category'>
+  tx: Pick<DocumentComputerTx, 'isHousehold' | 'category'>
 ): boolean {
   return Boolean(tx.isHousehold) || tx.category === 'সংসার খরচ';
 }
@@ -191,7 +191,7 @@ export interface LossRecord {
   createdAt: number;
 }
 
-export interface TelecomSummary {
+export interface DocumentComputerSummary {
   dailyIncome: number;
   toolsIncome: number;
   toolsExpense: number;
@@ -264,7 +264,7 @@ export const RECHARGE_COMMISSION_TYPES: RechargeCommissionType[] = [
   'সাধারণ রিচার্জ কমিশন',
 ];
 
-export const TELECOM_OPERATORS = [
+export const MOBILE_OPERATORS = [
   'গ্রামীণফোন (GP)',
   'রবি (Robi)',
   'এয়ারটেল (Airtel)',
@@ -353,7 +353,7 @@ export function createSeedInventory(_todayStr: string): InventoryItem[] {
   ];
 }
 
-export function createSeedTransactions(todayStr: string): TelecomTx[] {
+export function createSeedTransactions(todayStr: string): DocumentComputerTx[] {
   const now = Date.now();
   return [
     {
@@ -508,15 +508,15 @@ const DEMO_TX_SIGNATURES = new Map<string, string>([
   ['tx-6', 'সিম অ্যাক্টিভেশন ও বিক্রি কমিশন'],
 ]);
 
-export function stripTelecomDemoData(params: {
+export function stripDocumentComputerDemoData(params: {
   inventory: InventoryItem[];
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
 }): {
   inventory: InventoryItem[];
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
@@ -548,16 +548,16 @@ export function stripTelecomDemoData(params: {
   return { inventory, transactions, bakiRecords, loans, savings, changed };
 }
 
-export function calculateTelecomSummary(params: {
+export function calculateDocumentComputerSummary(params: {
   inventory: InventoryItem[];
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
   losses?: LossRecord[];
   dateFilter?: string;
   monthFilter?: string;
-}): TelecomSummary {
+}): DocumentComputerSummary {
   const {
     inventory,
     transactions,
@@ -1045,7 +1045,7 @@ export function deductInventoryStock(
 
 export function hasInventoryItemSales(
   item: InventoryItem,
-  transactions: TelecomTx[],
+  transactions: DocumentComputerTx[],
   bakiRecords: BakiRecord[]
 ): boolean {
   if ((item.soldCount || 0) > 0) return true;
@@ -1066,7 +1066,7 @@ export function hasInventoryItemSales(
 
 export function canDeleteInventoryItem(
   item: InventoryItem | undefined,
-  transactions: TelecomTx[],
+  transactions: DocumentComputerTx[],
   bakiRecords: BakiRecord[]
 ): { ok: boolean; error?: string } {
   if (!item) {
@@ -1837,9 +1837,9 @@ export function applyLoanRepayment(
   return { ok: true, updatedLoans };
 }
 
-export type TelecomReportPeriod = 'weekly' | 'monthly' | 'yearly';
+export type DocumentComputerReportPeriod = 'weekly' | 'monthly' | 'yearly';
 
-export interface TelecomPeriodBreakdownRow {
+export interface DocumentComputerPeriodBreakdownRow {
   label: string;
   dateKey: string;
   income: number;
@@ -1849,8 +1849,8 @@ export interface TelecomPeriodBreakdownRow {
   savingsDeposit: number;
 }
 
-export interface TelecomPeriodReport {
-  period: TelecomReportPeriod;
+export interface DocumentComputerPeriodReport {
+  period: DocumentComputerReportPeriod;
   rangeLabel: string;
   startDate: string;
   endDate: string;
@@ -1885,14 +1885,14 @@ export interface TelecomPeriodReport {
   lossCountInPeriod: number;
   householdCountInPeriod: number;
   householdCategoryBreakdown: Array<{ category: string; amount: number; count: number }>;
-  householdTransactionsInPeriod: TelecomTx[];
+  householdTransactionsInPeriod: DocumentComputerTx[];
   transactionCount: number;
   totalSalesInPeriod: number;
   cashSalesInPeriod: number;
   bakiSalesInPeriod: number;
   unitsSoldInPeriod: number;
-  periodTransactions: TelecomTx[];
-  timelineRows: TelecomPeriodBreakdownRow[];
+  periodTransactions: DocumentComputerTx[];
+  timelineRows: DocumentComputerPeriodBreakdownRow[];
   topSellingProducts: TopSellingProductsReport;
   lowStockReport: LowStockReport;
 }
@@ -1963,7 +1963,7 @@ export function buildTopSellingProductsReport(params: {
   startDate: string;
   endDate: string;
   inventory: InventoryItem[];
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
 }): TopSellingProductsReport {
   const { startDate, endDate, inventory, transactions, bakiRecords } = params;
@@ -2150,7 +2150,7 @@ export interface TopSellerStockReminderReport {
 export function buildTopSellerStockReminders(params: {
   todayStr: string;
   inventory: InventoryItem[];
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
 }): TopSellerStockReminderReport {
   const { todayStr, inventory, transactions, bakiRecords } = params;
@@ -2365,18 +2365,18 @@ export function shiftYearMonth(ym: string, deltaMonths: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-export function buildTelecomPeriodReport(params: {
-  period: TelecomReportPeriod;
+export function buildDocumentComputerPeriodReport(params: {
+  period: DocumentComputerReportPeriod;
   anchorDate: string; // YYYY-MM-DD (week end date for weekly, any date in month/year for monthly/yearly)
   anchorMonth?: string; // YYYY-MM
   anchorYear?: string; // YYYY
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   bakiRecords: BakiRecord[];
   loans: LoanRecord[];
   savings: SavingsRecord[];
   losses?: LossRecord[];
   inventory?: InventoryItem[];
-}): TelecomPeriodReport {
+}): DocumentComputerPeriodReport {
   const {
     period,
     anchorDate,
@@ -2442,7 +2442,7 @@ export function buildTelecomPeriodReport(params: {
   let dailyExpense = 0;
   let householdExpense = 0;
   let toolsExpense = 0;
-  const householdTransactionsInPeriod: TelecomTx[] = [];
+  const householdTransactionsInPeriod: DocumentComputerTx[] = [];
   const householdCatMap = new Map<string, { amount: number; count: number }>();
 
   for (const tx of periodTransactions) {
@@ -2541,10 +2541,10 @@ export function buildTelecomPeriodReport(params: {
     totalLossInPeriod += Math.max(0, Number(l.amount) || 0);
   }
 
-  const isPositiveKind = (k: TelecomTxKind) =>
+  const isPositiveKind = (k: DocumentComputerTxKind) =>
     k === 'income' || k === 'tools_income' || k === 'recharge_income' || k === 'service_income';
 
-  const timelineRows: TelecomPeriodBreakdownRow[] = [];
+  const timelineRows: DocumentComputerPeriodBreakdownRow[] = [];
 
   if (period === 'weekly') {
     for (let i = 0; i < 7; i++) {
@@ -2795,7 +2795,7 @@ export function buildLowStockCsv(lowStockReport: LowStockReport): string {
   return '\uFEFF' + lines.join('\n');
 }
 
-export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
+export function buildDocumentComputerReportCsv(report: DocumentComputerPeriodReport): string {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [
     ['ডকুমেন্ট কম্পিউটার - আর্থিক রিপোর্ট', report.rangeLabel].map(esc).join(','),
@@ -2889,7 +2889,7 @@ export function buildTelecomReportCsv(report: TelecomPeriodReport): string {
   return '\uFEFF' + lines.join('\n');
 }
 
-export interface TelecomToolItem {
+export interface DocumentComputerToolItem {
   id: string;
   name: string;
   purchaseDate: string; // YYYY-MM-DD
@@ -2898,7 +2898,7 @@ export interface TelecomToolItem {
   createdAt: number;
 }
 
-export const DEFAULT_TELECOM_TOOLS: TelecomToolItem[] = [
+export const DEFAULT_DOCUMENT_COMPUTER_TOOLS: DocumentComputerToolItem[] = [
   { id: 'tool-1', name: 'UnlockTool', purchaseDate: '2026-01-01', purchaseCost: 3500, note: 'বার্ষিক লাইসেন্স', createdAt: 1 },
   { id: 'tool-2', name: 'Chimera Tool', purchaseDate: '2026-01-15', purchaseCost: 4500, note: 'স্যামসাং ও হুয়াওয়ে অ্যাক্টিভেশন', createdAt: 2 },
   { id: 'tool-3', name: 'Borneo Schematic', purchaseDate: '2026-02-01', purchaseCost: 2500, note: 'হার্ডওয়্যার সলিউশন', createdAt: 3 },
@@ -2907,22 +2907,22 @@ export const DEFAULT_TELECOM_TOOLS: TelecomToolItem[] = [
   { id: 'tool-6', name: 'সফটওয়্যার ও ফ্ল্যাশিং', purchaseDate: '2026-03-05', purchaseCost: 0, note: 'সাধারণ টুলস', createdAt: 6 },
 ];
 
-export function normalizeTelecomTools(saved?: TelecomToolItem[] | null): TelecomToolItem[] {
+export function normalizeDocumentComputerTools(saved?: DocumentComputerToolItem[] | null): DocumentComputerToolItem[] {
   if (!Array.isArray(saved) || saved.length === 0) {
-    return DEFAULT_TELECOM_TOOLS;
+    return DEFAULT_DOCUMENT_COMPUTER_TOOLS;
   }
   return saved;
 }
 
-export function addTelecomTool(
-  tools: TelecomToolItem[],
+export function addDocumentComputerTool(
+  tools: DocumentComputerToolItem[],
   input: {
     name: string;
     purchaseDate: string;
     purchaseCost: number;
     note?: string;
   }
-): { ok: boolean; updatedTools: TelecomToolItem[]; error?: string } {
+): { ok: boolean; updatedTools: DocumentComputerToolItem[]; error?: string } {
   const cleanName = (input.name || '').trim();
   if (!cleanName) {
     return { ok: false, updatedTools: tools, error: 'টুলসের নাম লিখুন।' };
@@ -2931,7 +2931,7 @@ export function addTelecomTool(
   if (exists) {
     return { ok: false, updatedTools: tools, error: `"${cleanName}" নামে টুলস ইতিমধ্যে রয়েছে।` };
   }
-  const newItem: TelecomToolItem = {
+  const newItem: DocumentComputerToolItem = {
     id: `tool-${Date.now()}`,
     name: cleanName,
     purchaseDate: input.purchaseDate || new Date().toISOString().split('T')[0],
@@ -2942,10 +2942,10 @@ export function addTelecomTool(
   return { ok: true, updatedTools: [newItem, ...tools] };
 }
 
-export function deleteTelecomTool(
-  tools: TelecomToolItem[],
+export function deleteDocumentComputerTool(
+  tools: DocumentComputerToolItem[],
   id: string
-): { ok: boolean; updatedTools: TelecomToolItem[]; error?: string } {
+): { ok: boolean; updatedTools: DocumentComputerToolItem[]; error?: string } {
   if (tools.length <= 1) {
     return { ok: false, updatedTools: tools, error: 'কমপক্ষে একটি টুলস থাকা আবশ্যক।' };
   }
@@ -2985,8 +2985,8 @@ export interface OverallToolsPerformance {
 }
 
 export function calculateToolPerformance(
-  tools: TelecomToolItem[],
-  transactions: TelecomTx[]
+  tools: DocumentComputerToolItem[],
+  transactions: DocumentComputerTx[]
 ): OverallToolsPerformance {
   const perTool: Record<string, ToolPerformanceStats> = {};
   let totalInvestment = 0;
@@ -3091,8 +3091,8 @@ export function calculateToolPerformance(
   };
 }
 
-export function resolveTelecomTxTitle(input: {
-  kind: TelecomTxKind;
+export function resolveDocumentComputerTxTitle(input: {
+  kind: DocumentComputerTxKind;
   serviceType?: string;
   commissionType?: string;
   toolName?: string;
@@ -3141,7 +3141,7 @@ export interface HouseholdExpenseSummary {
 }
 
 export function calculateHouseholdSummary(
-  transactions: TelecomTx[],
+  transactions: DocumentComputerTx[],
   todayStr: string
 ): HouseholdExpenseSummary {
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(todayStr)
@@ -3203,10 +3203,10 @@ export function calculateHouseholdSummary(
 }
 
 export function filterHouseholdTransactions(
-  transactions: TelecomTx[],
+  transactions: DocumentComputerTx[],
   searchQuery = '',
   categoryFilter = 'all'
-): TelecomTx[] {
+): DocumentComputerTx[] {
   const q = searchQuery.trim().toLowerCase();
   const cat = categoryFilter.trim();
 
@@ -3523,11 +3523,11 @@ export function previewBakiPaymentIncome(params: {
 }
 
 export function syncCustomerBakiIncomeTransactions(params: {
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   customer: BakiRecord;
   inventory?: InventoryItem[];
 }): {
-  updatedTransactions: TelecomTx[];
+  updatedTransactions: DocumentComputerTx[];
   generatedByEntryId: Record<string, BakiPaymentAllocationSummary>;
 } {
   const { transactions, customer, inventory = [] } = params;
@@ -3538,7 +3538,7 @@ export function syncCustomerBakiIncomeTransactions(params: {
     entryById.set(e.id, e);
   }
 
-  const generatedTxs: TelecomTx[] = [];
+  const generatedTxs: DocumentComputerTx[] = [];
   const generatedIds = new Set<string>();
 
   for (const entry of entries) {
@@ -3615,9 +3615,9 @@ export function syncCustomerBakiIncomeTransactions(params: {
 }
 
 export function removeCustomerBakiIncomeTransactions(
-  transactions: TelecomTx[],
+  transactions: DocumentComputerTx[],
   customerId: string
-): TelecomTx[] {
+): DocumentComputerTx[] {
   return transactions.filter((tx) => tx.bakiCustomerId !== customerId);
 }
 

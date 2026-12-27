@@ -1,5 +1,5 @@
 -- ============================================================================
--- Salma Food Corner, Personal Panel & Tanvir Telecom
+-- Salma Food Corner, Personal Panel & Document Computer
 -- Complete MySQL / MariaDB Database Schema (phpMyAdmin Import Ready)
 -- ============================================================================
 
@@ -125,9 +125,9 @@ CREATE TABLE IF NOT EXISTS `customers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 7. Tanvir Telecom (/telecom - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
+-- 7. Document Computer (/document-computer - ইনভেন্টরি, আয়-খরচ, টুলস, বাকি, লোন ও সঞ্চয়)
 -- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `telecom_inventory` (
+CREATE TABLE IF NOT EXISTS `document_computer_inventory` (
   `id` varchar(64) NOT NULL,
   `name` varchar(255) NOT NULL,
   `category` varchar(100) NOT NULL,
@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS `telecom_inventory` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `telecom_transactions` (
+CREATE TABLE IF NOT EXISTS `document_computer_transactions` (
   `id` varchar(64) NOT NULL,
   `kind` varchar(32) NOT NULL,
   `title` varchar(255) NOT NULL,
@@ -158,27 +158,29 @@ CREATE TABLE IF NOT EXISTS `telecom_transactions` (
   `created_at_ms` bigint(20) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_telecom_tx_date` (`entry_date`),
-  KEY `idx_telecom_tx_kind` (`kind`)
+  KEY `idx_dc_tx_date` (`entry_date`),
+  KEY `idx_dc_tx_kind` (`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `telecom_baki` (
+CREATE TABLE IF NOT EXISTS `document_computer_baki` (
   `id` varchar(64) NOT NULL,
   `customer_name` varchar(255) NOT NULL,
   `phone` varchar(32) DEFAULT NULL,
+  `address` varchar(255) DEFAULT NULL,
   `description` text,
   `total_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
   `paid_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
   `due_date` varchar(32) DEFAULT NULL,
   `entry_date` varchar(32) NOT NULL,
   `payments_json` longtext,
+  `entries_json` longtext,
   `created_at_ms` bigint(20) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_telecom_baki_phone` (`phone`)
+  KEY `idx_dc_baki_phone` (`phone`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `telecom_loans` (
+CREATE TABLE IF NOT EXISTS `document_computer_loans` (
   `id` varchar(64) NOT NULL,
   `lender_name` varchar(255) NOT NULL,
   `lender_type` varchar(64) NOT NULL,
@@ -194,7 +196,7 @@ CREATE TABLE IF NOT EXISTS `telecom_loans` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `telecom_savings_funds` (
+CREATE TABLE IF NOT EXISTS `document_computer_savings_funds` (
   `id` varchar(64) NOT NULL,
   `name` varchar(255) NOT NULL,
   `created_at_ms` bigint(20) DEFAULT NULL,
@@ -202,7 +204,7 @@ CREATE TABLE IF NOT EXISTS `telecom_savings_funds` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `telecom_savings` (
+CREATE TABLE IF NOT EXISTS `document_computer_savings` (
   `id` varchar(64) NOT NULL,
   `fund_id` varchar(64) DEFAULT NULL,
   `fund_name` varchar(255) NOT NULL,
@@ -213,7 +215,18 @@ CREATE TABLE IF NOT EXISTS `telecom_savings` (
   `created_at_ms` bigint(20) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_telecom_sav_date` (`entry_date`)
+  KEY `idx_dc_sav_date` (`entry_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `document_computer_losses` (
+  `id` varchar(64) NOT NULL,
+  `what_lost` varchar(255) NOT NULL,
+  `reason` text,
+  `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `entry_date` varchar(32) NOT NULL,
+  `created_at_ms` bigint(20) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------

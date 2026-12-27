@@ -14,18 +14,18 @@ import {
   HOUSEHOLD_CATEGORIES,
   calculateHouseholdSummary,
   filterHouseholdTransactions,
-  type TelecomTx,
-} from '../../utils/telecomLedger';
+  type DocumentComputerTx,
+} from '../../utils/documentComputerLedger';
 
 interface Props {
   todayStr: string;
-  transactions: TelecomTx[];
+  transactions: DocumentComputerTx[];
   onAddHousehold: () => void;
-  onEditHousehold: (tx: TelecomTx) => void;
+  onEditHousehold: (tx: DocumentComputerTx) => void;
   onDeleteHousehold: (id: string) => void;
 }
 
-export const TelecomHouseholdTab: React.FC<Props> = ({
+export const DocumentComputerHouseholdTab: React.FC<Props> = ({
   todayStr,
   transactions,
   onAddHousehold,
