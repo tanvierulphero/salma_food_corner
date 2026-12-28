@@ -4,11 +4,45 @@ require __DIR__ . '/bootstrap.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
-// Authenticate print agent via Bearer token in Authorization header
-$authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+// Ensure printer selection columns exist on pf_printer_agents
+try {
+    $chk1 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'printer_name'");
+    if ($chk1 && !$chk1->fetch()) {
+        $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `printer_name` VARCHAR(150) NULL AFTER `computer_name`");
+    }
+    $chk2 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'is_enabled'");
+    if ($chk2 && !$chk2->fetch()) {
+        $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `is_enabled` TINYINT NOT NULL DEFAULT 1 AFTER `printer_name`");
+    }
+    $chk3 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'available_printers'");
+    if ($chk3 && !$chk3->fetch()) {
+        $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `available_printers` TEXT NULL AFTER `is_enabled`");
+    }
+} catch (Throwable $e) {
+    // Ignore if ALTER privilege is restricted
+}
+
+// Authenticate print agent via Bearer token in Authorization header (Apache/LiteSpeed safe)
+$authCandidates = [
+    $_SERVER['HTTP_AUTHORIZATION'] ?? '',
+    $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
+];
+if (function_exists('getallheaders')) {
+    $hdrs = getallheaders();
+    if (is_array($hdrs)) {
+        foreach ($hdrs as $k => $v) {
+            if (strtolower((string)$k) === 'authorization') {
+                $authCandidates[] = (string)$v;
+            }
+        }
+    }
+}
 $token = '';
-if (preg_match('/Bearer\s+(\S+)/i', $authHeader, $matches)) {
-    $token = $matches[1];
+foreach ($authCandidates as $rawAuth) {
+    if (preg_match('/Bearer\s+(\S+)/i', (string)$rawAuth, $matches)) {
+        $token = $matches[1];
+        break;
+    }
 }
 
 if ($token === '') {
@@ -31,24 +65,81 @@ if (!$agent) {
 $shopId = (int)$agent['shop_id'];
 $action = $_GET['action'] ?? $_POST['action'] ?? 'poll';
 
-// Update agent last seen timestamp
-$stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW() WHERE id = ?');
-$stmt->execute([$agent['id']]);
+// Parse optional JSON body (used by print_agent.py to report PC name & installed printers)
+$jsonBody = [];
+$contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_contains($contentType, 'application/json')) {
+    $rawBody = file_get_contents('php://input');
+    $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+    if (is_array($decoded)) {
+        $jsonBody = $decoded;
+    }
+}
 
-if ((int)($agent['is_enabled'] ?? 1) === 0) {
-    echo json_encode([
-        'ok' => true,
-        'agent_id' => $agent['id'],
-        'shop_id' => $shopId,
-        'enabled' => false,
-        'printer_name' => $agent['printer_name'] ?? 'Default',
-        'jobs' => []
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
+$reportedComputer = trim((string)($jsonBody['computer_name'] ?? $_POST['computer_name'] ?? ''));
+$reportedPrintersRaw = $jsonBody['printers'] ?? $_POST['printers'] ?? null;
+if (is_string($reportedPrintersRaw)) {
+    $decodedPrinters = json_decode($reportedPrintersRaw, true);
+    $reportedPrintersRaw = is_array($decodedPrinters) ? $decodedPrinters : null;
+}
+
+$cleanPrinters = null;
+if (is_array($reportedPrintersRaw)) {
+    $seen = [];
+    $cleanPrinters = [];
+    foreach ($reportedPrintersRaw as $pName) {
+        if (!is_string($pName) && !is_numeric($pName)) {
+            continue;
+        }
+        $trimmed = mb_substr(trim((string)$pName), 0, 150);
+        if ($trimmed !== '' && !isset($seen[$trimmed])) {
+            $seen[$trimmed] = true;
+            $cleanPrinters[] = $trimmed;
+            if (count($cleanPrinters) >= 50) {
+                break;
+            }
+        }
+    }
+}
+
+// Update agent last seen timestamp (+ computer_name & available_printers when provided)
+try {
+    if ($cleanPrinters !== null && $reportedComputer !== '') {
+        $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW(), computer_name = ?, available_printers = ? WHERE id = ?');
+        $stmt->execute([mb_substr($reportedComputer, 0, 150), json_encode($cleanPrinters, JSON_UNESCAPED_UNICODE), $agent['id']]);
+    } elseif ($cleanPrinters !== null) {
+        $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW(), available_printers = ? WHERE id = ?');
+        $stmt->execute([json_encode($cleanPrinters, JSON_UNESCAPED_UNICODE), $agent['id']]);
+    } elseif ($reportedComputer !== '') {
+        $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW(), computer_name = ? WHERE id = ?');
+        $stmt->execute([mb_substr($reportedComputer, 0, 150), $agent['id']]);
+    } else {
+        $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW() WHERE id = ?');
+        $stmt->execute([$agent['id']]);
+    }
+} catch (Throwable $e) {
+    $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW() WHERE id = ?');
+    $stmt->execute([$agent['id']]);
 }
 
 if ($action === 'poll') {
     $printerName = (string)($agent['printer_name'] ?? 'Default');
+    if ($printerName === '') {
+        $printerName = 'Default';
+    }
+
+    if ((int)($agent['is_enabled'] ?? 1) === 0) {
+        echo json_encode([
+            'ok' => true,
+            'agent_id' => $agent['id'],
+            'shop_id' => $shopId,
+            'enabled' => false,
+            'printer_name' => $printerName,
+            'jobs' => []
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $stmt = $pdo->prepare('
         SELECT q.id as queue_id, q.priority, q.status,
                i.id as item_id, i.copies, i.paper_size, i.color_mode, i.sides, i.orientation,

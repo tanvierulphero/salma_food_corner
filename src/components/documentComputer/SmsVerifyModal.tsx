@@ -60,6 +60,9 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
   const [pendingPayments, setPendingPayments] = useState<PendingPaymentItem[]>([]);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
+  const [deletingLogId, setDeletingLogId] = useState<number | null>(null);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const [clearingAllLogs, setClearingAllLogs] = useState(false);
 
   const parsed = useMemo(() => {
     if (!smsText.trim()) return null;
@@ -337,6 +340,73 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
     }
   };
 
+  const handleDeleteSmsLog = async (logId: number) => {
+    setDeletingLogId(logId);
+    setResultMsg(null);
+    try {
+      const res = await fetch(WEBHOOK_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ action: 'delete_sms_log', log_id: logId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setResultMsg({
+          type: 'error',
+          text: data?.error || 'SMS লগটি মুছে ফেলা যায়নি।',
+        });
+        return;
+      }
+      setLogs((prev) => prev.filter((item) => item.id !== logId));
+      setResultMsg({
+        type: 'success',
+        text: data.message || 'SMS লগটি cPanel ডাটাবেজ থেকে মুছে ফেলা হয়েছে।',
+      });
+    } catch {
+      setResultMsg({
+        type: 'error',
+        text: 'সার্ভারে কানেক্ট করা যায়নি। লাইভে sms_verify.php আপডেট আছে কি না দেখুন।',
+      });
+    } finally {
+      setDeletingLogId(null);
+    }
+  };
+
+  const handleClearAllSmsLogs = async () => {
+    setClearingAllLogs(true);
+    setResultMsg(null);
+    try {
+      const res = await fetch(WEBHOOK_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ action: 'clear_sms_logs' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        setResultMsg({
+          type: 'error',
+          text: data?.error || 'SMS লগগুলো মুছে ফেলা যায়নি।',
+        });
+        return;
+      }
+      setLogs([]);
+      setConfirmClearLogs(false);
+      setResultMsg({
+        type: 'success',
+        text: data.message || 'সকল SMS লগ cPanel ডাটাবেজ থেকে মুছে ফেলা হয়েছে।',
+      });
+    } catch {
+      setResultMsg({
+        type: 'error',
+        text: 'সার্ভারে কানেক্ট করা যায়নি। লাইভে sms_verify.php আপডেট আছে কি না দেখুন।',
+      });
+    } finally {
+      setClearingAllLogs(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs">
       <div className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
@@ -575,9 +645,40 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
 
           {logs.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <p className="mb-1.5 text-xs font-bold text-slate-800">
-                সর্বশেষ SMS যাচাই লগ ({logs.length}টি)
-              </p>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-800">
+                  সর্বশেষ SMS যাচাই লগ ({logs.length}টি)
+                </p>
+                {confirmClearLogs ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleClearAllSmsLogs}
+                      disabled={clearingAllLogs}
+                      className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      {clearingAllLogs ? 'মুছছে...' : 'নিশ্চিত মুছুন'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearLogs(false)}
+                      disabled={clearingAllLogs}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      বাতিল
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearLogs(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>সব মুছুন</span>
+                  </button>
+                )}
+              </div>
               <div className="space-y-1.5">
                 {logs.slice(0, 6).map((l) => (
                   <div
@@ -592,15 +693,27 @@ export const SmsVerifyModal: React.FC<SmsVerifyModalProps> = ({ isOpen, onClose 
                         ৳{Number(l.amount).toFixed(0)}
                       </span>
                     </div>
-                    <span
-                      className={`font-bold ${
-                        l.status === 'matched' ? 'text-emerald-700' : 'text-amber-700'
-                      }`}
-                    >
-                      {l.status === 'matched'
-                        ? `যাচাই${l.order_number ? ` (${l.order_number})` : ''}`
-                        : 'অপেক্ষমাণ'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-bold ${
+                          l.status === 'matched' ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {l.status === 'matched'
+                          ? `যাচাই${l.order_number ? ` (${l.order_number})` : ''}`
+                          : 'অপেক্ষমাণ'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSmsLog(l.id)}
+                        disabled={deletingLogId === l.id}
+                        aria-label={`লগ ${l.trx_id} মুছুন`}
+                        title="cPanel থেকে মুছুন"
+                        className="rounded p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

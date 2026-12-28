@@ -185,6 +185,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'save_token') {
     exit;
 }
 
+// POST action=delete_sms_log: permanently delete a single SMS log row from cPanel pf_sms_logs
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'delete_sms_log') {
+    $logId = (int)($payload['log_id'] ?? 0);
+    if ($logId <= 0) {
+        http_response_code(422);
+        echo json_encode([
+            'ok' => false,
+            'error' => 'অবৈধ SMS লগ আইডি।',
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $delStmt = $pdo->prepare('DELETE FROM pf_sms_logs WHERE id = ? AND shop_id = ?');
+    $delStmt->execute([$logId, $shopId]);
+    echo json_encode([
+        'ok' => true,
+        'deleted' => $delStmt->rowCount() > 0,
+        'message' => 'পেমেন্ট SMS লগটি cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// POST action=clear_sms_logs: permanently delete all SMS logs for this shop from cPanel pf_sms_logs
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'clear_sms_logs') {
+    $delStmt = $pdo->prepare('DELETE FROM pf_sms_logs WHERE shop_id = ?');
+    $delStmt->execute([$shopId]);
+    $count = $delStmt->rowCount();
+    echo json_encode([
+        'ok' => true,
+        'deleted_count' => $count,
+        'message' => "সকল ({$count}টি) পেমেন্ট SMS লগ cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।",
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // GET: return saved-token metadata, recent SMS logs & pending payment orders
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $logsStmt = $pdo->prepare(

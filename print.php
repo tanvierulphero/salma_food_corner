@@ -10,6 +10,19 @@ require __DIR__ . '/sms_verify_lib.php';
 $shopId = (int)($config['app']['shop_id'] ?? 1);
 $storageRoot = rtrim((string)($config['app']['storage_path'] ?? ''), DIRECTORY_SEPARATOR);
 
+$shopName = trim((string)($config['app']['shop_name'] ?? ''));
+try {
+    $shopStmt = $pdo->prepare('SELECT name FROM pf_shops WHERE id = ?');
+    $shopStmt->execute([$shopId]);
+    $dbShopName = trim((string)($shopStmt->fetchColumn() ?: ''));
+    if ($dbShopName !== '') {
+        $shopName = $dbShopName;
+    }
+} catch (Throwable $e) {}
+if ($shopName === '') {
+    $shopName = 'ডকুমেন্ট কম্পিউটার';
+}
+
 /**
  * Resolve a stored relative file path safely inside storageRoot.
  * Returns the absolute real path if the file exists inside storageRoot, otherwise null.
@@ -131,6 +144,10 @@ function pf_ensure_printer_columns(PDO $pdo): void {
         if ($chk2 && !$chk2->fetch()) {
             $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `is_enabled` TINYINT NOT NULL DEFAULT 1 AFTER `printer_name`");
         }
+        $chk3 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'available_printers'");
+        if ($chk3 && !$chk3->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `available_printers` TEXT NULL AFTER `is_enabled`");
+        }
     } catch (Throwable $e) {}
 }
 
@@ -146,6 +163,7 @@ try {
          computer_name VARCHAR(150) NULL,
          printer_name VARCHAR(150) NULL,
          is_enabled TINYINT NOT NULL DEFAULT 1,
+         available_printers TEXT NULL,
          last_seen_at DATETIME NULL,
          status ENUM('active','revoked') NOT NULL DEFAULT 'active',
          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -423,8 +441,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $_SESSION['pf_flash'] = "সম্পন্ন/বাতিল অর্ডারের মোট {$deletedCount}টি ফাইল cPanel স্টোরেজ থেকে মুছে ফেলা হয়েছে।";
             }
         } elseif ($action === 'create_agent') {
-            $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
-            if ($agentName === '') $agentName = 'Shop PC Agent';
+            $agentName = trim((string)($_POST['agent_name'] ?? $shopName));
+            if ($agentName === '') $agentName = $shopName;
 
             $plainToken = 'pf_ag_' . bin2hex(random_bytes(16));
             $tokenHash = hash('sha256', $plainToken);
@@ -442,15 +460,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! যেকোনো সময় কপি করতে পারবেন।";
         } elseif ($action === 'update_agent_settings') {
             $agentId = (int)($_POST['agent_id'] ?? 0);
-            $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
-            if ($agentName === '') $agentName = 'Shop PC Agent';
+            $agentName = trim((string)($_POST['agent_name'] ?? $shopName));
+            if ($agentName === '') $agentName = $shopName;
             $printerName = trim((string)($_POST['printer_name'] ?? 'Default'));
+            if ($printerName === '__custom__') {
+                $customPrinter = trim((string)($_POST['custom_printer_name'] ?? ''));
+                $printerName = $customPrinter !== '' ? $customPrinter : 'Default';
+            }
+            if ($printerName === '') $printerName = 'Default';
+            $printerName = mb_substr($printerName, 0, 150);
             $isEnabled = isset($_POST['is_enabled']) ? 1 : 0;
 
             if ($agentId > 0) {
                 $stmt = $pdo->prepare('UPDATE pf_printer_agents SET agent_name = ?, printer_name = ?, is_enabled = ? WHERE id = ? AND shop_id = ?');
                 $stmt->execute([$agentName, $printerName, $isEnabled, $agentId, $shopId]);
-                $_SESSION['pf_flash'] = "প্রিন্টার এজেন্টের সেটিংস ও প্রিন্টার সফলভাবে আপডেট করা হয়েছে।";
+                $_SESSION['pf_flash'] = "প্রিন্টার এজেন্টের সেটিংস ও প্রিন্টার ({$printerName}) সফলভাবে আপডেট করা হয়েছে।";
             }
         } elseif ($action === 'revoke_agent') {
             $agentId = (int)($_POST['agent_id'] ?? 0);
@@ -546,6 +570,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $_SESSION['pf_flash_type'] = 'error';
                 }
                 $_SESSION['pf_flash'] = (string)($res['message'] ?? 'SMS যাচাই সম্পন্ন।');
+            }
+        } elseif ($action === 'delete_sms_log') {
+            $logId = (int)($_POST['log_id'] ?? 0);
+            if ($logId > 0) {
+                $stmt = $pdo->prepare('DELETE FROM pf_sms_logs WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$logId, $shopId]);
+                if ($stmt->rowCount() > 0) {
+                    $_SESSION['pf_flash'] = 'পেমেন্ট SMS লগটি cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।';
+                } else {
+                    $_SESSION['pf_flash_type'] = 'error';
+                    $_SESSION['pf_flash'] = 'SMS লগটি খুঁজে পাওয়া যায়নি।';
+                }
+            }
+        } elseif ($action === 'bulk_delete_sms_logs') {
+            $stmt = $pdo->prepare('DELETE FROM pf_sms_logs WHERE shop_id = ?');
+            $stmt->execute([$shopId]);
+            $deletedLogs = $stmt->rowCount();
+            if ($deletedLogs > 0) {
+                $_SESSION['pf_flash'] = "সকল ({$deletedLogs}টি) পেমেন্ট SMS লগ cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে।";
+            } else {
+                $_SESSION['pf_flash'] = 'মুছে ফেলার মতো কোনো পেমেন্ট SMS লগ নেই।';
             }
         }
     } catch (Throwable $e) {
@@ -685,10 +730,15 @@ unset($_SESSION['pf_new_sms_token']);
 // Fetch SMS tokens & latest incoming SMS logs safely
 $smsTokens = [];
 $smsLogs = [];
+$totalSmsLogsCount = 0;
 try {
     $stStmt = $pdo->prepare('SELECT * FROM pf_sms_tokens WHERE shop_id = ? ORDER BY created_at DESC');
     $stStmt->execute([$shopId]);
     $smsTokens = $stStmt->fetchAll();
+
+    $slCountStmt = $pdo->prepare('SELECT COUNT(*) FROM pf_sms_logs WHERE shop_id = ?');
+    $slCountStmt->execute([$shopId]);
+    $totalSmsLogsCount = (int)$slCountStmt->fetchColumn();
 
     $slStmt = $pdo->prepare(
         'SELECT l.*, o.order_number
@@ -696,7 +746,7 @@ try {
          LEFT JOIN pf_orders o ON o.id = l.matched_order_id
          WHERE l.shop_id = ?
          ORDER BY l.received_at DESC
-         LIMIT 10'
+         LIMIT 20'
     );
     $slStmt->execute([$shopId]);
     $smsLogs = $slStmt->fetchAll();
@@ -755,7 +805,7 @@ a:hover{text-decoration:underline}
 </head>
 <body>
 <header>
-  <h2>ডকুমেন্ট কম্পিউটার — প্রিন্ট অর্ডার ও অটো প্রিন্ট এজেন্ট</h2>
+  <h2><?= h($shopName) ?> — প্রিন্ট অর্ডার ও অটো প্রিন্ট এজেন্ট</h2>
   <div><a href="index.php" style="color:#fff">গ্রাহক পেজ</a></div>
 </header>
 <main>
@@ -801,9 +851,15 @@ a:hover{text-decoration:underline}
   <form action="print.php" method="post" style="display:flex;gap:10px;align-items:center;margin-top:12px;max-width:500px;flex-wrap:wrap">
     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
     <input type="hidden" name="action" value="create_agent">
-    <input type="text" name="agent_name" placeholder="এজেন্টের নাম (যেমন: Shop PC Printer)" value="Shop PC Agent" required style="flex:1;min-width:200px">
+    <input type="text" name="agent_name" placeholder="এজেন্টের নাম (যেমন: <?= h($shopName) ?>)" value="<?= h($shopName) ?>" required style="flex:1;min-width:200px">
     <button type="submit">নতুন এজেন্ট টোকেন তৈরি করুন</button>
   </form>
+
+  <div class="note" style="margin-top:12px;margin-bottom:0;font-size:12px;line-height:1.6">
+    <strong>কম্পিউটারে ইন্সটল করা প্রিন্টার যেভাবে সিলেক্ট করবেন:</strong>
+    ১) দোকানের পিসিতে আপডেট করা <code>print_agent.py</code> চালু করলেই পিসিতে ইন্সটল থাকা <strong>সব প্রিন্টারের নাম অটোমেটিক নিচের প্রিন্টার তালিকায় চলে আসবে</strong>।
+    ২) অথবা ড্রপডাউন থেকে <strong>"অন্য প্রিন্টারের নাম লিখুন..."</strong> বেছে নিয়ে Windows-এর <em>Settings → Printers &amp; scanners</em>-এ থাকা প্রিন্টারের হুবহু নাম লিখে <strong>সেটিংস ও প্রিন্টার সেভ</strong> চাপুন।
+  </div>
 
   <?php if (!empty($agents)): ?>
   <div style="overflow-x:auto">
@@ -822,26 +878,51 @@ a:hover{text-decoration:underline}
       <?php foreach ($agents as $ag):
         $agPlain = pf_decrypt_token($ag['token_enc'] ?? null, $tokenVaultKey);
         $agEnabled = (int)($ag['is_enabled'] ?? 1) === 1;
-        $agPrinter = (string)($ag['printer_name'] ?? 'Default');
+        $agPrinter = trim((string)($ag['printer_name'] ?? 'Default'));
+        if ($agPrinter === '') $agPrinter = 'Default';
+        $agDisplayName = trim((string)($ag['agent_name'] ?? ''));
+        if ($agDisplayName === '' || strcasecmp($agDisplayName, 'Shop PC Agent') === 0) {
+          $agDisplayName = $shopName;
+        }
+        $agComputer = trim((string)($ag['computer_name'] ?? ''));
+        $detectedPrinters = json_decode((string)($ag['available_printers'] ?? '[]'), true);
+        if (!is_array($detectedPrinters)) $detectedPrinters = [];
+        $detectedPrinters = array_values(array_unique(array_filter(array_map('trim', $detectedPrinters), static fn($v) => $v !== '')));
+        $hasDetected = count($detectedPrinters) > 0;
+        $knownOptions = array_merge(['Default'], $detectedPrinters);
       ?>
       <tr>
-        <td style="min-width:240px">
+        <td style="min-width:265px">
           <form action="print.php" method="post" style="display:flex;flex-direction:column;gap:6px">
             <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
             <input type="hidden" name="action" value="update_agent_settings">
             <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
-            <input type="text" name="agent_name" value="<?= h((string)$ag['agent_name']) ?>" placeholder="এজেন্টের নাম" required style="font-size:12px;padding:5px 8px">
-            <select name="printer_name" style="font-size:12px;padding:5px 8px" title="একাধিক প্রিন্টারের মধ্যে থেকে এই এজেন্টের জন্য প্রিন্টার সিলেক্ট করুন">
-              <option value="Default" <?= $agPrinter==='Default'?'selected':'' ?>>ডিফল্ট প্রিন্টার (Default)</option>
-              <option value="POS Thermal 58mm" <?= $agPrinter==='POS Thermal 58mm'?'selected':'' ?>>POS Thermal 58mm</option>
-              <option value="POS Thermal 80mm" <?= $agPrinter==='POS Thermal 80mm'?'selected':'' ?>>POS Thermal 80mm</option>
-              <option value="HP LaserJet 1020" <?= $agPrinter==='HP LaserJet 1020'?'selected':'' ?>>HP LaserJet 1020</option>
-              <option value="Canon G2010" <?= $agPrinter==='Canon G2010'?'selected':'' ?>>Canon G2010</option>
-              <option value="Epson L3110" <?= $agPrinter==='Epson L3110'?'selected':'' ?>>Epson L3110</option>
-              <?php if (!in_array($agPrinter, ['Default', 'POS Thermal 58mm', 'POS Thermal 80mm', 'HP LaserJet 1020', 'Canon G2010', 'Epson L3110'], true) && $agPrinter !== ''): ?>
-              <option value="<?= h($agPrinter) ?>" selected><?= h($agPrinter) ?></option>
+            <input type="text" name="agent_name" value="<?= h($agDisplayName) ?>" placeholder="<?= h($shopName) ?>" required style="font-size:12px;padding:5px 8px">
+            <?php if ($agComputer !== '' || $hasDetected): ?>
+              <div style="font-size:11px;color:#0f766e;background:#f0fdfa;border:1px solid #ccfbf1;border-radius:6px;padding:4px 7px">
+                <?= $agComputer !== '' ? 'পিসি: <strong>' . h($agComputer) . '</strong>' : 'পিসি যুক্ত' ?>
+                <?= $hasDetected ? ' · পিসিতে পাওয়া প্রিন্টার: <strong>' . count($detectedPrinters) . 'টি</strong>' : '' ?>
+              </div>
+            <?php else: ?>
+              <div style="font-size:11px;color:#64748b">
+                অটো প্রিন্টার তালিকা পেতে পিসিতে <code>print_agent.py</code> রান করুন (অথবা নিচে নিজে নাম লিখুন)
+              </div>
+            <?php endif; ?>
+            <select name="printer_name" class="js-printer-select" style="font-size:12px;padding:5px 8px" title="আপনার কম্পিউটারে ইন্সটল করা প্রিন্টার সিলেক্ট করুন">
+              <option value="Default" <?= $agPrinter==='Default'?'selected':'' ?>>উইন্ডোজ ডিফল্ট প্রিন্টার (Default)</option>
+              <?php if ($hasDetected): ?>
+                <optgroup label="কম্পিউটারে ইন্সটল থাকা প্রিন্টার">
+                  <?php foreach ($detectedPrinters as $dp): ?>
+                    <option value="<?= h($dp) ?>" <?= $agPrinter===$dp?'selected':'' ?>><?= h($dp) ?></option>
+                  <?php endforeach; ?>
+                </optgroup>
               <?php endif; ?>
+              <?php if (!in_array($agPrinter, $knownOptions, true)): ?>
+                <option value="<?= h($agPrinter) ?>" selected><?= h($agPrinter) ?> (কাস্টম)</option>
+              <?php endif; ?>
+              <option value="__custom__">+ অন্য প্রিন্টারের নাম লিখুন...</option>
             </select>
+            <input type="text" name="custom_printer_name" class="js-custom-printer-input" placeholder="Windows প্রিন্টারের হুবহু নাম (যেমন: Canon LBP2900)" style="display:none;font-size:12px;padding:5px 8px">
             <div style="display:flex;align-items:center;gap:6px;font-size:12px">
               <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
                 <input type="checkbox" name="is_enabled" value="1" <?= $agEnabled ? 'checked' : '' ?>>
@@ -1004,9 +1085,19 @@ a:hover{text-decoration:underline}
 
   <?php if (!empty($smsLogs)): ?>
   <div style="overflow-x:auto;margin-top:14px">
-    <h4 style="margin:0 0 4px;font-size:14px">সর্বশেষ প্রাপ্ত পেমেন্ট SMS লগ</h4>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h4 style="margin:0;font-size:14px">
+        সর্বশেষ প্রাপ্ত পেমেন্ট SMS লগ
+        <span class="badge-count"><?= $totalSmsLogsCount ?>টি</span>
+      </h4>
+      <form action="print.php" method="post" onsubmit="return confirm('সতর্কতা: সকল <?= $totalSmsLogsCount ?>টি পেমেন্ট SMS লগ cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান? পেমেন্ট হওয়া অর্ডারের কোনো ক্ষতি হবে না।')">
+        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+        <input type="hidden" name="action" value="bulk_delete_sms_logs">
+        <button type="submit" class="btn-danger btn-xs">সব SMS লগ মুছুন (<?= $totalSmsLogsCount ?>টি)</button>
+      </form>
+    </div>
     <table style="margin-top:6px;font-size:13px">
-      <thead><tr><th>মাধ্যম</th><th>TrxID</th><th>পরিমাণ</th><th>প্রেরক নম্বর</th><th>স্ট্যাটাস</th><th>সময়</th></tr></thead>
+      <thead><tr><th>মাধ্যম</th><th>TrxID</th><th>পরিমাণ</th><th>প্রেরক নম্বর</th><th>স্ট্যাটাস</th><th>সময়</th><th>অ্যাকশন</th></tr></thead>
       <tbody>
         <?php foreach ($smsLogs as $sl): ?>
         <tr>
@@ -1022,6 +1113,14 @@ a:hover{text-decoration:underline}
             <?php endif; ?>
           </td>
           <td style="font-size:12px;color:#64748b"><?= h((string)$sl['received_at']) ?></td>
+          <td>
+            <form action="print.php" method="post" onsubmit="return confirm('এই SMS লগটি (<?= h((string)$sl['trx_id']) ?>) cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান?')">
+              <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+              <input type="hidden" name="action" value="delete_sms_log">
+              <input type="hidden" name="log_id" value="<?= (int)$sl['id'] ?>">
+              <button type="submit" class="btn-danger btn-xs">ডিলিট</button>
+            </form>
+          </td>
         </tr>
         <?php endforeach; ?>
       </tbody>
@@ -1260,6 +1359,23 @@ a:hover{text-decoration:underline}
         codeEl.setAttribute('data-shown', '1');
         toggleBtn.textContent = 'লুকান';
       }
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    var sel = e.target.closest('.js-printer-select');
+    if (!sel) return;
+    var form = sel.closest('form');
+    var customInput = form ? form.querySelector('.js-custom-printer-input') : null;
+    if (!customInput) return;
+    if (sel.value === '__custom__') {
+      customInput.style.display = 'block';
+      customInput.required = true;
+      customInput.focus();
+    } else {
+      customInput.style.display = 'none';
+      customInput.required = false;
+      customInput.value = '';
     }
   });
 })();
