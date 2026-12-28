@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/sms_verify_lib.php';
 
 function pf_upload_redirect_error(string $message, int $code = 422): never {
     $_SESSION['pf_flash_type'] = 'error';
@@ -83,6 +84,15 @@ if (empty($_POST) && empty($_FILES) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 
 }
 
 verify_csrf();
+
+$uploadNonce = trim((string)($_POST['upload_nonce'] ?? ''));
+if (!isset($_SESSION['pf_used_upload_nonces']) || !is_array($_SESSION['pf_used_upload_nonces'])) {
+    $_SESSION['pf_used_upload_nonces'] = [];
+}
+if ($uploadNonce !== '' && isset($_SESSION['pf_used_upload_nonces'][$uploadNonce])) {
+    header('Location: index.php', true, 303);
+    exit;
+}
 
 $shopId = (int)$config['app']['shop_id'];
 $name = trim((string)($_POST['customer_name'] ?? ''));
@@ -201,7 +211,7 @@ try {
     $stmt = $pdo->prepare(
         'INSERT INTO pf_orders
          (shop_id, customer_id, order_number, customer_name, customer_phone, order_status, payment_status)
-         VALUES (?, ?, ?, ?, ?, "pending_payment", "unpaid")'
+         VALUES (?, ?, ?, ?, ?, "confirmed", "unpaid")'
     );
     $stmt->execute([$shopId, $customerId, $orderNo, $name, $phone]);
     $orderId = (int)$pdo->lastInsertId();
@@ -236,16 +246,28 @@ try {
 
     $pdo->commit();
 
+    if (pf_has_auto_print_enabled($pdo, $shopId)) {
+        pf_enqueue_order_items($pdo, $shopId, $orderId, true);
+    }
+
+    if ($uploadNonce !== '') {
+        $_SESSION['pf_used_upload_nonces'][$uploadNonce] = time();
+        if (count($_SESSION['pf_used_upload_nonces']) > 20) {
+            $_SESSION['pf_used_upload_nonces'] = array_slice($_SESSION['pf_used_upload_nonces'], -20, null, true);
+        }
+    }
+
     $fileCount = count($savedFiles);
     if ($fileCount > 1) {
-        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে ({$fileCount}টি ফাইল)। অর্ডার নম্বর: {$orderNo}। দোকান থেকে মূল্য নিশ্চিত করা হবে।";
+        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে ({$fileCount}টি ফাইল)। অর্ডার নম্বর: {$orderNo}। প্রিন্টের জন্য পাঠানো হয়েছে।";
     } else {
-        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে। অর্ডার নম্বর: {$orderNo}। দোকান থেকে মূল্য নিশ্চিত করা হবে।";
+        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে। অর্ডার নম্বর: {$orderNo}। প্রিন্টের জন্য পাঠানো হয়েছে।";
     }
     $_SESSION['pf_last_order'] = [
         'order_number' => $orderNo,
         'file_count' => $fileCount,
     ];
+    $_SESSION['pf_active_order'] = $orderNo;
     $_SESSION['pf_flash_type'] = 'success';
     header('Location: index.php', true, 303);
     exit;

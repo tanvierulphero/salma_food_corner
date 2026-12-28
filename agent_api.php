@@ -18,8 +18,39 @@ try {
     if ($chk3 && !$chk3->fetch()) {
         $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `available_printers` TEXT NULL AFTER `is_enabled`");
     }
+    $chk4 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'bw_printer_name'");
+    if ($chk4 && !$chk4->fetch()) {
+        $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `bw_printer_name` VARCHAR(150) NULL AFTER `available_printers`");
+    }
+    $chk5 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'color_printer_name'");
+    if ($chk5 && !$chk5->fetch()) {
+        $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `color_printer_name` VARCHAR(150) NULL AFTER `bw_printer_name`");
+    }
 } catch (Throwable $e) {
     // Ignore if ALTER privilege is restricted
+}
+
+function pf_agent_match_installed(array $printers, string $pattern): ?string {
+    foreach ($printers as $p) {
+        if (preg_match($pattern, (string)$p)) {
+            return (string)$p;
+        }
+    }
+    return null;
+}
+
+function pf_agent_resolve_printers(array $agent, array $availPrinters): array {
+    $bw = trim((string)($agent['bw_printer_name'] ?? ''));
+    if ($bw === '' || strcasecmp($bw, 'auto') === 0) {
+        $bw = pf_agent_match_installed($availPrinters, '/ir\s*2525|2525/i') ?? 'Canon iR2525';
+    }
+
+    $color = trim((string)($agent['color_printer_name'] ?? ''));
+    if ($color === '' || strcasecmp($color, 'auto') === 0) {
+        $color = pf_agent_match_installed($availPrinters, '/l\s*130/i') ?? 'L130';
+    }
+
+    return ['bw' => $bw, 'color' => $color];
 }
 
 // Authenticate print agent via Bearer token in Authorization header (Apache/LiteSpeed safe)
@@ -123,10 +154,14 @@ try {
 }
 
 if ($action === 'poll') {
-    $printerName = (string)($agent['printer_name'] ?? 'Default');
-    if ($printerName === '') {
-        $printerName = 'Default';
+    $availPrinters = $cleanPrinters;
+    if ($availPrinters === null) {
+        $decodedAvail = json_decode((string)($agent['available_printers'] ?? '[]'), true);
+        $availPrinters = is_array($decodedAvail) ? $decodedAvail : [];
     }
+    $resolvedPrinters = pf_agent_resolve_printers($agent, $availPrinters);
+    $bwPrinter = $resolvedPrinters['bw'];
+    $colorPrinter = $resolvedPrinters['color'];
 
     if ((int)($agent['is_enabled'] ?? 1) === 0) {
         echo json_encode([
@@ -134,17 +169,27 @@ if ($action === 'poll') {
             'agent_id' => $agent['id'],
             'shop_id' => $shopId,
             'enabled' => false,
-            'printer_name' => $printerName,
+            'printer_name' => $bwPrinter,
+            'bw_printer_name' => $bwPrinter,
+            'color_printer_name' => $colorPrinter,
             'jobs' => []
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
+    // Recover any stale claimed jobs older than 5 minutes (e.g. if print_agent.py restarted mid-job)
+    try {
+        $pdo->prepare(
+            'UPDATE pf_print_queue
+             SET status = "waiting", claimed_at = NULL
+             WHERE shop_id = ? AND status IN ("claimed","processing") AND claimed_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)'
+        )->execute([$shopId]);
+    } catch (Throwable $e) {}
+
     $stmt = $pdo->prepare('
         SELECT q.id as queue_id, q.priority, q.status,
                i.id as item_id, i.copies, i.paper_size, i.color_mode, i.sides, i.orientation,
-               d.id as doc_id, d.original_name, d.storage_path, d.mime_type,
-               ? as printer_name
+               d.id as doc_id, d.original_name, d.storage_path, d.mime_type
         FROM pf_print_queue q
         JOIN pf_order_items i ON i.id = q.order_item_id
         JOIN pf_documents d ON d.id = i.document_id
@@ -152,15 +197,23 @@ if ($action === 'poll') {
         ORDER BY q.priority ASC, q.created_at ASC
         LIMIT 10
     ');
-    $stmt->execute([$printerName, $shopId]);
+    $stmt->execute([$shopId]);
     $jobs = $stmt->fetchAll();
+
+    foreach ($jobs as &$job) {
+        $isColor = strtolower(trim((string)($job['color_mode'] ?? 'bw'))) === 'color';
+        $job['printer_name'] = $isColor ? $colorPrinter : $bwPrinter;
+    }
+    unset($job);
 
     echo json_encode([
         'ok' => true,
         'agent_id' => $agent['id'],
         'shop_id' => $shopId,
         'enabled' => true,
-        'printer_name' => $printerName,
+        'printer_name' => $bwPrinter,
+        'bw_printer_name' => $bwPrinter,
+        'color_printer_name' => $colorPrinter,
         'jobs' => $jobs
     ], JSON_UNESCAPED_UNICODE);
     exit;
@@ -176,8 +229,21 @@ if ($action === 'claim') {
 
     $stmt = $pdo->prepare('UPDATE pf_print_queue SET status = "claimed", claimed_at = NOW() WHERE id = ? AND shop_id = ? AND status = "waiting"');
     $stmt->execute([$queueId, $shopId]);
+    $claimed = $stmt->rowCount() > 0;
 
-    echo json_encode(['ok' => true, 'claimed' => $stmt->rowCount() > 0], JSON_UNESCAPED_UNICODE);
+    if ($claimed) {
+        try {
+            $pdo->prepare(
+                'UPDATE pf_orders o
+                 JOIN pf_order_items i ON i.order_id = o.id
+                 JOIN pf_print_queue q ON q.order_item_id = i.id
+                 SET o.order_status = "printing"
+                 WHERE q.id = ? AND o.shop_id = ? AND o.order_status NOT IN ("completed", "cancelled")'
+            )->execute([$queueId, $shopId]);
+        } catch (Throwable $e) {}
+    }
+
+    echo json_encode(['ok' => true, 'claimed' => $claimed], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -191,10 +257,52 @@ if ($action === 'complete') {
         exit;
     }
 
-    $stmt = $pdo->prepare('UPDATE pf_print_queue SET status = ? WHERE id = ? AND shop_id = ?');
-    $stmt->execute([$jobStatus, $queueId, $shopId]);
+    try {
+        if ($jobStatus === 'completed') {
+            $stmt = $pdo->prepare('UPDATE pf_print_queue SET status = ?, completed_at = NOW() WHERE id = ? AND shop_id = ?');
+        } else {
+            $stmt = $pdo->prepare('UPDATE pf_print_queue SET status = ? WHERE id = ? AND shop_id = ?');
+        }
+        $stmt->execute([$jobStatus, $queueId, $shopId]);
+    } catch (Throwable $e) {
+        $stmt = $pdo->prepare('UPDATE pf_print_queue SET status = ? WHERE id = ? AND shop_id = ?');
+        $stmt->execute([$jobStatus, $queueId, $shopId]);
+    }
+    $updated = $stmt->rowCount() > 0;
 
-    echo json_encode(['ok' => true, 'updated' => $stmt->rowCount() > 0], JSON_UNESCAPED_UNICODE);
+    if ($jobStatus === 'completed') {
+        try {
+            $ordStmt = $pdo->prepare(
+                'SELECT i.order_id
+                 FROM pf_print_queue q
+                 JOIN pf_order_items i ON i.id = q.order_item_id
+                 WHERE q.id = ? AND q.shop_id = ? LIMIT 1'
+            );
+            $ordStmt->execute([$queueId, $shopId]);
+            $orderId = (int)($ordStmt->fetchColumn() ?: 0);
+
+            if ($orderId > 0) {
+                $pendingStmt = $pdo->prepare(
+                    'SELECT COUNT(*)
+                     FROM pf_print_queue q
+                     JOIN pf_order_items i ON i.id = q.order_item_id
+                     WHERE i.order_id = ? AND q.shop_id = ? AND q.status IN ("waiting", "claimed", "processing", "failed")'
+                );
+                $pendingStmt->execute([$orderId, $shopId]);
+                $remaining = (int)$pendingStmt->fetchColumn();
+
+                if ($remaining === 0) {
+                    $pdo->prepare(
+                        'UPDATE pf_orders
+                         SET order_status = "completed"
+                         WHERE id = ? AND shop_id = ? AND order_status NOT IN ("cancelled")'
+                    )->execute([$orderId, $shopId]);
+                }
+            }
+        } catch (Throwable $e) {}
+    }
+
+    echo json_encode(['ok' => true, 'updated' => $updated], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

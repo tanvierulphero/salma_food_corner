@@ -11,12 +11,22 @@ $shopId = (int)($config['app']['shop_id'] ?? 1);
 $storageRoot = rtrim((string)($config['app']['storage_path'] ?? ''), DIRECTORY_SEPARATOR);
 
 $shopName = trim((string)($config['app']['shop_name'] ?? ''));
+if (strcasecmp($shopName, 'My Print Shop') === 0) {
+    $shopName = '';
+}
 try {
     $shopStmt = $pdo->prepare('SELECT name FROM pf_shops WHERE id = ?');
     $shopStmt->execute([$shopId]);
     $dbShopName = trim((string)($shopStmt->fetchColumn() ?: ''));
-    if ($dbShopName !== '') {
+    if ($dbShopName !== '' && strcasecmp($dbShopName, 'My Print Shop') !== 0) {
         $shopName = $dbShopName;
+    } elseif (strcasecmp($dbShopName, 'My Print Shop') === 0 || $dbShopName === '') {
+        $defaultShopName = $shopName !== '' ? $shopName : 'ডকুমেন্ট কম্পিউটার';
+        try {
+            $updShop = $pdo->prepare('UPDATE pf_shops SET name = ? WHERE id = ? AND (name = "" OR name = "My Print Shop")');
+            $updShop->execute([$defaultShopName, $shopId]);
+        } catch (Throwable $e2) {}
+        $shopName = $defaultShopName;
     }
 } catch (Throwable $e) {}
 if ($shopName === '') {
@@ -148,7 +158,55 @@ function pf_ensure_printer_columns(PDO $pdo): void {
         if ($chk3 && !$chk3->fetch()) {
             $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `available_printers` TEXT NULL AFTER `is_enabled`");
         }
+        $chk4 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'bw_printer_name'");
+        if ($chk4 && !$chk4->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `bw_printer_name` VARCHAR(150) NULL AFTER `available_printers`");
+        }
+        $chk5 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'color_printer_name'");
+        if ($chk5 && !$chk5->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `color_printer_name` VARCHAR(150) NULL AFTER `bw_printer_name`");
+        }
+        $chk6 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'queue_trigger'");
+        if ($chk6 && !$chk6->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `queue_trigger` VARCHAR(20) NOT NULL DEFAULT 'paid_only' AFTER `color_printer_name`");
+        }
     } catch (Throwable $e) {}
+}
+
+function pf_match_installed_printer(array $printers, string $pattern): ?string {
+    foreach ($printers as $p) {
+        if (preg_match($pattern, (string)$p)) {
+            return (string)$p;
+        }
+    }
+    return null;
+}
+
+function pf_resolve_agent_printers(array $ag): array {
+    $detected = json_decode((string)($ag['available_printers'] ?? '[]'), true);
+    if (!is_array($detected)) {
+        $detected = [];
+    }
+    $detected = array_values(array_unique(array_filter(array_map('trim', $detected), static fn($v) => $v !== '')));
+
+    $autoBw = pf_match_installed_printer($detected, '/ir\s*2525|2525/i') ?? 'Canon iR2525';
+    $autoColor = pf_match_installed_printer($detected, '/l\s*130/i') ?? 'L130';
+
+    $rawBw = trim((string)($ag['bw_printer_name'] ?? ''));
+    $rawColor = trim((string)($ag['color_printer_name'] ?? ''));
+
+    $bwResolved = ($rawBw === '' || strcasecmp($rawBw, 'auto') === 0) ? $autoBw : $rawBw;
+    $colorResolved = ($rawColor === '' || strcasecmp($rawColor, 'auto') === 0) ? $autoColor : $rawColor;
+
+    return [
+        'detected' => $detected,
+        'auto_bw' => $autoBw,
+        'auto_color' => $autoColor,
+        'raw_bw' => ($rawBw === '' ? 'auto' : $rawBw),
+        'raw_color' => ($rawColor === '' ? 'auto' : $rawColor),
+        'bw' => $bwResolved,
+        'color' => $colorResolved,
+    ];
 }
 
 // Ensure pf_printer_agents table exists automatically to prevent 500 errors
@@ -164,6 +222,8 @@ try {
          printer_name VARCHAR(150) NULL,
          is_enabled TINYINT NOT NULL DEFAULT 1,
          available_printers TEXT NULL,
+         bw_printer_name VARCHAR(150) NULL,
+         color_printer_name VARCHAR(150) NULL,
          last_seen_at DATETIME NULL,
          status ENUM('active','revoked') NOT NULL DEFAULT 'active',
          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -185,79 +245,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
         if ($action === 'update_status') {
             $orderId = (int)($_POST['order_id'] ?? 0);
-            $orderStatus = trim((string)($_POST['order_status'] ?? 'pending_payment'));
-            $paymentStatus = trim((string)($_POST['payment_status'] ?? 'unpaid'));
+            $orderStatus = trim((string)($_POST['order_status'] ?? 'confirmed'));
 
             $allowedOrderStatuses = ['pending_payment', 'confirmed', 'queued', 'printing', 'completed', 'cancelled'];
-            $allowedPaymentStatuses = ['unpaid', 'pending', 'partial', 'paid', 'refunded', 'failed'];
 
-            if ($orderId > 0 && in_array($orderStatus, $allowedOrderStatuses, true) && in_array($paymentStatus, $allowedPaymentStatuses, true)) {
-                $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = ?, payment_status = ? WHERE id = ? AND shop_id = ?');
-                $stmt->execute([$orderStatus, $paymentStatus, $orderId, $shopId]);
+            if ($orderId > 0 && in_array($orderStatus, $allowedOrderStatuses, true)) {
+                $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = ? WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$orderStatus, $orderId, $shopId]);
 
-                // Keep pf_payments.status in sync so both print.php and pay.php reflect the updated payment status
-                try {
-                    if ($paymentStatus === 'paid') {
-                        $pStmt = $pdo->prepare(
-                            'UPDATE pf_payments
-                             SET status = "verified", verified_at = COALESCE(verified_at, NOW())
-                             WHERE order_id = ? AND shop_id = ? AND status IN ("pending", "initiated", "failed")'
-                        );
-                        $pStmt->execute([$orderId, $shopId]);
-                    } elseif ($paymentStatus === 'pending' || $paymentStatus === 'unpaid') {
-                        $pStmt = $pdo->prepare(
-                            'UPDATE pf_payments
-                             SET status = "pending", verified_at = NULL
-                             WHERE order_id = ? AND shop_id = ? AND status = "verified"'
-                        );
-                        $pStmt->execute([$orderId, $shopId]);
-                    } elseif ($paymentStatus === 'refunded' || $paymentStatus === 'failed') {
-                        $pStmt = $pdo->prepare(
-                            'UPDATE pf_payments
-                             SET status = ?
-                             WHERE order_id = ? AND shop_id = ?'
-                        );
-                        $pStmt->execute([$paymentStatus, $orderId, $shopId]);
-                    }
-                } catch (Throwable $e) {
-                    // Ignore ENUM differences on legacy pf_payments schemas
+                $autoEnqueued = 0;
+                $shouldEnqueue = ($orderStatus === 'queued')
+                    || (pf_has_auto_print_enabled($pdo, $shopId)
+                        && $orderStatus === 'confirmed');
+                if ($shouldEnqueue) {
+                    $autoEnqueued = pf_enqueue_order_items($pdo, $shopId, $orderId, true);
                 }
 
-                $_SESSION['pf_flash'] = "অর্ডার #{$orderId} সফলভাবে আপডেট করা হয়েছে।";
+                if ($autoEnqueued > 0) {
+                    $_SESSION['pf_flash'] = "অর্ডার #{$orderId} আপডেট হয়েছে এবং {$autoEnqueued}টি ফাইল প্রিন্ট কিউ-তে পাঠানো হয়েছে।";
+                } else {
+                    $_SESSION['pf_flash'] = "অর্ডার #{$orderId} সফলভাবে আপডেট করা হয়েছে।";
+                }
             }
         } elseif ($action === 'enqueue_print') {
             $orderId = (int)($_POST['order_id'] ?? 0);
-            $stmt = $pdo->prepare(
-                'SELECT i.id, d.status AS doc_status
-                 FROM pf_order_items i
-                 JOIN pf_orders o ON o.id = i.order_id
-                 JOIN pf_documents d ON d.id = i.document_id
-                 WHERE i.order_id = ? AND o.shop_id = ?'
-            );
-            $stmt->execute([$orderId, $shopId]);
-            $items = $stmt->fetchAll();
-
-            $queuedCount = 0;
-            foreach ($items as $item) {
-                if (($item['doc_status'] ?? '') !== 'active') {
-                    continue;
-                }
-                $chk = $pdo->prepare('SELECT id FROM pf_print_queue WHERE order_item_id = ? AND status IN ("waiting","claimed","processing")');
-                $chk->execute([$item['id']]);
-                if (!$chk->fetch()) {
-                    $ins = $pdo->prepare('INSERT INTO pf_print_queue (shop_id, order_item_id, priority, status) VALUES (?, ?, 100, "waiting")');
-                    $ins->execute([$shopId, $item['id']]);
-                }
-                $queuedCount++;
-            }
+            $queuedCount = pf_enqueue_order_items($pdo, $shopId, $orderId, false);
 
             if ($queuedCount > 0) {
-                $stmt = $pdo->prepare('UPDATE pf_orders SET order_status = "queued" WHERE id = ? AND shop_id = ?');
-                $stmt->execute([$orderId, $shopId]);
-                $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট সারিতে (Queue) পাঠানো হয়েছে।";
+                if (!pf_has_auto_print_enabled($pdo, $shopId)) {
+                    $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট কিউ-তে পাঠানো হয়েছে, তবে আপনার এজেন্টে 'অটো প্রিন্ট অন' বন্ধ আছে—উপরে চেকবক্সে টিক দিয়ে সেভ করুন।";
+                } else {
+                    $_SESSION['pf_flash'] = "অর্ডার #{$orderId} প্রিন্ট কিউ-তে পাঠানো হয়েছে ({$queuedCount}টি ফাইল)। পিসিতে print_agent.py চালু থাকলে কয়েক সেকেন্ডেই প্রিন্ট হবে।";
+                }
             } else {
-                $_SESSION['pf_flash_type'] = 'error';
-                $_SESSION['pf_flash'] = "এই অর্ডারের ফাইলটি মুছে ফেলা হয়েছে, তাই প্রিন্ট কিউ-তে পাঠানো যায়নি।";
+                // Check if items are already waiting in queue vs deleted
+                $chkActive = $pdo->prepare(
+                    'SELECT COUNT(*) FROM pf_order_items i
+                     JOIN pf_orders o ON o.id = i.order_id
+                     JOIN pf_documents d ON d.id = i.document_id
+                     WHERE i.order_id = ? AND o.shop_id = ? AND d.status = "active"'
+                );
+                $chkActive->execute([$orderId, $shopId]);
+                if ((int)$chkActive->fetchColumn() > 0) {
+                    $_SESSION['pf_flash'] = "অর্ডার #{$orderId} ইতিমধ্যেই প্রিন্ট কিউ-তে অপেক্ষমাণ আছে।";
+                } else {
+                    $_SESSION['pf_flash_type'] = 'error';
+                    $_SESSION['pf_flash'] = "এই অর্ডারের ফাইলটি মুছে ফেলা হয়েছে, তাই প্রিন্ট কিউ-তে পাঠানো যায়নি।";
+                }
             }
         } elseif ($action === 'delete_file') {
             $docId = (int)($_POST['doc_id'] ?? 0);
@@ -440,6 +474,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             } else {
                 $_SESSION['pf_flash'] = "সম্পন্ন/বাতিল অর্ডারের মোট {$deletedCount}টি ফাইল cPanel স্টোরেজ থেকে মুছে ফেলা হয়েছে।";
             }
+        } elseif ($action === 'update_shop_name') {
+            $newShopName = trim((string)($_POST['shop_name'] ?? ''));
+            if ($newShopName === '') {
+                $_SESSION['pf_flash_type'] = 'error';
+                $_SESSION['pf_flash'] = 'দোকানের নাম খালি হতে পারে না।';
+            } else {
+                $newShopName = mb_substr($newShopName, 0, 120);
+                $stmt = $pdo->prepare('UPDATE pf_shops SET name = ? WHERE id = ?');
+                $stmt->execute([$newShopName, $shopId]);
+                $_SESSION['pf_flash'] = 'দোকানের নাম "' . $newShopName . '" হিসেবে আপডেট করা হয়েছে।';
+            }
         } elseif ($action === 'create_agent') {
             $agentName = trim((string)($_POST['agent_name'] ?? $shopName));
             if ($agentName === '') $agentName = $shopName;
@@ -462,19 +507,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $agentId = (int)($_POST['agent_id'] ?? 0);
             $agentName = trim((string)($_POST['agent_name'] ?? $shopName));
             if ($agentName === '') $agentName = $shopName;
-            $printerName = trim((string)($_POST['printer_name'] ?? 'Default'));
-            if ($printerName === '__custom__') {
-                $customPrinter = trim((string)($_POST['custom_printer_name'] ?? ''));
-                $printerName = $customPrinter !== '' ? $customPrinter : 'Default';
+
+            $bwPrinter = trim((string)($_POST['bw_printer_name'] ?? 'auto'));
+            if ($bwPrinter === '__custom__') {
+                $customBw = trim((string)($_POST['custom_bw_printer_name'] ?? ''));
+                $bwPrinter = $customBw !== '' ? $customBw : 'auto';
             }
-            if ($printerName === '') $printerName = 'Default';
-            $printerName = mb_substr($printerName, 0, 150);
+            if ($bwPrinter === '') $bwPrinter = 'auto';
+            $bwPrinter = mb_substr($bwPrinter, 0, 150);
+
+            $colorPrinter = trim((string)($_POST['color_printer_name'] ?? 'auto'));
+            if ($colorPrinter === '__custom__') {
+                $customColor = trim((string)($_POST['custom_color_printer_name'] ?? ''));
+                $colorPrinter = $customColor !== '' ? $customColor : 'auto';
+            }
+            if ($colorPrinter === '') $colorPrinter = 'auto';
+            $colorPrinter = mb_substr($colorPrinter, 0, 150);
+
             $isEnabled = isset($_POST['is_enabled']) ? 1 : 0;
 
             if ($agentId > 0) {
-                $stmt = $pdo->prepare('UPDATE pf_printer_agents SET agent_name = ?, printer_name = ?, is_enabled = ? WHERE id = ? AND shop_id = ?');
-                $stmt->execute([$agentName, $printerName, $isEnabled, $agentId, $shopId]);
-                $_SESSION['pf_flash'] = "প্রিন্টার এজেন্টের সেটিংস ও প্রিন্টার ({$printerName}) সফলভাবে আপডেট করা হয়েছে।";
+                $stmt = $pdo->prepare('UPDATE pf_printer_agents SET agent_name = ?, printer_name = ?, bw_printer_name = ?, color_printer_name = ?, is_enabled = ? WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$agentName, $bwPrinter, $bwPrinter, $colorPrinter, $isEnabled, $agentId, $shopId]);
+
+                $autoSyncedOrders = 0;
+                if ($isEnabled === 1) {
+                    $qStmt = $pdo->prepare(
+                        'SELECT id FROM pf_orders
+                         WHERE shop_id = ?
+                           AND order_status IN ("queued", "confirmed")'
+                    );
+                    $qStmt->execute([$shopId]);
+                    foreach ($qStmt->fetchAll() as $qOrd) {
+                        if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true) > 0) {
+                            $autoSyncedOrders++;
+                        }
+                    }
+                }
+
+                $enabledText = $isEnabled === 1 ? 'অটো প্রিন্ট অন' : 'অটো প্রিন্ট অফ';
+                $extraSync = $autoSyncedOrders > 0 ? " এবং {$autoSyncedOrders}টি অপেক্ষমাণ অর্ডার প্রিন্ট কিউ-তে যোগ হয়েছে" : '';
+                $_SESSION['pf_flash'] = "সেটিংস সেভ হয়েছে ({$enabledText} · সাদাকালো: {$bwPrinter}, রঙিন: {$colorPrinter}){$extraSync}।";
+            }
+        } elseif ($action === 'quick_toggle_autoprint') {
+            $targetEnabled = ((int)($_POST['target_enabled'] ?? 1) === 1) ? 1 : 0;
+            $stmt = $pdo->prepare('UPDATE pf_printer_agents SET is_enabled = ? WHERE shop_id = ? AND status = "active"');
+            $stmt->execute([$targetEnabled, $shopId]);
+
+            $autoSyncedOrders = 0;
+            if ($targetEnabled === 1) {
+                $qStmt = $pdo->prepare(
+                    'SELECT id FROM pf_orders
+                     WHERE shop_id = ?
+                       AND order_status IN ("queued", "confirmed")'
+                );
+                $qStmt->execute([$shopId]);
+                foreach ($qStmt->fetchAll() as $qOrd) {
+                    if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true) > 0) {
+                        $autoSyncedOrders++;
+                    }
+                }
+            }
+            if ($targetEnabled === 1) {
+                $extraSync = $autoSyncedOrders > 0 ? " ({$autoSyncedOrders}টি অর্ডার প্রিন্ট কিউ-তে পাঠানো হয়েছে)" : '';
+                $_SESSION['pf_flash'] = "অটো প্রিন্ট চালু (ON) করা হয়েছে{$extraSync}।";
+            } else {
+                $_SESSION['pf_flash'] = 'অটো প্রিন্ট বন্ধ (OFF) করা হয়েছে।';
             }
         } elseif ($action === 'revoke_agent') {
             $agentId = (int)($_POST['agent_id'] ?? 0);
@@ -605,10 +703,324 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     exit;
 }
 
-// Handle secure file download
-if (isset($_GET['download_doc'])) {
+function pf_render_configured_agent_py(PDO $pdo, int $agId, int $shopId, string $tokenVaultKey): ?string {
+    $agStmt = $pdo->prepare('SELECT id, agent_name, token_enc, status FROM pf_printer_agents WHERE id = ? AND shop_id = ?');
+    $agStmt->execute([$agId, $shopId]);
+    $agRow = $agStmt->fetch();
+    $agPlain = $agRow ? pf_decrypt_token($agRow['token_enc'] ?? null, $tokenVaultKey) : null;
+    $agentTplPath = __DIR__ . '/print_agent.py';
+
+    if (!$agRow || ($agRow['status'] ?? '') !== 'active' || $agPlain === null || !is_file($agentTplPath)) {
+        return null;
+    }
+
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localmarket247.top');
+    $dirPath = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/print/print.php'))), '/');
+    $apiUrl = $scheme . '://' . $host . ($dirPath !== '' ? $dirPath : '') . '/agent_api.php';
+
+    $pyContent = (string)file_get_contents($agentTplPath);
+    $pyContent = preg_replace(
+        '/^SERVER_API_URL\s*=\s*"[^"]*"/m',
+        'SERVER_API_URL = "' . str_replace('"', '\"', $apiUrl) . '"',
+        $pyContent,
+        1
+    ) ?? $pyContent;
+    $pyContent = preg_replace(
+        '/^AGENT_TOKEN\s*=\s*"[^"]*"[^\r\n]*/m',
+        'AGENT_TOKEN = "' . str_replace('"', '\"', $agPlain) . '"  # Auto-configured from print.php',
+        $pyContent,
+        1
+    ) ?? $pyContent;
+
+    return $pyContent;
+}
+
+function pf_build_windows_installer_bat(string $pyContent): string {
+    $runLoopBat = implode("\r\n", [
+        '@echo off',
+        'cd /d "%~dp0"',
+        ':loop',
+        'set "PY_EXE="',
+        'for /f "delims=" %%I in (\'py -3 -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if not defined PY_EXE for /f "delims=" %%I in (\'python -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if not defined PY_EXE for /f "delims=" %%I in (\'python3 -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if not defined PY_EXE (',
+        '  for /d %%D in ("%LOCALAPPDATA%\\Programs\\Python\\Python3*") do (',
+        '    if not defined PY_EXE if exist "%%~fD\\python.exe" set "PY_EXE=%%~fD\\python.exe"',
+        '  )',
+        ')',
+        'if not defined PY_EXE (',
+        '  for /d %%D in ("%ProgramFiles%\\Python3*") do (',
+        '    if not defined PY_EXE if exist "%%~fD\\python.exe" set "PY_EXE=%%~fD\\python.exe"',
+        '  )',
+        ')',
+        'if defined PY_EXE (',
+        '  "%PY_EXE%" -u "%~dp0print_agent.py"',
+        '  if errorlevel 42 if not errorlevel 43 exit /b 0',
+        ') else (',
+        '  echo [%DATE% %TIME%] ERROR: Python 3 not found.>>"%~dp0agent.log"',
+        ')',
+        'timeout /t 5 /nobreak >nul',
+        'goto loop',
+        '',
+    ]);
+
+    $startSilentVbs = implode("\r\n", [
+        'Set fso = CreateObject("Scripting.FileSystemObject")',
+        'Set shell = CreateObject("WScript.Shell")',
+        'dir = fso.GetParentFolderName(WScript.ScriptFullName)',
+        'shell.CurrentDirectory = dir',
+        'shell.Run Chr(34) & dir & "\\Run_Agent_Loop.bat" & Chr(34), 0, False',
+        '',
+    ]);
+
+    $viewLogBat = implode("\r\n", [
+        '@echo off',
+        'title PrintFlow Auto-Print Agent - Live Status & Log',
+        'cd /d "%~dp0"',
+        'set "LOG_PATH=%~dp0agent.log"',
+        'echo PrintFlow Auto-Print Agent Log (%LOG_PATH%)',
+        'echo Press Ctrl+C or close this window anytime (the agent keeps running in background).',
+        'echo ================================================================================',
+        'if not exist "%LOG_PATH%" (',
+        '  echo Waiting for agent log to be created...',
+        '  timeout /t 2 /nobreak >nul',
+        ')',
+        'if exist "%LOG_PATH%" (',
+        '  powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:LOG_PATH -Encoding UTF8 -Tail 30 -Wait"',
+        ') else (',
+        '  echo agent.log not found yet. Try launching "Start PrintFlow Agent" from Start Menu.',
+        '  pause',
+        ')',
+        '',
+    ]);
+
+    $uninstallBat = implode("\r\n", [
+        '@echo off',
+        'title Uninstall PrintFlow Auto-Print Agent',
+        'echo Stopping PrintFlow Auto-Print Agent and removing startup entry...',
+        'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PrintFlowAutoPrint" /f >nul 2>nul',
+        'del /q "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\PrintFlow*" >nul 2>nul',
+        'rmdir /s /q "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\PrintFlow Agent" >nul 2>nul',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*PrintFlowAgent*\' -or $_.CommandLine -like \'*print_agent.py*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul',
+        'timeout /t 1 /nobreak >nul',
+        'echo.',
+        'echo PrintFlow Auto-Print Agent has been uninstalled successfully.',
+        'cd /d "%TEMP%"',
+        'start "" /b cmd /c "ping -n 2 127.0.0.1 >nul & rmdir /s /q "%LOCALAPPDATA%\\PrintFlowAgent""',
+        'timeout /t 2 /nobreak >nul',
+        'exit /b 0',
+        '',
+    ]);
+
+    $payloads = [
+        'print_agent.py' => $pyContent,
+        'Run_Agent_Loop.bat' => $runLoopBat,
+        'Start_Silent.vbs' => $startSilentVbs,
+        'View_Live_Log.bat' => $viewLogBat,
+        'Uninstall_PrintFlow_Agent.bat' => $uninstallBat,
+    ];
+
+    $batLines = [
+        '@echo off',
+        'title PrintFlow Auto-Print Agent Installer',
+        'color 0A',
+        'setlocal',
+        '',
+        'set "INSTALL_DIR=%LOCALAPPDATA%\\PrintFlowAgent"',
+        'set "SM_DIR=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\PrintFlow Agent"',
+        'set "SELF=%~f0"',
+        '',
+        'echo ========================================================',
+        'echo   PrintFlow Auto-Print Agent - 1-Click Windows Installer',
+        'echo ========================================================',
+        'echo.',
+        'echo Install folder: %INSTALL_DIR%',
+        'echo.',
+        '',
+        'echo [1/6] Stopping any running PrintFlow agent...',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*PrintFlowAgent*\' -or $_.CommandLine -like \'*print_agent.py*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul',
+        'timeout /t 1 /nobreak >nul',
+        '',
+        'echo [2/6] Preparing installation directory...',
+        'if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"',
+        'if not exist "%INSTALL_DIR%\\print_temp" mkdir "%INSTALL_DIR%\\print_temp"',
+        '',
+        'echo [3/6] Checking Python 3 installation...',
+        'call :find_python',
+        'if not defined PY_EXE (',
+        '  echo Python 3 was not detected. Trying automatic install via winget...',
+        '  where winget >nul 2>nul',
+        '  if not errorlevel 1 (',
+        '    winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements --silent',
+        '    call :find_python',
+        '  )',
+        ')',
+        'if not defined PY_EXE (',
+        '  echo.',
+        '  echo ERROR: Python 3 is required but could not be installed automatically.',
+        '  echo Please install Python 3 from https://www.python.org/downloads/ ^(check "Add Python to PATH"^)',
+        '  echo and run this installer again.',
+        '  echo.',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        'echo Found Python: %PY_EXE%',
+        '',
+        'echo [4/6] Checking silent PDF print engine ^(SumatraPDF^)...',
+        'set "PDF_FOUND="',
+        'if exist "%LOCALAPPDATA%\\SumatraPDF\\SumatraPDF.exe" set "PDF_FOUND=1"',
+        'if exist "%ProgramFiles%\\SumatraPDF\\SumatraPDF.exe" set "PDF_FOUND=1"',
+        'if exist "%ProgramFiles(x86)%\\SumatraPDF\\SumatraPDF.exe" set "PDF_FOUND=1"',
+        'if exist "%INSTALL_DIR%\\SumatraPDF.exe" set "PDF_FOUND=1"',
+        'if not defined PDF_FOUND (',
+        '  where winget >nul 2>nul',
+        '  if not errorlevel 1 (',
+        '    echo Installing SumatraPDF for 100%% silent PDF auto-printing...',
+        '    winget install -e --id SumatraPDF.SumatraPDF --scope user --accept-package-agreements --accept-source-agreements --silent >nul 2>nul',
+        '  )',
+        ')',
+        '',
+        'echo [5/6] Installing configured agent files...',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:SELF; foreach ($name in @(\'print_agent.py\',\'Run_Agent_Loop.bat\',\'Start_Silent.vbs\',\'View_Live_Log.bat\',\'Uninstall_PrintFlow_Agent.bat\')) { $s = [Array]::IndexOf($lines, (\':: ===PF_B64_START:\' + $name + \'===\')) + 1; $e = [Array]::IndexOf($lines, (\':: ===PF_B64_END:\' + $name + \'===\')) - 1; if ($s -le 0 -or $e -lt $s) { exit 2 }; $b64 = ($lines[$s..$e] -join \'\').Trim(); [IO.File]::WriteAllBytes((Join-Path $env:INSTALL_DIR $name), [Convert]::FromBase64String($b64)) }"',
+        'if errorlevel 1 (',
+        '  echo ERROR: Failed to extract PrintFlow agent files!',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        '',
+        'echo [6/6] Enabling Windows auto-start on boot and starting agent now...',
+        'del /q "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\PrintFlow*" >nul 2>nul',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-ItemProperty -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\' -Name \'PrintFlowAutoPrint\' -Value (\'wscript.exe \' + [char]34 + (Join-Path $env:INSTALL_DIR \'Start_Silent.vbs\') + [char]34)" >nul 2>nul',
+        'if errorlevel 1 (',
+        '  set "FALLBACK_LNK=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\PrintFlowAutoPrint.lnk"',
+        '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut($env:FALLBACK_LNK); $s.TargetPath = \'wscript.exe\'; $s.Arguments = [char]34 + (Join-Path $env:INSTALL_DIR \'Start_Silent.vbs\') + [char]34; $s.WorkingDirectory = $env:INSTALL_DIR; $s.Save()"',
+        ')',
+        'if not exist "%SM_DIR%" mkdir "%SM_DIR%"',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $d = $env:INSTALL_DIR; $sm = $env:SM_DIR; $s1 = $ws.CreateShortcut((Join-Path $sm \'Start PrintFlow Agent.lnk\')); $s1.TargetPath = \'wscript.exe\'; $s1.Arguments = [char]34 + (Join-Path $d \'Start_Silent.vbs\') + [char]34; $s1.WorkingDirectory = $d; $s1.Save(); $s2 = $ws.CreateShortcut((Join-Path $sm \'View PrintFlow Agent Log.lnk\')); $s2.TargetPath = (Join-Path $d \'View_Live_Log.bat\'); $s2.WorkingDirectory = $d; $s2.Save(); $s3 = $ws.CreateShortcut((Join-Path $sm \'Uninstall PrintFlow Agent.lnk\')); $s3.TargetPath = (Join-Path $d \'Uninstall_PrintFlow_Agent.bat\'); $s3.WorkingDirectory = $d; $s3.Save()" >nul 2>nul',
+        '',
+        'wscript.exe "%INSTALL_DIR%\\Start_Silent.vbs"',
+        'timeout /t 3 /nobreak >nul',
+        'if exist "%INSTALL_DIR%\\agent.log" (',
+        '  echo.',
+        '  echo --- Latest Agent Log ---',
+        '  set "LOG_FILE=%INSTALL_DIR%\\agent.log"',
+        '  powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath $env:LOG_FILE -Encoding UTF8 -Tail 6"',
+        '  echo ------------------------',
+        ')',
+        'echo.',
+        'echo SUCCESS! PrintFlow Auto-Print Agent is installed and running in the background.',
+        'echo It will now start AUTOMATICALLY every time Windows boots up.',
+        'echo Start Menu shortcuts created under: Start Menu ^> PrintFlow Agent',
+        'echo.',
+        'pause',
+        'exit /b 0',
+        '',
+        ':find_python',
+        'set "PY_EXE="',
+        'for /f "delims=" %%I in (\'py -3 -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if defined PY_EXE goto :eof',
+        'for /f "delims=" %%I in (\'python -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if defined PY_EXE goto :eof',
+        'for /f "delims=" %%I in (\'python3 -c "import sys; print(sys.executable)" 2^>nul\') do if not defined PY_EXE set "PY_EXE=%%I"',
+        'if defined PY_EXE goto :eof',
+        'for /d %%D in ("%LOCALAPPDATA%\\Programs\\Python\\Python3*") do (',
+        '  if not defined PY_EXE if exist "%%~fD\\python.exe" set "PY_EXE=%%~fD\\python.exe"',
+        ')',
+        'if defined PY_EXE goto :eof',
+        'for /d %%D in ("%ProgramFiles%\\Python3*") do (',
+        '  if not defined PY_EXE if exist "%%~fD\\python.exe" set "PY_EXE=%%~fD\\python.exe"',
+        ')',
+        'goto :eof',
+        '',
+    ];
+
+    $out = implode("\r\n", $batLines) . "\r\n";
+    foreach ($payloads as $fileName => $rawContent) {
+        $b64Wrapped = trim(chunk_split(base64_encode($rawContent), 76, "\r\n"));
+        $out .= ":: ===PF_B64_START:{$fileName}===\r\n{$b64Wrapped}\r\n:: ===PF_B64_END:{$fileName}===\r\n";
+    }
+    return $out;
+}
+
+// Handle pre-configured print_agent.py, 1-click Windows Auto-Start Installer & portable .bat launcher downloads
+if (isset($_GET['download_agent_installer'])) {
     try {
-        $docId = (int)$_GET['download_doc'];
+        $agId = (int)$_GET['download_agent_installer'];
+        $pyContent = pf_render_configured_agent_py($pdo, $agId, $shopId, $tokenVaultKey);
+        if ($pyContent !== null) {
+            $installerBat = pf_build_windows_installer_bat($pyContent);
+            header('Content-Type: application/octet-stream');
+            header('Content-Disposition: attachment; filename="Install_PrintFlow_Agent.bat"');
+            header('Cache-Control: no-store');
+            header('Content-Length: ' . strlen($installerBat));
+            echo $installerBat;
+            exit;
+        }
+    } catch (Throwable $e) {}
+    http_response_code(404);
+    exit('ইন্সটলার ফাইল তৈরি করা যায়নি।');
+}
+
+if (isset($_GET['download_agent_py'])) {
+    try {
+        $agId = (int)$_GET['download_agent_py'];
+        $pyContent = pf_render_configured_agent_py($pdo, $agId, $shopId, $tokenVaultKey);
+        if ($pyContent !== null) {
+            header('Content-Type: text/x-python; charset=utf-8');
+            header('Content-Disposition: attachment; filename="print_agent.py"');
+            header('Cache-Control: no-store');
+            header('Content-Length: ' . strlen($pyContent));
+            echo $pyContent;
+            exit;
+        }
+    } catch (Throwable $e) {}
+    http_response_code(404);
+    exit('এজেন্ট কনফিগারেশন তৈরি করা যায়নি।');
+}
+
+if (isset($_GET['download_agent_bat'])) {
+    try {
+        $agId = (int)$_GET['download_agent_bat'];
+        $agStmt = $pdo->prepare('SELECT id, agent_name, status FROM pf_printer_agents WHERE id = ? AND shop_id = ?');
+        $agStmt->execute([$agId, $shopId]);
+        $agRow = $agStmt->fetch();
+        if ($agRow && ($agRow['status'] ?? '') === 'active') {
+            $bat = "@echo off\r\n"
+                 . "title PrintFlow Auto Print Agent\r\n"
+                 . "cd /d \"%~dp0\"\r\n"
+                 . "if not exist \"print_agent.py\" (\r\n"
+                 . "  echo ERROR: print_agent.py not found in this folder!\r\n"
+                 . "  echo Please download both print_agent.py and Start_Auto_Print.bat into the SAME folder.\r\n"
+                 . "  pause\r\n"
+                 . "  exit /b 1\r\n"
+                 . ")\r\n"
+                 . ":loop\r\n"
+                 . "where py >nul 2>nul && (py -3 \"%~dp0print_agent.py\") || (where python >nul 2>nul && (python \"%~dp0print_agent.py\") || (python3 \"%~dp0print_agent.py\"))\r\n"
+                 . "if errorlevel 1 (\r\n"
+                 . "  echo Python not found or agent stopped. Retrying in 5 seconds...\r\n"
+                 . "  timeout /t 5 /nobreak >nul\r\n"
+                 . ")\r\n"
+                 . "goto loop\r\n";
+
+            header('Content-Type: application/octet-stream');
+            header('Content-Disposition: attachment; filename="Start_Auto_Print.bat"');
+            header('Cache-Control: no-store');
+            header('Content-Length: ' . strlen($bat));
+            echo $bat;
+            exit;
+        }
+    } catch (Throwable $e) {}
+    http_response_code(404);
+    exit('লঞ্চার ফাইল পাওয়া যায়নি।');
+}
+
+// Handle inline file view (for 1-click browser direct printing) or download
+if (isset($_GET['download_doc']) || isset($_GET['view_doc'])) {
+    $isInlineView = isset($_GET['view_doc']);
+    try {
+        $docId = (int)($isInlineView ? $_GET['view_doc'] : $_GET['download_doc']);
         $stmt = $pdo->prepare('SELECT id, original_name, storage_path, mime_type, status FROM pf_documents WHERE id = ? AND shop_id = ?');
         $stmt->execute([$docId, $shopId]);
         $doc = $stmt->fetch();
@@ -617,9 +1029,12 @@ if (isset($_GET['download_doc'])) {
             $realFile = pf_resolve_storage_file($storageRoot, (string)($doc['storage_path'] ?? ''));
             if ($realFile !== null) {
                 $safeName = str_replace(['"', "\r", "\n"], '_', basename((string)$doc['original_name']));
-                header('Content-Description: File Transfer');
+                $disp = $isInlineView ? 'inline' : 'attachment';
+                if (!$isInlineView) {
+                    header('Content-Description: File Transfer');
+                }
                 header('Content-Type: ' . ($doc['mime_type'] ?: 'application/octet-stream'));
-                header('Content-Disposition: attachment; filename="' . $safeName . '"');
+                header('Content-Disposition: ' . $disp . '; filename="' . $safeName . '"');
                 header('Expires: 0');
                 header('Cache-Control: must-revalidate');
                 header('Pragma: public');
@@ -655,7 +1070,8 @@ try {
         $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
         $itemsStmt = $pdo->prepare("
             SELECT i.order_id, i.id AS item_id, i.copies, i.paper_size, i.color_mode, i.sides,
-                   d.original_name, d.file_size, d.id AS doc_id, d.storage_path, d.status AS doc_status
+                   d.original_name, d.file_size, d.id AS doc_id, d.storage_path, d.status AS doc_status,
+                   (SELECT q.status FROM pf_print_queue q WHERE q.order_item_id = i.id ORDER BY q.id DESC LIMIT 1) AS queue_status
             FROM pf_order_items i
             LEFT JOIN pf_documents d ON d.id = i.document_id
             WHERE i.order_id IN ($placeholders)
@@ -708,6 +1124,11 @@ try {
 $agents = [];
 $activeAgentsCount = 0;
 $revokedAgentsCount = 0;
+$autoPrintEnabledAgentsCount = 0;
+$onlineAgentsCount = 0;
+$waitingQueueCount = 0;
+$orderDefaultBwPrinter = 'Canon iR2525';
+$orderDefaultColorPrinter = 'L130';
 try {
     $agentsStmt = $pdo->prepare('SELECT * FROM pf_printer_agents WHERE shop_id = ? ORDER BY created_at DESC');
     $agentsStmt->execute([$shopId]);
@@ -715,10 +1136,24 @@ try {
     foreach ($agents as $agItem) {
         if (($agItem['status'] ?? '') === 'active') {
             $activeAgentsCount++;
+            if ((int)($agItem['is_enabled'] ?? 1) === 1) {
+                $autoPrintEnabledAgentsCount++;
+            }
+            if (!empty($agItem['last_seen_at']) && strtotime((string)$agItem['last_seen_at']) >= (time() - 90)) {
+                $onlineAgentsCount++;
+            }
+            if ($activeAgentsCount === 1) {
+                $resPrinters = pf_resolve_agent_printers($agItem);
+                $orderDefaultBwPrinter = $resPrinters['bw'];
+                $orderDefaultColorPrinter = $resPrinters['color'];
+            }
         } else {
             $revokedAgentsCount++;
         }
     }
+    $wqStmt = $pdo->prepare('SELECT COUNT(*) FROM pf_print_queue WHERE shop_id = ? AND status IN ("waiting","claimed","processing")');
+    $wqStmt->execute([$shopId]);
+    $waitingQueueCount = (int)$wqStmt->fetchColumn();
 } catch (Throwable $e) {}
 
 $newPlainToken = $_SESSION['pf_new_plain_token'] ?? '';
@@ -761,7 +1196,7 @@ unset($_SESSION['pf_flash'], $_SESSION['pf_flash_type']);
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>প্রিন্ট অর্ডার, পেমেন্ট ও এজেন্ট ড্যাশবোর্ড</title>
+<title>প্রিন্ট অর্ডার ও এজেন্ট ড্যাশবোর্ড</title>
 <style>
 *{box-sizing:border-box}body{font-family:system-ui,"Noto Sans Bengali",sans-serif;background:#f4f6f8;margin:0;color:#17202a}
 header{background:#146c43;color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -806,7 +1241,15 @@ a:hover{text-decoration:underline}
 <body>
 <header>
   <h2><?= h($shopName) ?> — প্রিন্ট অর্ডার ও অটো প্রিন্ট এজেন্ট</h2>
-  <div><a href="index.php" style="color:#fff">গ্রাহক পেজ</a></div>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <form action="print.php" method="post" style="display:flex;align-items:center;gap:6px">
+      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+      <input type="hidden" name="action" value="update_shop_name">
+      <input type="text" name="shop_name" value="<?= h($shopName) ?>" placeholder="দোকানের নাম" required style="padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid #a7f3d0;background:#fff;color:#111;width:170px">
+      <button type="submit" style="padding:5px 10px;font-size:12px;background:#0f5132;border:1px solid #a7f3d0;border-radius:6px">নাম সেভ</button>
+    </form>
+    <a href="index.php" style="color:#fff">গ্রাহক পেজ</a>
+  </div>
 </header>
 <main>
 
@@ -856,10 +1299,33 @@ a:hover{text-decoration:underline}
   </form>
 
   <div class="note" style="margin-top:12px;margin-bottom:0;font-size:12px;line-height:1.6">
-    <strong>কম্পিউটারে ইন্সটল করা প্রিন্টার যেভাবে সিলেক্ট করবেন:</strong>
-    ১) দোকানের পিসিতে আপডেট করা <code>print_agent.py</code> চালু করলেই পিসিতে ইন্সটল থাকা <strong>সব প্রিন্টারের নাম অটোমেটিক নিচের প্রিন্টার তালিকায় চলে আসবে</strong>।
-    ২) অথবা ড্রপডাউন থেকে <strong>"অন্য প্রিন্টারের নাম লিখুন..."</strong> বেছে নিয়ে Windows-এর <em>Settings → Printers &amp; scanners</em>-এ থাকা প্রিন্টারের হুবহু নাম লিখে <strong>সেটিংস ও প্রিন্টার সেভ</strong> চাপুন।
+    <strong>১-ক্লিক অটো-স্টার্ট ইন্সটলার:</strong>
+    টোকেনের নিচ থেকে <strong>Install_PrintFlow_Agent.bat</strong> ডাউনলোড করে একবার ডাবল-ক্লিক করুন — কোনো কোড এডিট বা <code>pip install</code> ছাড়াই এজেন্ট ইন্সটল হয়ে যাবে এবং <strong>কম্পিউটার চালু হলেই ব্যাকগ্রাউন্ডে অটোমেটিক চালু হবে</strong>!
   </div>
+
+  <?php if ($activeAgentsCount > 0 && $autoPrintEnabledAgentsCount === 0): ?>
+  <div class="note note-error" style="margin-top:10px;margin-bottom:0;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <div>
+      <strong>অটো প্রিন্ট বন্ধ (OFF) আছে!</strong> চালু থাকলে অর্ডার হওয়ার সাথে সাথেই প্রিন্ট হবে।
+    </div>
+    <form action="print.php" method="post" style="margin:0">
+      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+      <input type="hidden" name="action" value="quick_toggle_autoprint">
+      <input type="hidden" name="target_enabled" value="1">
+      <button type="submit" style="background:#146c43;padding:7px 14px;font-size:13px">১-ক্লিকে অটো প্রিন্ট চালু করুন (ON)</button>
+    </form>
+  </div>
+  <?php elseif ($activeAgentsCount > 0 && $onlineAgentsCount === 0): ?>
+  <div class="note note-error" style="margin-top:10px;margin-bottom:0;font-size:13px">
+    <strong>দোকানের পিসির প্রিন্ট এজেন্ট (print_agent.py) এই মুহূর্তে কানেক্টেড নয়!</strong> নিচের তালিকা থেকে <code>Install_PrintFlow_Agent.bat</code> ইন্সটলার ডাউনলোড করে একবার চালু করুন।
+  </div>
+  <?php endif; ?>
+
+  <?php if ($waitingQueueCount > 0): ?>
+  <div class="note" style="margin-top:10px;margin-bottom:0;font-size:12px;background:#ecfdf5;border-color:#a7f3d0;color:#065f46">
+    বর্তমানে প্রিন্ট কিউ-তে <strong><?= $waitingQueueCount ?>টি ফাইল</strong> প্রিন্ট হওয়ার অপেক্ষায় আছে।
+  </div>
+  <?php endif; ?>
 
   <?php if (!empty($agents)): ?>
   <div style="overflow-x:auto">
@@ -878,22 +1344,21 @@ a:hover{text-decoration:underline}
       <?php foreach ($agents as $ag):
         $agPlain = pf_decrypt_token($ag['token_enc'] ?? null, $tokenVaultKey);
         $agEnabled = (int)($ag['is_enabled'] ?? 1) === 1;
-        $agPrinter = trim((string)($ag['printer_name'] ?? 'Default'));
-        if ($agPrinter === '') $agPrinter = 'Default';
         $agDisplayName = trim((string)($ag['agent_name'] ?? ''));
-        if ($agDisplayName === '' || strcasecmp($agDisplayName, 'Shop PC Agent') === 0) {
+        if ($agDisplayName === '' || strcasecmp($agDisplayName, 'Shop PC Agent') === 0 || strcasecmp($agDisplayName, 'My Print Shop') === 0) {
           $agDisplayName = $shopName;
         }
         $agComputer = trim((string)($ag['computer_name'] ?? ''));
-        $detectedPrinters = json_decode((string)($ag['available_printers'] ?? '[]'), true);
-        if (!is_array($detectedPrinters)) $detectedPrinters = [];
-        $detectedPrinters = array_values(array_unique(array_filter(array_map('trim', $detectedPrinters), static fn($v) => $v !== '')));
+        $prInfo = pf_resolve_agent_printers($ag);
+        $detectedPrinters = $prInfo['detected'];
         $hasDetected = count($detectedPrinters) > 0;
-        $knownOptions = array_merge(['Default'], $detectedPrinters);
+        $knownOptions = array_merge(['auto', 'Default'], $detectedPrinters);
+        $rawBw = $prInfo['raw_bw'];
+        $rawColor = $prInfo['raw_color'];
       ?>
       <tr>
-        <td style="min-width:265px">
-          <form action="print.php" method="post" style="display:flex;flex-direction:column;gap:6px">
+        <td style="min-width:290px">
+          <form action="print.php" method="post" style="display:flex;flex-direction:column;gap:7px">
             <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
             <input type="hidden" name="action" value="update_agent_settings">
             <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
@@ -905,24 +1370,50 @@ a:hover{text-decoration:underline}
               </div>
             <?php else: ?>
               <div style="font-size:11px;color:#64748b">
-                অটো প্রিন্টার তালিকা পেতে পিসিতে <code>print_agent.py</code> রান করুন (অথবা নিচে নিজে নাম লিখুন)
+                অটো প্রিন্টার তালিকা পেতে পিসিতে <code>print_agent.py</code> রান করুন
               </div>
             <?php endif; ?>
-            <select name="printer_name" class="js-printer-select" style="font-size:12px;padding:5px 8px" title="আপনার কম্পিউটারে ইন্সটল করা প্রিন্টার সিলেক্ট করুন">
-              <option value="Default" <?= $agPrinter==='Default'?'selected':'' ?>>উইন্ডোজ ডিফল্ট প্রিন্টার (Default)</option>
-              <?php if ($hasDetected): ?>
-                <optgroup label="কম্পিউটারে ইন্সটল থাকা প্রিন্টার">
-                  <?php foreach ($detectedPrinters as $dp): ?>
-                    <option value="<?= h($dp) ?>" <?= $agPrinter===$dp?'selected':'' ?>><?= h($dp) ?></option>
-                  <?php endforeach; ?>
-                </optgroup>
-              <?php endif; ?>
-              <?php if (!in_array($agPrinter, $knownOptions, true)): ?>
-                <option value="<?= h($agPrinter) ?>" selected><?= h($agPrinter) ?> (কাস্টম)</option>
-              <?php endif; ?>
-              <option value="__custom__">+ অন্য প্রিন্টারের নাম লিখুন...</option>
-            </select>
-            <input type="text" name="custom_printer_name" class="js-custom-printer-input" placeholder="Windows প্রিন্টারের হুবহু নাম (যেমন: Canon LBP2900)" style="display:none;font-size:12px;padding:5px 8px">
+
+            <div class="printer-field-group" style="display:flex;flex-direction:column;gap:4px">
+              <label style="font-size:11px;font-weight:700;color:#334155">সাদাকালো (B&amp;W) অর্ডারের প্রিন্টার:</label>
+              <select name="bw_printer_name" class="js-printer-select" style="font-size:12px;padding:5px 8px">
+                <option value="auto" <?= strcasecmp($rawBw, 'auto')===0?'selected':'' ?>>অটো: <?= h($prInfo['auto_bw']) ?></option>
+                <option value="Default" <?= $rawBw==='Default'?'selected':'' ?>>উইন্ডোজ ডিফল্ট প্রিন্টার (Default)</option>
+                <?php if ($hasDetected): ?>
+                  <optgroup label="কম্পিউটারে ইন্সটল থাকা প্রিন্টার">
+                    <?php foreach ($detectedPrinters as $dp): ?>
+                      <option value="<?= h($dp) ?>" <?= $rawBw===$dp?'selected':'' ?>><?= h($dp) ?></option>
+                    <?php endforeach; ?>
+                  </optgroup>
+                <?php endif; ?>
+                <?php if (!in_array($rawBw, $knownOptions, true)): ?>
+                  <option value="<?= h($rawBw) ?>" selected><?= h($rawBw) ?> (কাস্টম)</option>
+                <?php endif; ?>
+                <option value="__custom__">+ অন্য প্রিন্টারের নাম লিখুন...</option>
+              </select>
+              <input type="text" name="custom_bw_printer_name" class="js-custom-printer-input" placeholder="সাদাকালো প্রিন্টারের হুবহু নাম (যেমন: Canon iR2525)" style="display:none;font-size:12px;padding:5px 8px">
+            </div>
+
+            <div class="printer-field-group" style="display:flex;flex-direction:column;gap:4px">
+              <label style="font-size:11px;font-weight:700;color:#0369a1">রঙিন (Color) অর্ডারের প্রিন্টার:</label>
+              <select name="color_printer_name" class="js-printer-select" style="font-size:12px;padding:5px 8px">
+                <option value="auto" <?= strcasecmp($rawColor, 'auto')===0?'selected':'' ?>>অটো: <?= h($prInfo['auto_color']) ?></option>
+                <option value="Default" <?= $rawColor==='Default'?'selected':'' ?>>উইন্ডোজ ডিফল্ট প্রিন্টার (Default)</option>
+                <?php if ($hasDetected): ?>
+                  <optgroup label="কম্পিউটারে ইন্সটল থাকা প্রিন্টার">
+                    <?php foreach ($detectedPrinters as $dp): ?>
+                      <option value="<?= h($dp) ?>" <?= $rawColor===$dp?'selected':'' ?>><?= h($dp) ?></option>
+                    <?php endforeach; ?>
+                  </optgroup>
+                <?php endif; ?>
+                <?php if (!in_array($rawColor, $knownOptions, true)): ?>
+                  <option value="<?= h($rawColor) ?>" selected><?= h($rawColor) ?> (কাস্টম)</option>
+                <?php endif; ?>
+                <option value="__custom__">+ অন্য প্রিন্টারের নাম লিখুন...</option>
+              </select>
+              <input type="text" name="custom_color_printer_name" class="js-custom-printer-input" placeholder="রঙিন প্রিন্টারের হুবহু নাম (যেমন: EPSON L130 Series)" style="display:none;font-size:12px;padding:5px 8px">
+            </div>
+
             <div style="display:flex;align-items:center;gap:6px;font-size:12px">
               <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
                 <input type="checkbox" name="is_enabled" value="1" <?= $agEnabled ? 'checked' : '' ?>>
@@ -939,6 +1430,13 @@ a:hover{text-decoration:underline}
               <button type="button" class="btn-view btn-xs js-toggle-token">দেখুন</button>
               <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="<?= h($agPlain) ?>">কপি করুন</button>
             </div>
+            <?php if (($ag['status'] ?? '') === 'active'): ?>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px">
+                <a href="print.php?download_agent_installer=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#0369a1;color:#fff;text-decoration:none">⬇ উইন্ডোজ ইন্সটলার (অটো-স্টার্ট)</a>
+                <a href="print.php?download_agent_py=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#146c43;color:#fff;text-decoration:none">⬇ print_agent.py</a>
+                <a href="print.php?download_agent_bat=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#0f766e;color:#fff;text-decoration:none">▶ Start_Auto_Print.bat</a>
+              </div>
+            <?php endif; ?>
           <?php else: ?>
             <span style="font-size:11px;color:#94a3b8">পুরাতন টোকেন — কপি করতে নতুন ১টি তৈরি করুন</span>
           <?php endif; ?>
@@ -978,162 +1476,11 @@ a:hover{text-decoration:underline}
   <?php endif; ?>
 </div>
 
-<!-- Auto SMS Payment Verification Card -->
+<!-- Orders Management Card -->
 <div class="card">
   <div class="card-head">
     <div>
-      <h3 style="margin:0 0 4px">অটো SMS পেমেন্ট ভেরিফিকেশন (বিকাশ / নগদ / রকেট)</h3>
-      <p style="margin:0;color:#64748b;font-size:13px">মোবাইলে আসা টাকা রিসিভের SMS স্বয়ংক্রিয়ভাবে অথবা <strong>document-computer.html</strong> থেকে পেস্ট করে পেমেন্ট যাচাই করুন—TrxID মিললে অর্ডার নিজে থেকেই <strong>Paid</strong> ও <strong>Confirmed</strong> হয়ে যাবে।</p>
-    </div>
-    <span class="stats-pill">Webhook: <code>sms_verify.php</code></span>
-  </div>
-
-  <?php if ($newSmsToken !== ''): ?>
-  <div class="alert-token" style="margin-top:12px">
-    <strong>নতুন SMS ভেরিফিকেশন টোকেন তৈরি হয়েছে!</strong><br>
-    এই টোকেনটি আপনার Android SMS Forwarder অ্যাপে বা <strong>document-computer.html</strong>-এর <strong>SMS যাচাই</strong> প্যানেলে বসান। <em>(নিচের তালিকা থেকেও যেকোনো সময় কপি করতে পারবেন।)</em>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
-      <code style="flex:1;min-width:220px;background:#fff;padding:10px;border-radius:6px;font-size:14px;color:#111;user-select:all;word-break:break-all"><?= h($newSmsToken) ?></code>
-      <button type="button" class="btn-copy js-copy-btn" data-copy="<?= h($newSmsToken) ?>">কপি করুন</button>
-    </div>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-top:8px">
-      <span>Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></span>
-      <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="https://localmarket247.top/print/sms_verify.php">URL কপি</button>
-    </div>
-  </div>
-  <?php endif; ?>
-
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:14px">
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px">
-      <h4 style="margin:0 0 8px;font-size:14px">১. দ্রুত SMS পেস্ট করে যাচাই করুন</h4>
-      <form action="print.php" method="post">
-        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-        <input type="hidden" name="action" value="manual_sms_verify">
-        <input type="text" name="sms_sender" placeholder="প্রেরক (ঐচ্ছিক, যেমন: bKash / NAGAD / 16216)" style="width:100%;margin-bottom:8px">
-        <textarea name="sms_message" rows="3" placeholder="বিকাশ/নগদ/রকেটের আসা SMS এখানে পেস্ট করুন..." required style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:13px"></textarea>
-        <button type="submit" style="margin-top:8px">SMS যাচাই ও স্ট্যাটাস আপডেট করুন</button>
-      </form>
-    </div>
-
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px">
-      <h4 style="margin:0 0 8px;font-size:14px">২. SMS ফরওয়ার্ডার / মোবাইল অ্যাপ টোকেন</h4>
-      <form action="print.php" method="post" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-        <input type="hidden" name="action" value="create_sms_token">
-        <input type="text" name="token_name" value="Android SMS Forwarder" required style="flex:1;min-width:160px">
-        <button type="submit">নতুন টোকেন তৈরি</button>
-      </form>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:#64748b">
-        <span>Webhook URL: <code style="user-select:all">https://localmarket247.top/print/sms_verify.php</code></span>
-        <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="https://localmarket247.top/print/sms_verify.php">URL কপি</button>
-      </div>
-      <?php if (!empty($smsTokens)): ?>
-      <div style="overflow-x:auto">
-      <table style="margin-top:10px;font-size:12px">
-        <thead><tr><th>নাম</th><th>টোকেন (কপি করুন)</th><th>স্ট্যাটাস</th><th>শেষ ব্যবহার</th><th>অ্যাকশন</th></tr></thead>
-        <tbody>
-          <?php foreach ($smsTokens as $tk):
-            $tkPlain = pf_decrypt_token($tk['token_enc'] ?? null, $tokenVaultKey);
-          ?>
-          <tr>
-            <td><strong><?= h((string)$tk['token_name']) ?></strong></td>
-            <td>
-              <?php if ($tkPlain !== null): ?>
-                <div class="token-cell">
-                  <code class="token-code js-token-display" data-masked="<?= h(pf_mask_token($tkPlain)) ?>" data-full="<?= h($tkPlain) ?>" data-shown="0"><?= h(pf_mask_token($tkPlain)) ?></code>
-                  <button type="button" class="btn-view btn-xs js-toggle-token">দেখুন</button>
-                  <button type="button" class="btn-copy btn-xs js-copy-btn" data-copy="<?= h($tkPlain) ?>">কপি করুন</button>
-                </div>
-              <?php else: ?>
-                <span style="font-size:11px;color:#94a3b8">পুরাতন টোকেন — নতুন ১টি তৈরি করুন</span>
-              <?php endif; ?>
-            </td>
-            <td>
-              <?php if (($tk['status'] ?? '') === 'active'): ?>
-                <span style="color:#059669;font-weight:700">সক্রিয়</span>
-              <?php else: ?>
-                <span style="color:#dc2626;font-weight:700">বাতিল</span>
-              <?php endif; ?>
-            </td>
-            <td style="color:#64748b"><?= h((string)($tk['last_used_at'] ?? 'কখনো নয়')) ?></td>
-            <td>
-              <div style="display:flex;gap:4px;flex-wrap:wrap">
-                <?php if (($tk['status'] ?? '') === 'active'): ?>
-                <form action="print.php" method="post">
-                  <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                  <input type="hidden" name="action" value="revoke_sms_token">
-                  <input type="hidden" name="token_id" value="<?= (int)$tk['id'] ?>">
-                  <button type="submit" class="btn-warn" style="padding:3px 7px;font-size:11px">বাতিল</button>
-                </form>
-                <?php endif; ?>
-                <form action="print.php" method="post" onsubmit="return confirm('এই SMS টোকেনটি স্থায়ীভাবে মুছে ফেলতে চান?')">
-                  <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                  <input type="hidden" name="action" value="delete_sms_token">
-                  <input type="hidden" name="token_id" value="<?= (int)$tk['id'] ?>">
-                  <button type="submit" class="btn-danger" style="padding:3px 7px;font-size:11px">ডিলিট</button>
-                </form>
-              </div>
-            </td>
-          </tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-      </div>
-      <?php endif; ?>
-    </div>
-  </div>
-
-  <?php if (!empty($smsLogs)): ?>
-  <div style="overflow-x:auto;margin-top:14px">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-      <h4 style="margin:0;font-size:14px">
-        সর্বশেষ প্রাপ্ত পেমেন্ট SMS লগ
-        <span class="badge-count"><?= $totalSmsLogsCount ?>টি</span>
-      </h4>
-      <form action="print.php" method="post" onsubmit="return confirm('সতর্কতা: সকল <?= $totalSmsLogsCount ?>টি পেমেন্ট SMS লগ cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান? পেমেন্ট হওয়া অর্ডারের কোনো ক্ষতি হবে না।')">
-        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-        <input type="hidden" name="action" value="bulk_delete_sms_logs">
-        <button type="submit" class="btn-danger btn-xs">সব SMS লগ মুছুন (<?= $totalSmsLogsCount ?>টি)</button>
-      </form>
-    </div>
-    <table style="margin-top:6px;font-size:13px">
-      <thead><tr><th>মাধ্যম</th><th>TrxID</th><th>পরিমাণ</th><th>প্রেরক নম্বর</th><th>স্ট্যাটাস</th><th>সময়</th><th>অ্যাকশন</th></tr></thead>
-      <tbody>
-        <?php foreach ($smsLogs as $sl): ?>
-        <tr>
-          <td><strong><?= h(strtoupper((string)$sl['method'])) ?></strong></td>
-          <td><code><?= h((string)$sl['trx_id']) ?></code></td>
-          <td>৳ <?= number_format((float)$sl['amount'], 2) ?></td>
-          <td style="font-size:12px;color:#64748b"><?= h((string)($sl['sender_phone'] ?? '—')) ?></td>
-          <td>
-            <?php if (($sl['status'] ?? '') === 'matched'): ?>
-              <span style="color:#059669;font-weight:700">যাচাই হয়েছে<?= !empty($sl['order_number']) ? ' (' . h((string)$sl['order_number']) . ')' : '' ?></span>
-            <?php else: ?>
-              <span style="color:#b45309;font-weight:700">অপেক্ষমাণ</span>
-            <?php endif; ?>
-          </td>
-          <td style="font-size:12px;color:#64748b"><?= h((string)$sl['received_at']) ?></td>
-          <td>
-            <form action="print.php" method="post" onsubmit="return confirm('এই SMS লগটি (<?= h((string)$sl['trx_id']) ?>) cPanel ডাটাবেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান?')">
-              <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-              <input type="hidden" name="action" value="delete_sms_log">
-              <input type="hidden" name="log_id" value="<?= (int)$sl['id'] ?>">
-              <button type="submit" class="btn-danger btn-xs">ডিলিট</button>
-            </form>
-          </td>
-        </tr>
-        <?php endforeach; ?>
-      </tbody>
-    </table>
-  </div>
-  <?php endif; ?>
-</div>
-
-<!-- Orders and Payments Management Card -->
-<div class="card">
-  <div class="card-head">
-    <div>
-      <h3 style="margin:0 0 4px">সকল প্রিন্ট অর্ডার ও পেমেন্ট তালিকা</h3>
+      <h3 style="margin:0 0 4px">সকল প্রিন্ট অর্ডার তালিকা</h3>
       <p style="margin:0;color:#64748b;font-size:13px">কাজ শেষে গ্রাহকের পাঠানো ফাইল বা সম্পূর্ণ অর্ডার এখান থেকে মুছে দিলে cPanel স্টোরেজ ও ডাটাবেজ থেকেও মুছে যাবে।</p>
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1158,14 +1505,13 @@ a:hover{text-decoration:underline}
           <th>তারিখ</th>
           <th>গ্রাহক</th>
           <th>ফাইল ও বিবরণ</th>
-          <th>পেমেন্ট তথ্য</th>
           <th>স্ট্যাটাস</th>
           <th>অ্যাকশন</th>
         </tr>
       </thead>
       <tbody>
         <?php if (empty($orders)): ?>
-          <tr><td colspan="7" style="text-align:center;color:#64748b;padding:30px">এখনো কোনো অর্ডার জমা হয়নি।</td></tr>
+          <tr><td colspan="6" style="text-align:center;color:#64748b;padding:30px">এখনো কোনো অর্ডার জমা হয়নি।</td></tr>
         <?php else: ?>
           <?php foreach ($orders as $o):
             $orderItems = $o['items'] ?? [];
@@ -1188,7 +1534,6 @@ a:hover{text-decoration:underline}
               <td>
                 <div><strong><?= h((string)($o['customer_name'] ?? 'অজানা')) ?></strong></div>
                 <div style="font-size:12px;color:#64748b"><?= h((string)($o['customer_phone'] ?? '')) ?></div>
-                <div style="font-size:11px"><a href="pay.php?order=<?= h((string)$o['order_number']) ?>" target="_blank">পেমেন্ট লিংক</a></div>
               </td>
               <td>
                 <?php if (empty($orderItems)): ?>
@@ -1208,8 +1553,34 @@ a:hover{text-decoration:underline}
                           </div>
                           <div style="font-size:11px;color:#64748b;margin-top:2px">
                             <?= (int)$it['copies'] ?> কপি · <?= h((string)$it['paper_size']) ?> · <?= h($it['color_mode'] === 'color' ? 'কালার' : 'সাদা-কালো') ?> · <?= h(pf_format_bytes((int)($it['file_size'] ?? 0))) ?>
+                            <span class="badge-count" style="margin-left:4px;background:<?= $it['color_mode'] === 'color' ? '#fef3c7' : '#f1f5f9' ?>;color:<?= $it['color_mode'] === 'color' ? '#92400e' : '#334155' ?>;border-color:<?= $it['color_mode'] === 'color' ? '#fde68a' : '#cbd5e1' ?>">
+                              প্রিন্টার: <?= h($it['color_mode'] === 'color' ? $orderDefaultColorPrinter : $orderDefaultBwPrinter) ?>
+                            </span>
+                            <?php
+                              $qSt = strtolower(trim((string)($it['queue_status'] ?? '')));
+                              if ($qSt !== ''):
+                                $qBadge = [
+                                  'waiting' => ['কিউ: অপেক্ষমাণ', '#dbeafe', '#1e40af', '#bfdbfe'],
+                                  'claimed' => ['পিসিতে প্রিন্ট হচ্ছে', '#fae8ff', '#86198f', '#f5d0fe'],
+                                  'processing' => ['পিসিতে প্রিন্ট হচ্ছে', '#fae8ff', '#86198f', '#f5d0fe'],
+                                  'completed' => ['প্রিন্ট সম্পন্ন', '#d1fae5', '#065f46', '#a7f3d0'],
+                                  'failed' => ['প্রিন্ট ব্যর্থ', '#fee2e2', '#991b1b', '#fecaca'],
+                                  'cancelled' => ['কিউ বাতিল', '#f1f5f9', '#475569', '#cbd5e1'],
+                                ][$qSt] ?? [$qSt, '#f1f5f9', '#334155', '#cbd5e1'];
+                            ?>
+                            <span class="badge-count" style="margin-left:4px;background:<?= $qBadge[1] ?>;color:<?= $qBadge[2] ?>;border-color:<?= $qBadge[3] ?>">
+                              <?= h($qBadge[0]) ?>
+                            </span>
+                            <?php endif; ?>
                           </div>
                           <div class="order-file-actions">
+                            <?php
+                              $fileExt = strtolower(pathinfo((string)($it['original_name'] ?? ''), PATHINFO_EXTENSION));
+                              $canDirectBrowserPrint = in_array($fileExt, ['pdf', 'jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'], true);
+                            ?>
+                            <?php if ($canDirectBrowserPrint): ?>
+                              <button type="button" class="btn-print btn-xs js-direct-print" data-url="print.php?view_doc=<?= (int)$it['doc_id'] ?>">ডাইরেক্ট প্রিন্ট</button>
+                            <?php endif; ?>
                             <a href="print.php?download_doc=<?= (int)$it['doc_id'] ?>" class="btn-xs" style="background:#e0f2fe;color:#0369a1">ডাউনলোড</a>
                             <form action="print.php" method="post" style="display:inline" onsubmit="return confirm('শুধু এই ফাইলটি cPanel স্টোরেজ থেকে স্থায়ীভাবে মুছে ফেলতে চান? অর্ডারের হিসাব সংরক্ষিত থাকবে।')">
                               <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
@@ -1235,47 +1606,16 @@ a:hover{text-decoration:underline}
                 <?php endif; ?>
               </td>
               <td>
-                <?php if (!empty($o['pay_trx'])): ?>
-                  <?php
-                    $ps = strtolower((string)($o['pay_status'] ?? 'pending'));
-                    $psMeta = [
-                        'verified' => ['নিশ্চিত (Verified)', '#d1fae5', '#065f46'],
-                        'paid' => ['পরিশোধিত (Paid)', '#d1fae5', '#065f46'],
-                        'pending' => ['যাচাইাধীন (Pending)', '#fef3c7', '#92400e'],
-                        'initiated' => ['শুরু হয়েছে', '#dbeafe', '#1e40af'],
-                        'refunded' => ['রিফান্ড (Refunded)', '#f1f5f9', '#334155'],
-                        'failed' => ['ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
-                    ][$ps] ?? [strtoupper((string)$o['pay_status']), '#f1f5f9', '#334155'];
-                  ?>
-                  <div><strong><?= h(strtoupper((string)$o['pay_method'])) ?></strong></div>
-                  <div style="font-size:12px">TrxID: <code><?= h((string)$o['pay_trx']) ?></code></div>
-                  <div style="margin-top:3px">
-                    <span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:<?= $psMeta[1] ?>;color:<?= $psMeta[2] ?>">
-                      <?= h($psMeta[0]) ?>
-                    </span>
-                  </div>
-                <?php else: ?>
-                  <span style="color:#94a3b8;font-size:12px">পেমেন্ট জমা হয়নি</span>
-                <?php endif; ?>
-              </td>
-              <td>
                 <form action="print.php" method="post" style="display:inline-flex;flex-direction:column;gap:6px">
                   <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
                   <input type="hidden" name="action" value="update_status">
                   <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
                   <select name="order_status" style="font-size:12px">
-                    <option value="pending_payment" <?= $o['order_status']==='pending_payment'?'selected':'' ?>>পেমেন্ট বাকি</option>
-                    <option value="confirmed" <?= $o['order_status']==='confirmed'?'selected':'' ?>>নিশ্চিত</option>
+                    <option value="confirmed" <?= ($o['order_status']==='confirmed' || $o['order_status']==='pending_payment')?'selected':'' ?>>নিশ্চিত</option>
                     <option value="queued" <?= $o['order_status']==='queued'?'selected':'' ?>>সারিতে আছে (Queued)</option>
                     <option value="printing" <?= $o['order_status']==='printing'?'selected':'' ?>>প্রিন্ট হচ্ছে</option>
                     <option value="completed" <?= $o['order_status']==='completed'?'selected':'' ?>>সম্পন্ন</option>
                     <option value="cancelled" <?= $o['order_status']==='cancelled'?'selected':'' ?>>বাতিল</option>
-                  </select>
-                  <select name="payment_status" style="font-size:12px">
-                    <option value="unpaid" <?= $o['payment_status']==='unpaid'?'selected':'' ?>>বাকি (Unpaid)</option>
-                    <option value="pending" <?= $o['payment_status']==='pending'?'selected':'' ?>>যাচাইাধীন (Pending)</option>
-                    <option value="paid" <?= $o['payment_status']==='paid'?'selected':'' ?>>পরিশোধিত (Paid)</option>
-                    <option value="refunded" <?= $o['payment_status']==='refunded'?'selected':'' ?>>রিফান্ড</option>
                   </select>
                   <button type="submit" class="btn-sm">আপডেট</button>
                 </form>
@@ -1365,8 +1705,8 @@ a:hover{text-decoration:underline}
   document.addEventListener('change', function (e) {
     var sel = e.target.closest('.js-printer-select');
     if (!sel) return;
-    var form = sel.closest('form');
-    var customInput = form ? form.querySelector('.js-custom-printer-input') : null;
+    var group = sel.closest('.printer-field-group') || sel.closest('form');
+    var customInput = group ? group.querySelector('.js-custom-printer-input') : null;
     if (!customInput) return;
     if (sel.value === '__custom__') {
       customInput.style.display = 'block';
@@ -1378,7 +1718,31 @@ a:hover{text-decoration:underline}
       customInput.value = '';
     }
   });
+
+  document.addEventListener('click', function (e) {
+    var dpBtn = e.target.closest('.js-direct-print');
+    if (dpBtn) {
+      var url = dpBtn.getAttribute('data-url') || '';
+      var frame = document.getElementById('directPrintFrame');
+      if (!url || !frame) return;
+      var origText = dpBtn.textContent;
+      dpBtn.disabled = true;
+      dpBtn.textContent = 'লোড হচ্ছে...';
+      frame.onload = function () {
+        dpBtn.disabled = false;
+        dpBtn.textContent = origText;
+        try {
+          if (frame.contentWindow) {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+          }
+        } catch (err) {}
+      };
+      frame.src = url + '&_t=' + Date.now();
+    }
+  });
 })();
 </script>
+<iframe id="directPrintFrame" style="position:fixed;width:0;height:0;border:0;visibility:hidden" aria-hidden="true"></iframe>
 </body>
 </html>

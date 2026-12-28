@@ -5,24 +5,40 @@ require __DIR__ . '/sms_verify_lib.php';
 
 $shopId = (int)($config['app']['shop_id'] ?? 1);
 $orderNo = trim((string)($_GET['order'] ?? $_POST['order_number'] ?? ''));
-if ($orderNo === '') {
-    header('Location: index.php', true, 303);
+header('Location: index.php' . ($orderNo !== '' ? '?order=' . urlencode($orderNo) : ''), true, 303);
+exit;
+
+$_SESSION['pf_active_order'] = (string)$order['order_number'];
+
+if (isset($_GET['check_status'])) {
+    $pCheckStmt = $pdo->prepare('SELECT id, status FROM pf_payments WHERE order_id = ? ORDER BY id DESC');
+    $pCheckStmt->execute([(int)$order['id']]);
+    $pRows = $pCheckStmt->fetchAll();
+    $payRowsSig = implode(',', array_map(
+        static fn(array $r): string => (string)$r['id'] . ':' . (string)$r['status'],
+        $pRows
+    ));
+    $ordSt = (string)($order['order_status'] ?? '');
+    $paySt = (string)($order['payment_status'] ?? '');
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    echo json_encode([
+        'ok' => true,
+        'order_number' => (string)$order['order_number'],
+        'order_status' => $ordSt,
+        'payment_status' => $paySt,
+        'signature' => $ordSt . '|' . $paySt . '|' . $payRowsSig,
+    ], JSON_UNESCAPED_UNICODE);
     exit;
-}
-
-$stmt = $pdo->prepare('SELECT * FROM pf_orders WHERE order_number = ? AND shop_id = ?');
-$stmt->execute([$orderNo, $shopId]);
-$order = $stmt->fetch();
-
-if (!$order) {
-    http_response_code(404);
-    exit('অর্ডারটি পাওয়া যায়নি।');
 }
 
 // Fetch shop info for title & optional payment phone
 $shopStmt = $pdo->prepare('SELECT name, phone FROM pf_shops WHERE id = ?');
 $shopStmt->execute([$shopId]);
 $shop = $shopStmt->fetch() ?: ['name' => 'ডকুমেন্ট কম্পিউটার', 'phone' => ''];
+if (trim((string)($shop['name'] ?? '')) === '' || strcasecmp(trim((string)$shop['name']), 'My Print Shop') === 0) {
+    $shop['name'] = 'ডকুমেন্ট কম্পিউটার';
+}
 
 $paymentNumber = trim((string)($config['app']['payment_number'] ?? ''));
 if ($paymentNumber === '') {
@@ -67,11 +83,21 @@ $itemsStmt = $pdo->prepare(
 $itemsStmt->execute([(int)$order['id']]);
 $orderItems = $itemsStmt->fetchAll();
 
-$error = '';
-$success = '';
+$error = (string)($_SESSION['pf_pay_error'] ?? '');
+$success = (string)($_SESSION['pf_pay_success'] ?? '');
+unset($_SESSION['pf_pay_error'], $_SESSION['pf_pay_success']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
+    $payNonce = trim((string)($_POST['pay_nonce'] ?? ''));
+    if (!isset($_SESSION['pf_used_pay_nonces']) || !is_array($_SESSION['pf_used_pay_nonces'])) {
+        $_SESSION['pf_used_pay_nonces'] = [];
+    }
+    if ($payNonce !== '' && isset($_SESSION['pf_used_pay_nonces'][$payNonce])) {
+        header('Location: pay.php?order=' . urlencode((string)$order['order_number']), true, 303);
+        exit;
+    }
+
     $method = trim((string)($_POST['method'] ?? 'bkash'));
     $trxId = trim((string)($_POST['provider_reference'] ?? ''));
     $amount = filter_var($_POST['amount'] ?? 0, FILTER_VALIDATE_FLOAT);
@@ -81,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!in_array($method, ['cash', 'bkash', 'nagad', 'rocket', 'sslcommerz', 'other'], true) || $trxId === '' || $amount === false || $amount <= 0) {
-        $error = 'সঠিক পেমেন্ট মাধ্যম, TrxID ও টাকার পরিমাণ দিন।';
+        $_SESSION['pf_pay_error'] = 'সঠিক পেমেন্ট মাধ্যম, TrxID ও টাকার পরিমাণ দিন।';
     } else {
         $dbMethod = $method;
         // Run optional ALTER TABLE outside any transaction (DDL causes implicit commit in MySQL)
@@ -104,6 +130,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            if ($payNonce !== '') {
+                $_SESSION['pf_used_pay_nonces'][$payNonce] = time();
+                if (count($_SESSION['pf_used_pay_nonces']) > 20) {
+                    $_SESSION['pf_used_pay_nonces'] = array_slice($_SESSION['pf_used_pay_nonces'], -20, null, true);
+                }
+            }
+
             // Immediately check if matching incoming bKash/Nagad/Rocket SMS already arrived
             $autoMatch = pf_sms_try_match_payment(
                 $pdo,
@@ -116,40 +149,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             if ($autoMatch['matched']) {
-                $success = 'পেমেন্ট স্বয়ংক্রিয়ভাবে যাচাই ও নিশ্চিত হয়েছে! (TrxID: ' . $trxId . ', ৳' . number_format((float)$autoMatch['amount'], 2) . ')';
+                $_SESSION['pf_pay_success'] = 'পেমেন্ট স্বয়ংক্রিয়ভাবে যাচাই ও নিশ্চিত হয়েছে! (TrxID: ' . $trxId . ', ৳' . number_format((float)$autoMatch['amount'], 2) . ')';
             } elseif ($method === 'cash') {
-                $success = 'ক্যাশ পেমেন্টের অনুরোধ (রেফারেন্স: ' . $trxId . ') জমা হয়েছে। দোকান থেকে নিশ্চিত করা হবে।';
+                $_SESSION['pf_pay_success'] = 'ক্যাশ পেমেন্টের অনুরোধ (রেফারেন্স: ' . $trxId . ') জমা হয়েছে। দোকান থেকে নিশ্চিত করা হবে।';
             } else {
-                $success = 'আপনার পেমেন্ট তথ্য (TrxID: ' . $trxId . ') সফলভাবে জমা হয়েছে। SMS মিললে স্বয়ংক্রিয়ভাবে নিশ্চিত হয়ে যাবে অথবা দোকান থেকে যাচাই করা হবে।';
+                $_SESSION['pf_pay_success'] = 'আপনার পেমেন্ট তথ্য (TrxID: ' . $trxId . ') সফলভাবে জমা হয়েছে। SMS মিললে স্বয়ংক্রিয়ভাবে নিশ্চিত হয়ে যাবে অথবা দোকান থেকে যাচাই করা হবে।';
             }
-
-            // Refresh order data
-            $refreshStmt = $pdo->prepare('SELECT * FROM pf_orders WHERE id = ? AND shop_id = ?');
-            $refreshStmt->execute([(int)$order['id'], $shopId]);
-            $order = $refreshStmt->fetch() ?: $order;
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            $error = 'এই ট্রানজেকশন আইডি ইতিমধ্যে ব্যবহার করা হয়েছে অথবা ত্রুটি ঘটেছে।';
+            $_SESSION['pf_pay_error'] = 'এই ট্রানজেকশন আইডি ইতিমধ্যে ব্যবহার করা হয়েছে অথবা ত্রুটি ঘটেছে।';
         }
     }
+
+    header('Location: pay.php?order=' . urlencode((string)$order['order_number']), true, 303);
+    exit;
 }
 
 // Fetch existing payments for this order
 $payStmt = $pdo->prepare('SELECT * FROM pf_payments WHERE order_id = ? ORDER BY created_at DESC');
 $payStmt->execute([(int)$order['id']]);
 $payments = $payStmt->fetchAll();
+$payRowsSig = implode(',', array_map(
+    static fn(array $r): string => (string)$r['id'] . ':' . (string)$r['status'],
+    $payments
+));
+$initialStatusSig = (string)($order['order_status'] ?? '') . '|' . (string)($order['payment_status'] ?? '') . '|' . $payRowsSig;
+
+$orderStatusLabels = [
+    'pending_payment' => ['অর্ডার: পেমেন্ট বাকি', '#fef3c7', '#92400e'],
+    'confirmed' => ['অর্ডার: নিশ্চিত হয়েছে', '#dbeafe', '#1e40af'],
+    'queued' => ['অর্ডার: প্রিন্ট সারিতে', '#e0e7ff', '#3730a3'],
+    'printing' => ['অর্ডার: প্রিন্ট হচ্ছে', '#fae8ff', '#86198f'],
+    'completed' => ['অর্ডার: প্রিন্ট সম্পন্ন', '#d1fae5', '#065f46'],
+    'cancelled' => ['অর্ডার: বাতিল হয়েছে', '#fee2e2', '#991b1b'],
+];
+$curOrderStatus = $orderStatusLabels[(string)($order['order_status'] ?? 'pending_payment')] ?? ['অর্ডার: অজানা', '#f1f5f9', '#334155'];
 
 $payStatusLabels = [
-    'unpaid' => ['বাকি (Unpaid)', '#fef3c7', '#92400e'],
-    'pending' => ['যাচাইাধীন (Pending)', '#dbeafe', '#1e40af'],
-    'partial' => ['আংশিক পরিশোধিত', '#e0e7ff', '#3730a3'],
-    'paid' => ['পরিশোধিত (Paid)', '#d1fae5', '#065f46'],
-    'refunded' => ['রিফান্ড', '#f1f5f9', '#334155'],
-    'failed' => ['ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
+    'unpaid' => ['পেমেন্ট: বাকি (Unpaid)', '#fef3c7', '#92400e'],
+    'pending' => ['পেমেন্ট: যাচাইাধীন (Pending)', '#dbeafe', '#1e40af'],
+    'partial' => ['পেমেন্ট: আংশিক পরিশোধিত', '#e0e7ff', '#3730a3'],
+    'paid' => ['পেমেন্ট: পরিশোধিত (Paid)', '#d1fae5', '#065f46'],
+    'refunded' => ['পেমেন্ট: রিফান্ড', '#f1f5f9', '#334155'],
+    'failed' => ['পেমেন্ট: ব্যর্থ (Failed)', '#fee2e2', '#991b1b'],
 ];
-$curStatus = $payStatusLabels[(string)($order['payment_status'] ?? 'unpaid')] ?? ['অজানা', '#f1f5f9', '#334155'];
+$curStatus = $payStatusLabels[(string)($order['payment_status'] ?? 'unpaid')] ?? ['পেমেন্ট: অজানা', '#f1f5f9', '#334155'];
 $methodLabels = [
     'bkash' => 'বিকাশ (bKash)',
     'nagad' => 'নগদ (Nagad)',
@@ -180,6 +226,7 @@ main{max-width:600px;margin:35px auto;padding:22px}
 .panel{background:#fff;border:1px solid #e4e8ec;border-radius:14px;padding:24px;box-shadow:0 8px 28px #17202a0b}
 .head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
 h1{font-size:22px;margin:0}
+.status-pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}
 .muted{color:#64748b;font-size:14px;margin:6px 0 0}
 label{display:block;font-weight:600;margin:16px 0 7px}
@@ -211,8 +258,12 @@ a:hover{text-decoration:underline}
     <h1><?= h((string)$shop['name']) ?> — পেমেন্ট</h1>
     <p class="muted">অর্ডার নং: <strong><?= h((string)$order['order_number']) ?></strong> · <?= h((string)$order['customer_name']) ?> (<?= h((string)$order['customer_phone']) ?>)</p>
   </div>
-  <span class="status-pill" style="background:<?= $curStatus[1] ?>;color:<?= $curStatus[2] ?>"><?= h($curStatus[0]) ?></span>
+  <div class="status-pills">
+    <span class="status-pill" style="background:<?= $curOrderStatus[1] ?>;color:<?= $curOrderStatus[2] ?>"><?= h($curOrderStatus[0]) ?></span>
+    <span class="status-pill" style="background:<?= $curStatus[1] ?>;color:<?= $curStatus[2] ?>"><?= h($curStatus[0]) ?></span>
+  </div>
 </div>
+<p id="payStatusSyncHint" class="hint" style="margin:6px 0 0">দোকান থেকে স্ট্যাটাস পরিবর্তন করলে ৫ সেকেন্ডের মধ্যে পেজটি অটো রিফ্রেশ হবে।</p>
 
 <?php if (!empty($orderItems)): ?>
 <div class="files-box">
@@ -247,8 +298,10 @@ a:hover{text-decoration:underline}
 <?php if ($error !== ''): ?><div class="error"><?= h($error) ?></div><?php endif; ?>
 <?php if ($success !== ''): ?><div class="success"><?= h($success) ?></div><?php endif; ?>
 
-<form action="pay.php?order=<?= urlencode((string)$order['order_number']) ?>" method="post">
+<?php $payFormNonce = bin2hex(random_bytes(16)); ?>
+<form id="paySubmitForm" action="pay.php?order=<?= urlencode((string)$order['order_number']) ?>" method="post">
   <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+  <input type="hidden" name="pay_nonce" value="<?= h($payFormNonce) ?>">
   <input type="hidden" name="order_number" value="<?= h((string)$order['order_number']) ?>">
 
   <label for="method">পেমেন্ট মাধ্যম</label>
@@ -267,7 +320,7 @@ a:hover{text-decoration:underline}
   <label for="amount">টাকার পরিমাণ (BDT)</label>
   <input id="amount" type="number" step="0.01" min="1" name="amount" placeholder="যেমন: 50" required>
 
-  <button type="submit">পেমেন্ট তথ্য জমা দিন</button>
+  <button id="paySubmitBtn" type="submit">পেমেন্ট তথ্য জমা দিন</button>
 </form>
 
 <?php if (!empty($payments)): ?>
@@ -330,6 +383,51 @@ a:hover{text-decoration:underline}
   }
   bindCopy(copyBtn, payNumEl);
   bindCopy(copyRocketBtn, rocketNumEl);
+
+  var payFormEl = document.getElementById('paySubmitForm');
+  var paySubmitBtn = document.getElementById('paySubmitBtn');
+  if (payFormEl && paySubmitBtn) {
+    payFormEl.addEventListener('submit', function () {
+      paySubmitBtn.disabled = true;
+      paySubmitBtn.textContent = 'জমা হচ্ছে...';
+    });
+  }
+
+  var orderNo = <?= json_encode((string)$order['order_number']) ?>;
+  var initialSig = <?= json_encode($initialStatusSig) ?>;
+  var amountEl = document.getElementById('amount');
+  var syncHintEl = document.getElementById('payStatusSyncHint');
+  var pendingReload = false;
+
+  function isPayFormDirty() {
+    var hasTrx = !!(trxEl && trxEl.value.trim() !== '');
+    var hasAmt = !!(amountEl && amountEl.value.trim() !== '');
+    return hasTrx || hasAmt;
+  }
+
+  if (window.fetch && orderNo) {
+    setInterval(function () {
+      var url = 'pay.php?order=' + encodeURIComponent(orderNo) + '&check_status=1&_t=' + Date.now();
+      fetch(url, { cache: 'no-store', headers: { 'Accept': 'application/json' } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (!data || !data.ok) return;
+          if (typeof data.signature === 'string' && data.signature !== initialSig) {
+            if (!isPayFormDirty()) {
+              window.location.replace('pay.php?order=' + encodeURIComponent(orderNo));
+            } else if (!pendingReload) {
+              pendingReload = true;
+              if (syncHintEl) {
+                syncHintEl.innerHTML = 'অর্ডার বা পেমেন্ট স্ট্যাটাস আপডেট হয়েছে! <a href="pay.php?order=' + encodeURIComponent(orderNo) + '" style="text-decoration:underline">এখনই রিফ্রেশ করুন</a>';
+                syncHintEl.style.color = '#065f46';
+                syncHintEl.style.fontWeight = '600';
+              }
+            }
+          }
+        })
+        .catch(function () {});
+    }, 5000);
+  }
 })();
 </script>
 </body>

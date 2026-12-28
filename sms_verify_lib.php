@@ -163,6 +163,76 @@ function pf_sms_parse_message(string $rawMessage, string $rawSender = ''): array
     ];
 }
 
+function pf_has_auto_print_enabled(PDO $pdo, int $shopId): bool {
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM pf_printer_agents WHERE shop_id = ? AND status = "active" AND COALESCE(is_enabled, 1) = 1'
+        );
+        $stmt->execute([$shopId]);
+        return ((int)$stmt->fetchColumn()) > 0;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function pf_has_upload_auto_queue(PDO $pdo, int $shopId): bool {
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM pf_printer_agents WHERE shop_id = ? AND status = "active" AND COALESCE(is_enabled, 1) = 1 AND queue_trigger = "on_upload"'
+        );
+        $stmt->execute([$shopId]);
+        return ((int)$stmt->fetchColumn()) > 0;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function pf_enqueue_order_items(PDO $pdo, int $shopId, int $orderId, bool $skipAlreadyCompleted = true): int {
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT i.id, d.status AS doc_status
+             FROM pf_order_items i
+             JOIN pf_orders o ON o.id = i.order_id
+             JOIN pf_documents d ON d.id = i.document_id
+             WHERE i.order_id = ? AND o.shop_id = ?'
+        );
+        $stmt->execute([$orderId, $shopId]);
+        $items = $stmt->fetchAll();
+
+        $queuedCount = 0;
+        $skipSql = $skipAlreadyCompleted
+            ? '("waiting","claimed","processing","completed")'
+            : '("waiting","claimed","processing")';
+
+        foreach ($items as $item) {
+            if (($item['doc_status'] ?? '') !== 'active') {
+                continue;
+            }
+            $itemId = (int)$item['id'];
+            $chk = $pdo->prepare("SELECT id FROM pf_print_queue WHERE order_item_id = ? AND status IN {$skipSql} LIMIT 1");
+            $chk->execute([$itemId]);
+            if (!$chk->fetch()) {
+                $ins = $pdo->prepare('INSERT INTO pf_print_queue (shop_id, order_item_id, priority, status) VALUES (?, ?, 100, "waiting")');
+                $ins->execute([$shopId, $itemId]);
+                $queuedCount++;
+            }
+        }
+
+        if ($queuedCount > 0) {
+            $upd = $pdo->prepare(
+                'UPDATE pf_orders
+                 SET order_status = "queued"
+                 WHERE id = ? AND shop_id = ? AND order_status NOT IN ("printing", "completed", "cancelled")'
+            );
+            $upd->execute([$orderId, $shopId]);
+        }
+
+        return $queuedCount;
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
 /**
  * Mark a payment and its parent order as verified/paid inside an active DB transaction.
  */
@@ -197,6 +267,10 @@ function pf_sms_mark_order_paid(PDO $pdo, int $shopId, int $smsLogId, int $payme
          WHERE id = ? AND shop_id = ?'
     );
     $uOrd->execute([$totalVerified, $orderId, $shopId]);
+
+    if (pf_has_auto_print_enabled($pdo, $shopId)) {
+        pf_enqueue_order_items($pdo, $shopId, $orderId, true);
+    }
 }
 
 /**

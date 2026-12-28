@@ -10,15 +10,109 @@ if (!$shop) {
     http_response_code(500);
     exit('Shop configuration not found. Check pf_shops and shop_id.');
 }
+$shopNameVal = trim((string)($shop['name'] ?? ''));
+if ($shopNameVal === '' || strcasecmp($shopNameVal, 'My Print Shop') === 0) {
+    $shop['name'] = 'ডকুমেন্ট কম্পিউটার';
+    try {
+        $pdo->prepare('UPDATE pf_shops SET name = ? WHERE id = ? AND (name = "" OR name = "My Print Shop")')->execute(['ডকুমেন্ট কম্পিউটার', $shopId]);
+    } catch (Throwable $e) {}
+}
 
 $maxBytes = (int)($config['app']['max_upload_bytes'] ?? (20 * 1024 * 1024));
 $maxMb = max(1, (int)round($maxBytes / 1024 / 1024));
 $maxFiles = 20;
 
+if (isset($_GET['clear_active_order'])) {
+    unset($_SESSION['pf_active_order'], $_SESSION['pf_last_order']);
+    header('Location: index.php', true, 303);
+    exit;
+}
+
+if (isset($_GET['order'])) {
+    $reqOrder = trim((string)$_GET['order']);
+    if ($reqOrder !== '') {
+        $_SESSION['pf_active_order'] = $reqOrder;
+    }
+}
+
+$activeOrderNo = trim((string)($_GET['order'] ?? $_SESSION['pf_active_order'] ?? ''));
+
+if (isset($_GET['check_status'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    if ($activeOrderNo === '') {
+        echo json_encode(['ok' => true, 'found' => false, 'signature' => ''], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $chkStmt = $pdo->prepare('SELECT order_number, order_status, payment_status FROM pf_orders WHERE order_number = ? AND shop_id = ? LIMIT 1');
+    $chkStmt->execute([$activeOrderNo, $shopId]);
+    $chkRow = $chkStmt->fetch();
+    if (!$chkRow) {
+        echo json_encode(['ok' => true, 'found' => false, 'signature' => ''], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $ordSt = (string)($chkRow['order_status'] ?? '');
+    $paySt = (string)($chkRow['payment_status'] ?? '');
+    echo json_encode([
+        'ok' => true,
+        'found' => true,
+        'order_number' => (string)$chkRow['order_number'],
+        'order_status' => $ordSt,
+        'payment_status' => $paySt,
+        'signature' => $ordSt . '|' . $paySt,
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $flashMsg = (string)($_SESSION['pf_flash'] ?? '');
 $flashType = (string)($_SESSION['pf_flash_type'] ?? 'info');
 $lastOrder = is_array($_SESSION['pf_last_order'] ?? null) ? $_SESSION['pf_last_order'] : null;
 unset($_SESSION['pf_flash'], $_SESSION['pf_flash_type'], $_SESSION['pf_last_order']);
+
+if ($activeOrderNo === '' && $lastOrder && !empty($lastOrder['order_number'])) {
+    $activeOrderNo = (string)$lastOrder['order_number'];
+    $_SESSION['pf_active_order'] = $activeOrderNo;
+}
+
+$activeOrder = null;
+$activeOrderFileCount = (int)($lastOrder['file_count'] ?? 0);
+$orderLookupNotFound = false;
+if ($activeOrderNo !== '') {
+    $ordStmt = $pdo->prepare(
+        'SELECT o.id, o.order_number, o.customer_name, o.order_status, o.payment_status,
+                (SELECT COUNT(*) FROM pf_order_items i WHERE i.order_id = o.id) AS item_count
+         FROM pf_orders o
+         WHERE o.order_number = ? AND o.shop_id = ?
+         LIMIT 1'
+    );
+    $ordStmt->execute([$activeOrderNo, $shopId]);
+    $activeOrder = $ordStmt->fetch() ?: null;
+    if ($activeOrder) {
+        $activeOrderFileCount = max($activeOrderFileCount, (int)($activeOrder['item_count'] ?? 0));
+    } else {
+        if (isset($_GET['order']) && trim((string)$_GET['order']) !== '') {
+            $orderLookupNotFound = true;
+        }
+        unset($_SESSION['pf_active_order']);
+    }
+}
+
+$orderStatusLabels = [
+    'pending_payment' => ['অর্ডার: পেমেন্ট বাকি', '#fef3c7', '#92400e'],
+    'confirmed' => ['অর্ডার: নিশ্চিত হয়েছে', '#dbeafe', '#1e40af'],
+    'queued' => ['অর্ডার: প্রিন্ট সারিতে', '#e0e7ff', '#3730a3'],
+    'printing' => ['অর্ডার: প্রিন্ট হচ্ছে', '#fae8ff', '#86198f'],
+    'completed' => ['অর্ডার: প্রিন্ট সম্পন্ন', '#d1fae5', '#065f46'],
+    'cancelled' => ['অর্ডার: বাতিল হয়েছে', '#fee2e2', '#991b1b'],
+];
+$payStatusLabels = [
+    'unpaid' => ['পেমেন্ট: বাকি', '#fef3c7', '#92400e'],
+    'pending' => ['পেমেন্ট: যাচাইাধীন', '#dbeafe', '#1e40af'],
+    'partial' => ['পেমেন্ট: আংশিক', '#e0e7ff', '#3730a3'],
+    'paid' => ['পেমেন্ট: পরিশোধিত', '#d1fae5', '#065f46'],
+    'refunded' => ['পেমেন্ট: রিফান্ড', '#f1f5f9', '#334155'],
+    'failed' => ['পেমেন্ট: ব্যর্থ', '#fee2e2', '#991b1b'],
+];
 ?>
 <!doctype html>
 <html lang="bn">
@@ -44,9 +138,19 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 .note-error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
 .note-success{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}
 .pay-cta-box{background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;padding:16px;border-radius:10px;margin:14px 0}
+.pay-cta-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px}
+.pay-cta-dismiss{color:#047857;font-size:12px;text-decoration:none;font-weight:600;white-space:nowrap}
+.pay-cta-dismiss:hover{text-decoration:underline}
+.status-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+.status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}
 .pay-cta-box p{margin:0 0 10px;font-size:14px;line-height:1.5}
 .pay-cta-btn{display:inline-block;background:#146c43;color:#fff;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:8px;font-size:14px}
 .pay-cta-btn:hover{background:#0f5132}
+.track-box{margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0}
+.track-form{display:flex;gap:8px;align-items:center;margin-top:8px}
+.track-form input{flex:1;padding:9px 11px;font-size:14px}
+.track-form button{width:auto;margin:0;padding:9px 14px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-weight:600;cursor:pointer;white-space:nowrap}
+.track-form button:hover{background:#115e59}
 .file-hint{margin:6px 0 0;font-size:12px;color:#64748b}
 .file-list-wrap{margin-top:10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;overflow:hidden;display:none}
 .file-list-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#334155}
@@ -69,27 +173,39 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 <main><section class="panel">
 <h1><?= h($shop['name']) ?> — অনলাইন প্রিন্ট অর্ডার</h1>
 <p class="muted">PDF, Word, Excel অথবা ছবি আপলোড করে প্রিন্ট অর্ডার দিন।</p>
-<p class="note">প্রতিটি ফাইল সর্বোচ্চ <?= $maxMb ?> MB (এক অর্ডারে সর্বোচ্চ <?= $maxFiles ?>টি ফাইল)। অর্ডার জমা হলে দোকান থেকে মূল্য ও পেমেন্ট নিশ্চিত করা হবে।</p>
+<p class="note">প্রতিটি ফাইল সর্বোচ্চ <?= $maxMb ?> MB (এক অর্ডারে সর্বোচ্চ <?= $maxFiles ?>টি ফাইল)। ফাইল জমা দিলেই সরাসরি প্রিন্টের জন্য দোকানে পৌঁছে যাবে।</p>
 
-<?php if ($lastOrder && !empty($lastOrder['order_number'])):
-  $lastOrderNo = (string)$lastOrder['order_number'];
-  $lastFileCount = (int)($lastOrder['file_count'] ?? 1);
+<?php if ($activeOrder):
+  $actOrderNo = (string)$activeOrder['order_number'];
+  $actOrdSt = (string)($activeOrder['order_status'] ?? 'confirmed');
+  $actPaySt = (string)($activeOrder['payment_status'] ?? 'unpaid');
+  $ordMeta = $orderStatusLabels[$actOrdSt] ?? [$actOrdSt, '#f1f5f9', '#334155'];
+  $isJustSubmitted = ($lastOrder && (($lastOrder['order_number'] ?? '') === $actOrderNo));
 ?>
-<div class="pay-cta-box">
-  <p>
-    <strong>অর্ডার সফলভাবে জমা হয়েছে!</strong><br>
-    অর্ডার নম্বর: <code><?= h($lastOrderNo) ?></code>
-    <?php if ($lastFileCount > 1): ?> · মোট <?= $lastFileCount ?>টি ফাইল<?php endif; ?><br>
-    দোকান থেকে মূল্য জানানোর পর নিচের বাটনে চাপ দিয়ে বিকাশ/নগদ TrxID জমা দিন।
+<div class="pay-cta-box" id="liveOrderStatusBox" data-order="<?= h($actOrderNo) ?>" data-sig="<?= h($actOrdSt . '|' . $actPaySt) ?>">
+  <div class="pay-cta-head">
+    <strong><?= $isJustSubmitted ? 'অর্ডার সফলভাবে জমা হয়েছে!' : 'আপনার অর্ডারের সর্বশেষ স্ট্যাটাস' ?></strong>
+    <a class="pay-cta-dismiss" href="index.php?clear_active_order=1">বন্ধ করুন ×</a>
+  </div>
+  <p style="margin-bottom:6px">
+    অর্ডার নম্বর: <code><?= h($actOrderNo) ?></code>
+    <?php if ($activeOrderFileCount > 0): ?> · মোট <?= $activeOrderFileCount ?>টি ফাইল<?php endif; ?>
+    <?php if (!empty($activeOrder['customer_name'])): ?> · <?= h((string)$activeOrder['customer_name']) ?><?php endif; ?>
   </p>
-  <a class="pay-cta-btn" href="pay.php?order=<?= urlencode($lastOrderNo) ?>">পেমেন্ট জমা দিন (<?= h($lastOrderNo) ?>) →</a>
+  <div class="status-badges">
+    <span class="status-pill" style="background:<?= $ordMeta[1] ?>;color:<?= $ordMeta[2] ?>"><?= h($ordMeta[0]) ?></span>
+  </div>
+  <p id="statusRefreshHint" class="muted" style="margin:6px 0 0;font-size:12px;color:#047857">দোকান থেকে প্রিন্ট স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডের মধ্যে পেজটি অটো রিফ্রেশ হবে।</p>
 </div>
+<?php elseif ($orderLookupNotFound): ?>
+<p class="note note-error">দুঃখিত, "<?= h($activeOrderNo) ?>" নম্বরের কোনো অর্ডার পাওয়া যায়নি।</p>
 <?php elseif ($flashMsg !== ''): ?>
 <p class="note <?= $flashType === 'error' ? 'note-error' : 'note-success' ?>"><?= h($flashMsg) ?></p>
 <?php endif; ?>
 
 <form id="printOrderForm" action="upload.php" method="post" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+  <input type="hidden" name="upload_nonce" value="<?= h(bin2hex(random_bytes(16))) ?>">
 
   <label for="customer_name">আপনার নাম</label>
   <input id="customer_name" name="customer_name" maxlength="120" required>
@@ -137,6 +253,14 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 </form>
 
 <p class="muted" style="margin-top:16px">একই অর্ডারে একাধিক ফাইল পাঠালে সবগুলো ফাইল একটি অর্ডার নম্বরেই দোকানে পৌঁছে যাবে।</p>
+
+<div class="track-box">
+  <strong style="font-size:13px;color:#334155">অর্ডার নম্বর দিয়ে স্ট্যাটাস দেখুন</strong>
+  <form class="track-form" method="get" action="index.php">
+    <input type="text" name="order" placeholder="অর্ডার নম্বর লিখুন (যেমন: PF261228...)" value="<?= h($activeOrder ? (string)$activeOrder['order_number'] : '') ?>" required>
+    <button type="submit">স্ট্যাটাস দেখুন</button>
+  </form>
+</div>
 </section></main>
 
 <script>
@@ -325,6 +449,53 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'ফাইল আপলোড হচ্ছে, অপেক্ষা করুন...';
+  });
+
+  var liveBox = document.getElementById('liveOrderStatusBox');
+  if (liveBox && window.fetch) {
+    var trackedOrder = liveBox.getAttribute('data-order') || '';
+    var initialSig = liveBox.getAttribute('data-sig') || '';
+    var nameInput = document.getElementById('customer_name');
+    var phoneInput = document.getElementById('phone');
+    var hintEl = document.getElementById('statusRefreshHint');
+    var pendingReload = false;
+
+    function isFormDirty() {
+      var hasName = !!(nameInput && nameInput.value.trim() !== '');
+      var hasPhone = !!(phoneInput && phoneInput.value.trim() !== '');
+      var hasFile = selectedFiles.length > 0 || !!(fileInput && fileInput.files && fileInput.files.length > 0);
+      return hasName || hasPhone || hasFile;
+    }
+
+    function pollOrderStatus() {
+      if (!trackedOrder) return;
+      var url = 'index.php?check_status=1&order=' + encodeURIComponent(trackedOrder) + '&_t=' + Date.now();
+      fetch(url, { cache: 'no-store', headers: { 'Accept': 'application/json' } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (!data || !data.ok || !data.found) return;
+          if (typeof data.signature === 'string' && data.signature !== initialSig) {
+            if (!isFormDirty()) {
+              window.location.replace('index.php' + (trackedOrder ? '?order=' + encodeURIComponent(trackedOrder) : ''));
+            } else if (!pendingReload) {
+              pendingReload = true;
+              if (hintEl) {
+                hintEl.innerHTML = 'অর্ডারের স্ট্যাটাস পরিবর্তিত হয়েছে! <a href="index.php?order=' + encodeURIComponent(trackedOrder) + '" style="color:#065f46;text-decoration:underline;font-weight:700">এখনই রিফ্রেশ করুন</a>';
+              }
+            }
+          }
+        })
+        .catch(function () {});
+    }
+
+    setInterval(pollOrderStatus, 5000);
+  }
+
+  window.addEventListener('pageshow', function (ev) {
+    if (ev.persisted && submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'অর্ডার জমা দিন';
+    }
   });
 })();
 </script>
