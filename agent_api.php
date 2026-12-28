@@ -35,11 +35,25 @@ $action = $_GET['action'] ?? $_POST['action'] ?? 'poll';
 $stmt = $pdo->prepare('UPDATE pf_printer_agents SET last_seen_at = NOW() WHERE id = ?');
 $stmt->execute([$agent['id']]);
 
+if ((int)($agent['is_enabled'] ?? 1) === 0) {
+    echo json_encode([
+        'ok' => true,
+        'agent_id' => $agent['id'],
+        'shop_id' => $shopId,
+        'enabled' => false,
+        'printer_name' => $agent['printer_name'] ?? 'Default',
+        'jobs' => []
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($action === 'poll') {
+    $printerName = (string)($agent['printer_name'] ?? 'Default');
     $stmt = $pdo->prepare('
         SELECT q.id as queue_id, q.priority, q.status,
                i.id as item_id, i.copies, i.paper_size, i.color_mode, i.sides, i.orientation,
-               d.id as doc_id, d.original_name, d.storage_path, d.mime_type
+               d.id as doc_id, d.original_name, d.storage_path, d.mime_type,
+               ? as printer_name
         FROM pf_print_queue q
         JOIN pf_order_items i ON i.id = q.order_item_id
         JOIN pf_documents d ON d.id = i.document_id
@@ -47,13 +61,15 @@ if ($action === 'poll') {
         ORDER BY q.priority ASC, q.created_at ASC
         LIMIT 10
     ');
-    $stmt->execute([$shopId]);
+    $stmt->execute([$printerName, $shopId]);
     $jobs = $stmt->fetchAll();
 
     echo json_encode([
         'ok' => true,
         'agent_id' => $agent['id'],
         'shop_id' => $shopId,
+        'enabled' => true,
+        'printer_name' => $printerName,
         'jobs' => $jobs
     ], JSON_UNESCAPED_UNICODE);
     exit;

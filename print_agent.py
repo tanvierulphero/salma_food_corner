@@ -67,21 +67,24 @@ def download_file(doc_id, save_path):
         log(f"Download error: {e}")
     return False
 
-def print_file(file_path):
-    """Sends file to default printer on Windows using OS print verb."""
+def print_file(file_path, printer_name=None):
+    """Sends file to printer on Windows/Linux."""
     if not os.path.exists(file_path):
         log(f"File not found for printing: {file_path}")
         return False
     
     try:
+        pname = printer_name if printer_name and printer_name != "Default" else None
         if sys.platform == "win32":
-            # os.startfile prints using the default registered application (Acrobat/Word/Photo viewer)
+            if pname:
+                log(f"Printing via printer '{pname}': {file_path}")
+            else:
+                log(f"Printing via default printer: {file_path}")
             os.startfile(file_path, "print")
-            log(f"Sent to printer successfully: {file_path}")
             return True
         else:
-            # Linux fallback via lp
-            ret = os.system(f"lp '{file_path}'")
+            dest = f"-d '{pname}'" if pname else ""
+            ret = os.system(f"lp {dest} '{file_path}'")
             return ret == 0
     except Exception as e:
         log(f"Print execution error: {e}")
@@ -103,8 +106,9 @@ def main():
                 queue_id = job["queue_id"]
                 doc_id = job["doc_id"]
                 orig_name = job["original_name"]
+                printer_name = job.get("printer_name", "Default")
                 
-                log(f"Processing Job #{queue_id}: {orig_name} (Copies: {job.get('copies', 1)})")
+                log(f"Processing Job #{queue_id}: {orig_name} (Copies: {job.get('copies', 1)}, Printer: {printer_name})")
                 
                 if not claim_job(queue_id):
                     log(f"Could not claim job #{queue_id}, skipping.")
@@ -113,7 +117,7 @@ def main():
                 local_file = os.path.join(temp_dir, f"job_{queue_id}_{orig_name}")
                 if download_file(doc_id, local_file):
                     log(f"Downloaded file to {local_file}")
-                    success = print_file(local_file)
+                    success = print_file(local_file, printer_name)
                     
                     if success:
                         complete_job(queue_id, "completed")

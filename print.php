@@ -121,6 +121,19 @@ function pf_ensure_token_enc_column(PDO $pdo, string $table): void {
 
 $tokenVaultKey = pf_token_cipher_key($config);
 
+function pf_ensure_printer_columns(PDO $pdo): void {
+    try {
+        $chk1 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'printer_name'");
+        if ($chk1 && !$chk1->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `printer_name` VARCHAR(150) NULL AFTER `computer_name`");
+        }
+        $chk2 = $pdo->query("SHOW COLUMNS FROM `pf_printer_agents` LIKE 'is_enabled'");
+        if ($chk2 && !$chk2->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_printer_agents` ADD COLUMN `is_enabled` TINYINT NOT NULL DEFAULT 1 AFTER `printer_name`");
+        }
+    } catch (Throwable $e) {}
+}
+
 // Ensure pf_printer_agents table exists automatically to prevent 500 errors
 try {
     $pdo->exec("
@@ -131,6 +144,8 @@ try {
          token_hash CHAR(64) NOT NULL UNIQUE,
          token_enc VARCHAR(255) NULL,
          computer_name VARCHAR(150) NULL,
+         printer_name VARCHAR(150) NULL,
+         is_enabled TINYINT NOT NULL DEFAULT 1,
          last_seen_at DATETIME NULL,
          status ENUM('active','revoked') NOT NULL DEFAULT 'active',
          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -142,6 +157,7 @@ try {
 pf_sms_ensure_tables($pdo);
 pf_ensure_token_enc_column($pdo, 'pf_printer_agents');
 pf_ensure_token_enc_column($pdo, 'pf_sms_tokens');
+pf_ensure_printer_columns($pdo);
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -424,6 +440,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $_SESSION['pf_new_plain_token'] = $plainToken;
             $_SESSION['pf_flash'] = "নতুন প্রিন্টার এজেন্ট সফলভাবে তৈরি হয়েছে! যেকোনো সময় কপি করতে পারবেন।";
+        } elseif ($action === 'update_agent_settings') {
+            $agentId = (int)($_POST['agent_id'] ?? 0);
+            $agentName = trim((string)($_POST['agent_name'] ?? 'Shop PC Agent'));
+            if ($agentName === '') $agentName = 'Shop PC Agent';
+            $printerName = trim((string)($_POST['printer_name'] ?? 'Default'));
+            $isEnabled = isset($_POST['is_enabled']) ? 1 : 0;
+
+            if ($agentId > 0) {
+                $stmt = $pdo->prepare('UPDATE pf_printer_agents SET agent_name = ?, printer_name = ?, is_enabled = ? WHERE id = ? AND shop_id = ?');
+                $stmt->execute([$agentName, $printerName, $isEnabled, $agentId, $shopId]);
+                $_SESSION['pf_flash'] = "প্রিন্টার এজেন্টের সেটিংস ও প্রিন্টার সফলভাবে আপডেট করা হয়েছে।";
+            }
         } elseif ($action === 'revoke_agent') {
             $agentId = (int)($_POST['agent_id'] ?? 0);
             if ($agentId > 0) {
@@ -782,7 +810,7 @@ a:hover{text-decoration:underline}
   <table style="margin-top:16px">
     <thead>
       <tr>
-        <th>এজেন্টের নাম</th>
+        <th>এজেন্ট ও প্রিন্টার সেটিংস</th>
         <th>টোকেন (কপি করুন)</th>
         <th>স্ট্যাটাস</th>
         <th>সর্বশেষ কানেক্ট (Last Seen)</th>
@@ -793,9 +821,36 @@ a:hover{text-decoration:underline}
     <tbody>
       <?php foreach ($agents as $ag):
         $agPlain = pf_decrypt_token($ag['token_enc'] ?? null, $tokenVaultKey);
+        $agEnabled = (int)($ag['is_enabled'] ?? 1) === 1;
+        $agPrinter = (string)($ag['printer_name'] ?? 'Default');
       ?>
       <tr>
-        <td><strong><?= h((string)$ag['agent_name']) ?></strong></td>
+        <td style="min-width:240px">
+          <form action="print.php" method="post" style="display:flex;flex-direction:column;gap:6px">
+            <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+            <input type="hidden" name="action" value="update_agent_settings">
+            <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
+            <input type="text" name="agent_name" value="<?= h((string)$ag['agent_name']) ?>" placeholder="এজেন্টের নাম" required style="font-size:12px;padding:5px 8px">
+            <select name="printer_name" style="font-size:12px;padding:5px 8px" title="একাধিক প্রিন্টারের মধ্যে থেকে এই এজেন্টের জন্য প্রিন্টার সিলেক্ট করুন">
+              <option value="Default" <?= $agPrinter==='Default'?'selected':'' ?>>ডিফল্ট প্রিন্টার (Default)</option>
+              <option value="POS Thermal 58mm" <?= $agPrinter==='POS Thermal 58mm'?'selected':'' ?>>POS Thermal 58mm</option>
+              <option value="POS Thermal 80mm" <?= $agPrinter==='POS Thermal 80mm'?'selected':'' ?>>POS Thermal 80mm</option>
+              <option value="HP LaserJet 1020" <?= $agPrinter==='HP LaserJet 1020'?'selected':'' ?>>HP LaserJet 1020</option>
+              <option value="Canon G2010" <?= $agPrinter==='Canon G2010'?'selected':'' ?>>Canon G2010</option>
+              <option value="Epson L3110" <?= $agPrinter==='Epson L3110'?'selected':'' ?>>Epson L3110</option>
+              <?php if (!in_array($agPrinter, ['Default', 'POS Thermal 58mm', 'POS Thermal 80mm', 'HP LaserJet 1020', 'Canon G2010', 'Epson L3110'], true) && $agPrinter !== ''): ?>
+              <option value="<?= h($agPrinter) ?>" selected><?= h($agPrinter) ?></option>
+              <?php endif; ?>
+            </select>
+            <div style="display:flex;align-items:center;gap:6px;font-size:12px">
+              <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+                <input type="checkbox" name="is_enabled" value="1" <?= $agEnabled ? 'checked' : '' ?>>
+                <span style="font-weight:700;color:<?= $agEnabled ? '#059669' : '#dc2626' ?>"><?= $agEnabled ? 'অটো প্রিন্ট অন (সক্রিয়)' : 'অটো প্রিন্ট অফ (বন্ধ)' ?></span>
+              </label>
+            </div>
+            <button type="submit" class="btn-xs" style="background:#0369a1;padding:4px 8px;margin-top:2px">সেটিংস ও প্রিন্টার সেভ</button>
+          </form>
+        </td>
         <td>
           <?php if ($agPlain !== null): ?>
             <div class="token-cell">
