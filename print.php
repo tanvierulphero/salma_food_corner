@@ -236,6 +236,7 @@ pf_sms_ensure_tables($pdo);
 pf_ensure_token_enc_column($pdo, 'pf_printer_agents');
 pf_ensure_token_enc_column($pdo, 'pf_sms_tokens');
 pf_ensure_printer_columns($pdo);
+pf_ensure_order_edit_columns($pdo);
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -254,11 +255,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $stmt->execute([$orderStatus, $orderId, $shopId]);
 
                 $autoEnqueued = 0;
-                $shouldEnqueue = ($orderStatus === 'queued')
+                $forceManualEnqueue = ($orderStatus === 'queued');
+                $shouldEnqueue = $forceManualEnqueue
                     || (pf_has_auto_print_enabled($pdo, $shopId)
                         && $orderStatus === 'confirmed');
                 if ($shouldEnqueue) {
-                    $autoEnqueued = pf_enqueue_order_items($pdo, $shopId, $orderId, true);
+                    $autoEnqueued = pf_enqueue_order_items($pdo, $shopId, $orderId, true, $forceManualEnqueue);
                 }
 
                 if ($autoEnqueued > 0) {
@@ -269,7 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
         } elseif ($action === 'enqueue_print') {
             $orderId = (int)($_POST['order_id'] ?? 0);
-            $queuedCount = pf_enqueue_order_items($pdo, $shopId, $orderId, false);
+            $queuedCount = pf_enqueue_order_items($pdo, $shopId, $orderId, false, true);
 
             if ($queuedCount > 0) {
                 if (!pf_has_auto_print_enabled($pdo, $shopId)) {
@@ -535,11 +537,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $qStmt = $pdo->prepare(
                         'SELECT id FROM pf_orders
                          WHERE shop_id = ?
-                           AND order_status IN ("queued", "confirmed")'
+                           AND order_status IN ("queued", "confirmed")
+                           AND COALESCE(print_mode, "as_is") <> "needs_edit"'
                     );
                     $qStmt->execute([$shopId]);
                     foreach ($qStmt->fetchAll() as $qOrd) {
-                        if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true) > 0) {
+                        if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true, false) > 0) {
                             $autoSyncedOrders++;
                         }
                     }
@@ -559,11 +562,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $qStmt = $pdo->prepare(
                     'SELECT id FROM pf_orders
                      WHERE shop_id = ?
-                       AND order_status IN ("queued", "confirmed")'
+                       AND order_status IN ("queued", "confirmed")
+                       AND COALESCE(print_mode, "as_is") <> "needs_edit"'
                 );
                 $qStmt->execute([$shopId]);
                 foreach ($qStmt->fetchAll() as $qOrd) {
-                    if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true) > 0) {
+                    if (pf_enqueue_order_items($pdo, $shopId, (int)$qOrd['id'], true, false) > 0) {
                         $autoSyncedOrders++;
                     }
                 }
@@ -736,7 +740,92 @@ function pf_render_configured_agent_py(PDO $pdo, int $agId, int $shopId, string 
     return $pyContent;
 }
 
-function pf_build_windows_installer_bat(string $pyContent): string {
+function pf_build_zip_archive(array $files): string {
+    $t = getdate();
+    $dosTime = (($t['hours'] & 0x1F) << 11) | (($t['minutes'] & 0x3F) << 5) | (($t['seconds'] >> 1) & 0x1F);
+    $dosDate = ((max(1980, $t['year']) - 1980) << 9) | (($t['mon'] & 0x0F) << 5) | ($t['mday'] & 0x1F);
+    $hasDeflate = function_exists('gzdeflate');
+
+    $body = '';
+    $cd = '';
+    $offset = 0;
+    $count = 0;
+
+    foreach ($files as $name => $rawData) {
+        $name = str_replace('\\', '/', (string)$name);
+        $rawData = (string)$rawData;
+        $uncLen = strlen($rawData);
+        $crc = crc32($rawData);
+        $method = 0;
+        $compData = $rawData;
+
+        if ($hasDeflate && $uncLen > 0) {
+            $deflated = @gzdeflate($rawData, 6);
+            if ($deflated !== false && strlen($deflated) < $uncLen) {
+                $method = 8;
+                $compData = $deflated;
+            }
+        }
+        $compLen = strlen($compData);
+        $nameLen = strlen($name);
+
+        $localHeader = pack(
+            'VvvvvvVVVvv',
+            0x04034b50,
+            20,
+            0x0800,
+            $method,
+            $dosTime,
+            $dosDate,
+            $crc,
+            $compLen,
+            $uncLen,
+            $nameLen,
+            0
+        );
+        $body .= $localHeader . $name . $compData;
+
+        $cd .= pack(
+            'VvvvvvvVVVvvvvvVV',
+            0x02014b50,
+            20,
+            20,
+            0x0800,
+            $method,
+            $dosTime,
+            $dosDate,
+            $crc,
+            $compLen,
+            $uncLen,
+            $nameLen,
+            0,
+            0,
+            0,
+            0,
+            0,
+            $offset
+        ) . $name;
+
+        $offset += strlen($localHeader) + $nameLen + $compLen;
+        $count++;
+    }
+
+    $eocd = pack(
+        'VvvvvVVv',
+        0x06054b50,
+        0,
+        0,
+        $count,
+        $count,
+        strlen($cd),
+        strlen($body),
+        0
+    );
+
+    return $body . $cd . $eocd;
+}
+
+function pf_build_windows_installer_zip(string $pyContent): string {
     $runLoopBat = implode("\r\n", [
         '@echo off',
         'cd /d "%~dp0"',
@@ -814,28 +903,32 @@ function pf_build_windows_installer_bat(string $pyContent): string {
         '',
     ]);
 
-    $payloads = [
-        'print_agent.py' => $pyContent,
-        'Run_Agent_Loop.bat' => $runLoopBat,
-        'Start_Silent.vbs' => $startSilentVbs,
-        'View_Live_Log.bat' => $viewLogBat,
-        'Uninstall_PrintFlow_Agent.bat' => $uninstallBat,
-    ];
-
-    $batLines = [
+    $installBat = implode("\r\n", [
         '@echo off',
         'title PrintFlow Auto-Print Agent Installer',
         'color 0A',
         'setlocal',
         '',
+        'set "SRC_DIR=%~dp0files"',
         'set "INSTALL_DIR=%LOCALAPPDATA%\\PrintFlowAgent"',
         'set "SM_DIR=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\PrintFlow Agent"',
-        'set "SELF=%~f0"',
         '',
         'echo ========================================================',
-        'echo   PrintFlow Auto-Print Agent - 1-Click Windows Installer',
+        'echo   PrintFlow Auto-Print Agent - Windows Installer',
         'echo ========================================================',
         'echo.',
+        'if not exist "%SRC_DIR%\\print_agent.py" (',
+        '  echo ERROR: "files\\print_agent.py" not found!',
+        '  echo.',
+        '  echo Please EXTRACT / UNZIP "PrintFlow_Agent_Installer.zip" first:',
+        '  echo   1. Right-click PrintFlow_Agent_Installer.zip',
+        '  echo   2. Click "Extract All..."',
+        '  echo   3. Open the extracted folder and double-click Install_PrintFlow_Agent.bat',
+        '  echo.',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        '',
         'echo Install folder: %INSTALL_DIR%',
         'echo.',
         '',
@@ -882,10 +975,14 @@ function pf_build_windows_installer_bat(string $pyContent): string {
         '  )',
         ')',
         '',
-        'echo [5/6] Installing configured agent files...',
-        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$lines = Get-Content -LiteralPath $env:SELF; foreach ($name in @(\'print_agent.py\',\'Run_Agent_Loop.bat\',\'Start_Silent.vbs\',\'View_Live_Log.bat\',\'Uninstall_PrintFlow_Agent.bat\')) { $s = [Array]::IndexOf($lines, (\':: ===PF_B64_START:\' + $name + \'===\')) + 1; $e = [Array]::IndexOf($lines, (\':: ===PF_B64_END:\' + $name + \'===\')) - 1; if ($s -le 0 -or $e -lt $s) { exit 2 }; $b64 = ($lines[$s..$e] -join \'\').Trim(); [IO.File]::WriteAllBytes((Join-Path $env:INSTALL_DIR $name), [Convert]::FromBase64String($b64)) }"',
-        'if errorlevel 1 (',
-        '  echo ERROR: Failed to extract PrintFlow agent files!',
+        'echo [5/6] Copying configured PrintFlow agent files...',
+        'copy /y "%SRC_DIR%\\print_agent.py" "%INSTALL_DIR%\\print_agent.py" >nul',
+        'copy /y "%SRC_DIR%\\Run_Agent_Loop.bat" "%INSTALL_DIR%\\Run_Agent_Loop.bat" >nul',
+        'copy /y "%SRC_DIR%\\Start_Silent.vbs" "%INSTALL_DIR%\\Start_Silent.vbs" >nul',
+        'copy /y "%SRC_DIR%\\View_Live_Log.bat" "%INSTALL_DIR%\\View_Live_Log.bat" >nul',
+        'copy /y "%SRC_DIR%\\Uninstall_PrintFlow_Agent.bat" "%INSTALL_DIR%\\Uninstall_PrintFlow_Agent.bat" >nul',
+        'if not exist "%INSTALL_DIR%\\print_agent.py" (',
+        '  echo ERROR: Failed to copy PrintFlow agent files to %INSTALL_DIR%',
         '  pause',
         '  exit /b 1',
         ')',
@@ -934,28 +1031,52 @@ function pf_build_windows_installer_bat(string $pyContent): string {
         ')',
         'goto :eof',
         '',
-    ];
+    ]);
 
-    $out = implode("\r\n", $batLines) . "\r\n";
-    foreach ($payloads as $fileName => $rawContent) {
-        $b64Wrapped = trim(chunk_split(base64_encode($rawContent), 76, "\r\n"));
-        $out .= ":: ===PF_B64_START:{$fileName}===\r\n{$b64Wrapped}\r\n:: ===PF_B64_END:{$fileName}===\r\n";
-    }
-    return $out;
+    $readmeTxt = implode("\r\n", [
+        'PrintFlow Auto-Print Agent (Windows Auto-Start Installer)',
+        '========================================================',
+        '',
+        '1. Right-click "PrintFlow_Agent_Installer.zip" and choose "Extract All...".',
+        '2. Open the extracted folder and double-click "Install_PrintFlow_Agent.bat".',
+        '   (If Windows Defender SmartScreen appears, click "More info" -> "Run anyway".)',
+        '3. Done! The agent starts immediately in the background and will auto-start',
+        '   every time Windows boots up.',
+        '',
+        'Start Menu shortcuts added:',
+        '  - View PrintFlow Agent Log',
+        '  - Start PrintFlow Agent',
+        '  - Uninstall PrintFlow Agent',
+        '',
+    ]);
+
+    return pf_build_zip_archive([
+        'Install_PrintFlow_Agent.bat' => $installBat,
+        'README.txt' => $readmeTxt,
+        'files/print_agent.py' => $pyContent,
+        'files/Run_Agent_Loop.bat' => $runLoopBat,
+        'files/Start_Silent.vbs' => $startSilentVbs,
+        'files/View_Live_Log.bat' => $viewLogBat,
+        'files/Uninstall_PrintFlow_Agent.bat' => $uninstallBat,
+    ]);
 }
 
-// Handle pre-configured print_agent.py, 1-click Windows Auto-Start Installer & portable .bat launcher downloads
+// Handle pre-configured print_agent.py, 1-click Windows Auto-Start Installer (.zip) & portable .bat launcher downloads
 if (isset($_GET['download_agent_installer'])) {
     try {
         $agId = (int)$_GET['download_agent_installer'];
         $pyContent = pf_render_configured_agent_py($pdo, $agId, $shopId, $tokenVaultKey);
         if ($pyContent !== null) {
-            $installerBat = pf_build_windows_installer_bat($pyContent);
-            header('Content-Type: application/octet-stream');
-            header('Content-Disposition: attachment; filename="Install_PrintFlow_Agent.bat"');
+            $zipData = pf_build_windows_installer_zip($pyContent);
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+            header('Content-Type: application/zip');
+            header('Content-Disposition: attachment; filename="PrintFlow_Agent_Installer.zip"');
+            header('X-Content-Type-Options: nosniff');
             header('Cache-Control: no-store');
-            header('Content-Length: ' . strlen($installerBat));
-            echo $installerBat;
+            header('Content-Length: ' . strlen($zipData));
+            echo $zipData;
             exit;
         }
     } catch (Throwable $e) {}
@@ -1048,6 +1169,79 @@ if (isset($_GET['download_doc']) || isset($_GET['view_doc'])) {
     exit('ফাইল পাওয়া যায়নি বা মুছে ফেলা হয়েছে।');
 }
 
+function pf_compute_orders_signature(PDO $pdo, int $shopId): array {
+    $orderRows = [];
+    try {
+        $stmt = $pdo->prepare('
+            SELECT id, order_status
+            FROM pf_orders
+            WHERE shop_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100
+        ');
+        $stmt->execute([$shopId]);
+        $orderRows = $stmt->fetchAll();
+    } catch (Throwable $e) {
+        $orderRows = [];
+    }
+
+    $maxOrderId = 0;
+    $parts = [];
+    foreach ($orderRows as $row) {
+        $oid = (int)($row['id'] ?? 0);
+        if ($oid > $maxOrderId) {
+            $maxOrderId = $oid;
+        }
+        $parts[] = $oid . ':' . (string)($row['order_status'] ?? '');
+    }
+
+    $qSummary = '0:0:0:0:0:0';
+    try {
+        $qStmt = $pdo->prepare('
+            SELECT COUNT(*) AS cnt,
+                   COALESCE(MAX(id), 0) AS max_id,
+                   COALESCE(SUM(status = "waiting"), 0) AS w,
+                   COALESCE(SUM(status IN ("claimed","processing")), 0) AS p,
+                   COALESCE(SUM(status = "completed"), 0) AS c,
+                   COALESCE(SUM(status = "failed"), 0) AS f
+            FROM pf_print_queue
+            WHERE shop_id = ?
+        ');
+        $qStmt->execute([$shopId]);
+        $qRow = $qStmt->fetch();
+        if ($qRow) {
+            $qSummary = (int)$qRow['cnt'] . ':' . (int)$qRow['max_id'] . ':'
+                . (int)$qRow['w'] . ':' . (int)$qRow['p'] . ':'
+                . (int)$qRow['c'] . ':' . (int)$qRow['f'];
+        }
+    } catch (Throwable $e) {}
+
+    $rawSig = count($orderRows) . '|' . $maxOrderId . '|' . $qSummary . '|' . implode(',', $parts);
+    return [
+        'signature' => sha1($rawSig),
+        'order_count' => count($orderRows),
+        'max_order_id' => $maxOrderId,
+    ];
+}
+
+// Lightweight live-polling endpoint for instant order refresh on print.php
+if (isset($_GET['check_orders'])) {
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $sigData = pf_compute_orders_signature($pdo, $shopId);
+    echo json_encode([
+        'ok' => true,
+        'signature' => $sigData['signature'],
+        'order_count' => $sigData['order_count'],
+        'max_order_id' => $sigData['max_order_id'],
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // Fetch orders safely (using subqueries for latest payment to avoid duplicate rows)
 $orders = [];
 $completedFilesCount = 0;
@@ -1106,6 +1300,10 @@ try {
     $cleanupCountStmt->execute([$shopId]);
     $completedFilesCount = (int)$cleanupCountStmt->fetchColumn();
 } catch (Throwable $e) {}
+
+$liveOrdersMeta = pf_compute_orders_signature($pdo, $shopId);
+$initialOrdersSig = $liveOrdersMeta['signature'];
+$initialMaxOrderId = $liveOrdersMeta['max_order_id'];
 
 // Storage summary across active files
 $activeFileCount = 0;
@@ -1236,18 +1434,38 @@ a:hover{text-decoration:underline}
 .btn-view:hover{background:#334155}
 .token-cell{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .token-code{display:inline-block;background:#f1f5f9;border:1px solid #cbd5e1;color:#0f172a;padding:3px 7px;border-radius:5px;font-size:11px;user-select:all;word-break:break-all;max-width:260px}
+.btn-settings{display:inline-flex;align-items:center;gap:6px;background:#0f5132;color:#fff;border:1px solid #a7f3d0;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer}
+.btn-settings:hover{background:#0b3d26}
+.btn-settings.is-open{background:#fff;color:#0f5132;border-color:#fff}
+.status-dot{width:8px;height:8px;border-radius:999px;display:inline-block}
 </style>
 </head>
 <body>
 <header>
-  <h2><?= h($shopName) ?> — প্রিন্ট অর্ডার ও অটো প্রিন্ট এজেন্ট</h2>
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+  <h2><?= h($shopName) ?> — প্রিন্ট অর্ডার ড্যাশবোর্ড</h2>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <form action="print.php" method="post" style="display:flex;align-items:center;gap:6px">
       <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
       <input type="hidden" name="action" value="update_shop_name">
       <input type="text" name="shop_name" value="<?= h($shopName) ?>" placeholder="দোকানের নাম" required style="padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid #a7f3d0;background:#fff;color:#111;width:170px">
       <button type="submit" style="padding:5px 10px;font-size:12px;background:#0f5132;border:1px solid #a7f3d0;border-radius:6px">নাম সেভ</button>
     </form>
+    <?php
+      $dotColor = '#94a3b8';
+      if ($activeAgentsCount > 0) {
+        if ($autoPrintEnabledAgentsCount === 0) {
+          $dotColor = '#f87171';
+        } elseif ($onlineAgentsCount > 0) {
+          $dotColor = '#4ade80';
+        } else {
+          $dotColor = '#fbbf24';
+        }
+      }
+    ?>
+    <button type="button" id="toggleSettingsBtn" class="btn-settings" aria-expanded="<?= $newPlainToken ? 'true' : 'false' ?>" aria-controls="agentSettingsCard">
+      <span class="status-dot" style="background:<?= $dotColor ?>"></span>
+      ⚙ সেটিংস
+    </button>
     <a href="index.php" style="color:#fff">গ্রাহক পেজ</a>
   </div>
 </header>
@@ -1268,11 +1486,31 @@ a:hover{text-decoration:underline}
 </div>
 <?php endif; ?>
 
-<!-- Printer Agents Management Card -->
-<div class="card">
+<?php if ($activeAgentsCount > 0 && $autoPrintEnabledAgentsCount === 0): ?>
+<div class="note note-error" style="margin-top:0;margin-bottom:14px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+  <div>
+    <strong>অটো প্রিন্ট বন্ধ (OFF) আছে!</strong> চালু থাকলে অর্ডার হওয়ার সাথে সাথেই প্রিন্ট হবে।
+  </div>
+  <form action="print.php" method="post" style="margin:0">
+    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+    <input type="hidden" name="action" value="quick_toggle_autoprint">
+    <input type="hidden" name="target_enabled" value="1">
+    <button type="submit" style="background:#146c43;padding:7px 14px;font-size:13px">১-ক্লিকে অটো প্রিন্ট চালু করুন (ON)</button>
+  </form>
+</div>
+<?php endif; ?>
+
+<?php if ($waitingQueueCount > 0): ?>
+<div class="note" style="margin-top:0;margin-bottom:14px;font-size:12px;background:#ecfdf5;border-color:#a7f3d0;color:#065f46">
+  বর্তমানে প্রিন্ট কিউ-তে <strong><?= $waitingQueueCount ?>টি ফাইল</strong> প্রিন্ট হওয়ার অপেক্ষায় আছে।
+</div>
+<?php endif; ?>
+
+<!-- Printer Agents Management Card (inside Settings toggle) -->
+<div class="card" id="agentSettingsCard" style="<?= $newPlainToken ? '' : 'display:none' ?>">
   <div class="card-head">
     <div>
-      <h3 style="margin:0 0 4px">অটো প্রিন্টার এজেন্ট ও টোকেন ম্যানেজমেন্ট</h3>
+      <h3 style="margin:0 0 4px">অটো প্রিন্টার এজেন্ট ও টোকেন ম্যানেজমেন্ট (সেটিংস)</h3>
       <p style="margin:0;color:#64748b;font-size:13px">সিপ্যানেলে না ঢুকে সরাসরি এখান থেকে নতুন টোকেন তৈরি, বাতিল বা পুরাতন টোকেন স্থায়ীভাবে মুছে ফেলুন।</p>
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1288,6 +1526,7 @@ a:hover{text-decoration:underline}
         <button type="submit" class="btn-danger">বাতিল সব টোকেন মুছুন (<?= $revokedAgentsCount ?>টি)</button>
       </form>
       <?php endif; ?>
+      <button type="button" id="closeSettingsBtn" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:6px 12px;font-size:12px">বন্ধ করুন ×</button>
     </div>
   </div>
 
@@ -1300,30 +1539,12 @@ a:hover{text-decoration:underline}
 
   <div class="note" style="margin-top:12px;margin-bottom:0;font-size:12px;line-height:1.6">
     <strong>১-ক্লিক অটো-স্টার্ট ইন্সটলার:</strong>
-    টোকেনের নিচ থেকে <strong>Install_PrintFlow_Agent.bat</strong> ডাউনলোড করে একবার ডাবল-ক্লিক করুন — কোনো কোড এডিট বা <code>pip install</code> ছাড়াই এজেন্ট ইন্সটল হয়ে যাবে এবং <strong>কম্পিউটার চালু হলেই ব্যাকগ্রাউন্ডে অটোমেটিক চালু হবে</strong>!
+    টোকেনের নিচ থেকে <strong>PrintFlow_Agent_Installer.zip</strong> ডাউনলোড করে Extract (Unzip) করুন এবং <code>Install_PrintFlow_Agent.bat</code>-এ একবার ডাবল-ক্লিক করুন — কোনো কোড এডিট বা <code>pip install</code> ছাড়াই এজেন্ট ইন্সটল হয়ে যাবে এবং <strong>কম্পিউটার চালু হলেই ব্যাকগ্রাউন্ডে অটোমেটিক চালু হবে</strong>!
   </div>
 
-  <?php if ($activeAgentsCount > 0 && $autoPrintEnabledAgentsCount === 0): ?>
-  <div class="note note-error" style="margin-top:10px;margin-bottom:0;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-    <div>
-      <strong>অটো প্রিন্ট বন্ধ (OFF) আছে!</strong> চালু থাকলে অর্ডার হওয়ার সাথে সাথেই প্রিন্ট হবে।
-    </div>
-    <form action="print.php" method="post" style="margin:0">
-      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-      <input type="hidden" name="action" value="quick_toggle_autoprint">
-      <input type="hidden" name="target_enabled" value="1">
-      <button type="submit" style="background:#146c43;padding:7px 14px;font-size:13px">১-ক্লিকে অটো প্রিন্ট চালু করুন (ON)</button>
-    </form>
-  </div>
-  <?php elseif ($activeAgentsCount > 0 && $onlineAgentsCount === 0): ?>
+  <?php if ($activeAgentsCount > 0 && $autoPrintEnabledAgentsCount > 0 && $onlineAgentsCount === 0): ?>
   <div class="note note-error" style="margin-top:10px;margin-bottom:0;font-size:13px">
-    <strong>দোকানের পিসির প্রিন্ট এজেন্ট (print_agent.py) এই মুহূর্তে কানেক্টেড নয়!</strong> নিচের তালিকা থেকে <code>Install_PrintFlow_Agent.bat</code> ইন্সটলার ডাউনলোড করে একবার চালু করুন।
-  </div>
-  <?php endif; ?>
-
-  <?php if ($waitingQueueCount > 0): ?>
-  <div class="note" style="margin-top:10px;margin-bottom:0;font-size:12px;background:#ecfdf5;border-color:#a7f3d0;color:#065f46">
-    বর্তমানে প্রিন্ট কিউ-তে <strong><?= $waitingQueueCount ?>টি ফাইল</strong> প্রিন্ট হওয়ার অপেক্ষায় আছে।
+    <strong>দোকানের পিসির প্রিন্ট এজেন্ট (print_agent.py) এই মুহূর্তে কানেক্টেড নয়!</strong> নিচের তালিকা থেকে <code>PrintFlow_Agent_Installer.zip</code> ইন্সটলার ডাউনলোড করে Extract দিয়ে একবার <code>Install_PrintFlow_Agent.bat</code> চালু করুন।
   </div>
   <?php endif; ?>
 
@@ -1432,9 +1653,9 @@ a:hover{text-decoration:underline}
             </div>
             <?php if (($ag['status'] ?? '') === 'active'): ?>
               <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px">
-                <a href="print.php?download_agent_installer=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#0369a1;color:#fff;text-decoration:none">⬇ উইন্ডোজ ইন্সটলার (অটো-স্টার্ট)</a>
-                <a href="print.php?download_agent_py=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#146c43;color:#fff;text-decoration:none">⬇ print_agent.py</a>
-                <a href="print.php?download_agent_bat=<?= (int)$ag['id'] ?>" class="btn-xs" style="background:#0f766e;color:#fff;text-decoration:none">▶ Start_Auto_Print.bat</a>
+                <a href="print.php?download_agent_installer=<?= (int)$ag['id'] ?>" download="PrintFlow_Agent_Installer.zip" class="btn-xs" style="background:#0369a1;color:#fff;text-decoration:none">⬇ উইন্ডোজ ইন্সটলার (.zip অটো-স্টার্ট)</a>
+                <a href="print.php?download_agent_py=<?= (int)$ag['id'] ?>" download="print_agent.py" class="btn-xs" style="background:#146c43;color:#fff;text-decoration:none">⬇ print_agent.py</a>
+                <a href="print.php?download_agent_bat=<?= (int)$ag['id'] ?>" download="Start_Auto_Print.bat" class="btn-xs" style="background:#0f766e;color:#fff;text-decoration:none">▶ Start_Auto_Print.bat</a>
               </div>
             <?php endif; ?>
           <?php else: ?>
@@ -1477,11 +1698,15 @@ a:hover{text-decoration:underline}
 </div>
 
 <!-- Orders Management Card -->
-<div class="card">
+<div class="card" id="ordersCard" data-orders-sig="<?= h($initialOrdersSig) ?>" data-max-order-id="<?= (int)$initialMaxOrderId ?>">
+  <div id="newOrderBanner" class="note" style="display:none;margin-top:0;margin-bottom:12px;background:#dcfce7;border-color:#86efac;color:#166534;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <strong id="newOrderBannerText">নতুন অর্ডার বা স্ট্যাটাস আপডেট এসেছে!</strong>
+    <a href="print.php" style="display:inline-block;background:#146c43;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:700">এখনই রিফ্রেশ করুন</a>
+  </div>
   <div class="card-head">
     <div>
       <h3 style="margin:0 0 4px">সকল প্রিন্ট অর্ডার তালিকা</h3>
-      <p style="margin:0;color:#64748b;font-size:13px">কাজ শেষে গ্রাহকের পাঠানো ফাইল বা সম্পূর্ণ অর্ডার এখান থেকে মুছে দিলে cPanel স্টোরেজ ও ডাটাবেজ থেকেও মুছে যাবে।</p>
+      <p style="margin:0;color:#64748b;font-size:13px">কাজ শেষে গ্রাহকের পাঠানো ফাইল বা সম্পূর্ণ অর্ডার এখান থেকে মুছে দিলে cPanel স্টোরেজ ও ডাটাবেজ থেকেও মুছে যাবে। (নতুন অর্ডার এলে পেজটি অটো রিফ্রেশ হবে।)</p>
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <span class="stats-pill">
@@ -1522,10 +1747,17 @@ a:hover{text-decoration:underline}
                 $activeItemsCount++;
               }
             }
+            $ordPrintMode = strtolower(trim((string)($o['print_mode'] ?? 'as_is')));
+            $ordCustomerNote = trim((string)($o['customer_note'] ?? ''));
           ?>
             <tr>
               <td>
                 <strong><?= h((string)$o['order_number']) ?></strong>
+                <?php if ($ordPrintMode === 'needs_edit'): ?>
+                  <div><span class="badge-count" style="margin-left:0;margin-top:4px;background:#fef3c7;color:#92400e;border-color:#fcd34d">✂️ এডিট করতে হবে (অটো প্রিন্ট নয়)</span></div>
+                <?php else: ?>
+                  <div><span class="badge-count" style="margin-left:0;margin-top:4px;background:#dcfce7;color:#166534;border-color:#bbf7d0">🖨️ যা আছে তাই প্রিন্ট</span></div>
+                <?php endif; ?>
                 <?php if ($totalItems > 1): ?>
                   <div><span class="badge-count" style="margin-left:0;margin-top:4px"><?= $totalItems ?>টি ফাইল</span></div>
                 <?php endif; ?>
@@ -1534,6 +1766,11 @@ a:hover{text-decoration:underline}
               <td>
                 <div><strong><?= h((string)($o['customer_name'] ?? 'অজানা')) ?></strong></div>
                 <div style="font-size:12px;color:#64748b"><?= h((string)($o['customer_phone'] ?? '')) ?></div>
+                <?php if ($ordCustomerNote !== ''): ?>
+                  <div style="margin-top:5px;font-size:11px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:4px 7px;border-radius:6px;max-width:210px">
+                    <strong>নোট:</strong> <?= h($ordCustomerNote) ?>
+                  </div>
+                <?php endif; ?>
               </td>
               <td>
                 <?php if (empty($orderItems)): ?>
@@ -1719,6 +1956,8 @@ a:hover{text-decoration:underline}
     }
   });
 
+  var isDirectPrinting = false;
+
   document.addEventListener('click', function (e) {
     var dpBtn = e.target.closest('.js-direct-print');
     if (dpBtn) {
@@ -1726,9 +1965,11 @@ a:hover{text-decoration:underline}
       var frame = document.getElementById('directPrintFrame');
       if (!url || !frame) return;
       var origText = dpBtn.textContent;
+      isDirectPrinting = true;
       dpBtn.disabled = true;
       dpBtn.textContent = 'লোড হচ্ছে...';
       frame.onload = function () {
+        isDirectPrinting = false;
         dpBtn.disabled = false;
         dpBtn.textContent = origText;
         try {
@@ -1741,6 +1982,114 @@ a:hover{text-decoration:underline}
       frame.src = url + '&_t=' + Date.now();
     }
   });
+
+  var settingsCard = document.getElementById('agentSettingsCard');
+  var toggleSettingsBtn = document.getElementById('toggleSettingsBtn');
+  var closeSettingsBtn = document.getElementById('closeSettingsBtn');
+  var hasNewToken = <?= $newPlainToken ? 'true' : 'false' ?>;
+
+  function setSettingsOpen(open) {
+    if (!settingsCard || !toggleSettingsBtn) return;
+    settingsCard.style.display = open ? 'block' : 'none';
+    toggleSettingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggleSettingsBtn.classList.toggle('is-open', open);
+    try {
+      sessionStorage.setItem('pf_settings_open', open ? '1' : '0');
+    } catch (e) {}
+  }
+
+  if (toggleSettingsBtn && settingsCard) {
+    var savedOpen = false;
+    try {
+      savedOpen = sessionStorage.getItem('pf_settings_open') === '1';
+    } catch (e) {}
+    if (hasNewToken || savedOpen) {
+      setSettingsOpen(true);
+    }
+
+    toggleSettingsBtn.addEventListener('click', function () {
+      var isCurrentlyOpen = settingsCard.style.display !== 'none';
+      setSettingsOpen(!isCurrentlyOpen);
+    });
+  }
+
+  if (closeSettingsBtn) {
+    closeSettingsBtn.addEventListener('click', function () {
+      setSettingsOpen(false);
+    });
+  }
+
+  // Live auto-refresh when customer uploads a new order on index.php (or status/queue updates)
+  var ordersCard = document.getElementById('ordersCard');
+  var newOrderBanner = document.getElementById('newOrderBanner');
+  var newOrderBannerText = document.getElementById('newOrderBannerText');
+  if (ordersCard && window.fetch) {
+    var initialOrdersSig = ordersCard.getAttribute('data-orders-sig') || '';
+    var initialMaxOrderId = parseInt(ordersCard.getAttribute('data-max-order-id') || '0', 10) || 0;
+    var pollInFlight = false;
+    var pendingOrderRefresh = false;
+
+    function isUserBusy() {
+      if (isDirectPrinting) return true;
+      var active = document.activeElement;
+      if (active) {
+        var tag = (active.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function performSafeReload(isNewOrder) {
+      if (!isUserBusy()) {
+        window.location.replace('print.php');
+        return;
+      }
+      pendingOrderRefresh = true;
+      if (newOrderBanner) {
+        newOrderBanner.style.display = 'flex';
+      }
+      if (newOrderBannerText) {
+        newOrderBannerText.textContent = isNewOrder
+          ? 'নতুন প্রিন্ট অর্ডার এসেছে! কাজ শেষ হলে রিফ্রেশ করুন।'
+          : 'অর্ডার বা প্রিন্ট স্ট্যাটাস আপডেট হয়েছে!';
+      }
+    }
+
+    function pollOrders() {
+      if (pollInFlight || document.hidden) return;
+      pollInFlight = true;
+      fetch('print.php?check_orders=1&_t=' + Date.now(), {
+        cache: 'no-store',
+        headers: { 'Accept': 'application/json' }
+      })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (!data || !data.ok || typeof data.signature !== 'string') return;
+          if (data.signature !== initialOrdersSig) {
+            var isNew = (parseInt(data.max_order_id || '0', 10) || 0) > initialMaxOrderId;
+            performSafeReload(isNew);
+          }
+        })
+        .catch(function () {})
+        .finally(function () {
+          pollInFlight = false;
+        });
+    }
+
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) {
+        if (pendingOrderRefresh && !isUserBusy()) {
+          window.location.replace('print.php');
+        } else {
+          pollOrders();
+        }
+      }
+    });
+
+    setInterval(pollOrders, 2000);
+  }
 })();
 </script>
 <iframe id="directPrintFrame" style="position:fixed;width:0;height:0;border:0;visibility:hidden" aria-hidden="true"></iframe>

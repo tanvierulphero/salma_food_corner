@@ -79,7 +79,25 @@ import { DocumentComputerDashboardTab } from './components/documentComputer/Docu
 import { StockReminderCenter } from './components/documentComputer/StockReminderCenter';
 import { ShopQrModal } from './components/documentComputer/ShopQrModal';
 import { SmsVerifyModal } from './components/documentComputer/SmsVerifyModal';
+import {
+  applyPurchaseDuePayment,
+  applyPurchaseToInventory,
+  createPurchaseRecord,
+  type PurchaseRecord,
+} from './utils/documentComputerPurchase';
+import {
+  DEFAULT_INVOICE_SHOP_SETTINGS,
+  applyInvoiceDuePayment,
+  createSalesInvoiceRecord,
+  deductInvoiceItemsFromInventory,
+  type InvoicePaperSize,
+  type InvoiceRotation,
+  type InvoiceShopSettings,
+  type SalesInvoiceRecord,
+} from './utils/documentComputerInvoice';
 import type { CustomerEntryInput } from './components/documentComputer/DocumentComputerBakiLoanTab';
+import type { PurchaseFormSubmitPayload } from './components/documentComputer/DocumentComputerPurchaseModal';
+import type { SalesInvoiceSubmitPayload } from './components/documentComputer/DocumentComputerSalesInvoiceModal';
 
 const DocumentComputerLedgerTab = lazy(() =>
   import('./components/documentComputer/DocumentComputerLedgerTab').then((m) => ({ default: m.DocumentComputerLedgerTab }))
@@ -117,6 +135,9 @@ const DOCUMENT_COMPUTER_SAVINGS_KEY = 'document_computer_savings';
 const DOCUMENT_COMPUTER_SAVINGS_FUNDS_KEY = 'document_computer_savings_funds';
 const DOCUMENT_COMPUTER_LOSSES_KEY = 'document_computer_losses';
 const DOCUMENT_COMPUTER_TOOLS_KEY = 'document_computer_tools';
+const DOCUMENT_COMPUTER_PURCHASES_KEY = 'document_computer_purchases';
+const DOCUMENT_COMPUTER_SALES_INVOICES_KEY = 'document_computer_sales_invoices';
+const DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY = 'document_computer_invoice_settings';
 const DOCUMENT_COMPUTER_DEMO_RESET_KEY = 'document_computer_demo_cleared_v1';
 const DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY = 'document_computer_reminder_dismissed_v1';
 
@@ -233,10 +254,45 @@ export default function DocumentComputerApp() {
   const [tools, setTools] = useState<DocumentComputerToolItem[]>(() =>
     normalizeDocumentComputerTools(loadStoredArray<DocumentComputerToolItem>(DOCUMENT_COMPUTER_TOOLS_KEY, () => []))
   );
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>(() =>
+    loadStoredArray<PurchaseRecord>(DOCUMENT_COMPUTER_PURCHASES_KEY, () => [])
+  );
+  const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRecord[]>(() =>
+    loadStoredArray<SalesInvoiceRecord>(DOCUMENT_COMPUTER_SALES_INVOICES_KEY, () => [])
+  );
+  const [invoiceShopSettings, setInvoiceShopSettings] = useState<InvoiceShopSettings>(() => {
+    try {
+      const raw = localStorage.getItem(DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_INVOICE_SHOP_SETTINGS, ...parsed };
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_INVOICE_SHOP_SETTINGS;
+  });
 
   useEffect(() => {
     localStorage.setItem(DOCUMENT_COMPUTER_TOOLS_KEY, JSON.stringify(tools));
   }, [tools]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_PURCHASES_KEY, JSON.stringify(purchases));
+  }, [purchases]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_SALES_INVOICES_KEY, JSON.stringify(salesInvoices));
+  }, [salesInvoices]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY,
+      JSON.stringify(invoiceShopSettings)
+    );
+  }, [invoiceShopSettings]);
 
   useEffect(() => {
     if (localStorage.getItem(DOCUMENT_COMPUTER_DEMO_RESET_KEY) !== 'true') {
@@ -893,6 +949,315 @@ export default function DocumentComputerApp() {
       setTransactions((prev) => [expTx, ...prev]);
     }
     showToast(`${target.name} (+${addedQty} পিস) স্টকে যোগ হয়েছে।`);
+  };
+
+  const handleSavePurchase = (payload: PurchaseFormSubmitPayload): boolean => {
+    const now = Date.now();
+    const record = createPurchaseRecord({
+      supplierName: payload.supplierName,
+      supplierPhone: payload.supplierPhone,
+      invoiceNo: payload.invoiceNo,
+      date: payload.date,
+      time: getCurrentTime12h(),
+      items: payload.items,
+      paidAmount: payload.paidAmount,
+      stockUpdated: payload.updateStock,
+      costUpdated: payload.updateUnitCost,
+      expenseLogged: payload.logCashExpense && payload.paidAmount > 0,
+      note: payload.note,
+      now,
+    });
+
+    setPurchases((prev) => [record, ...prev]);
+
+    if (payload.updateStock || payload.updateUnitCost) {
+      const invRes = applyPurchaseToInventory(inventory, record.items, {
+        updateStock: payload.updateStock,
+        updateUnitCost: payload.updateUnitCost,
+        now,
+      });
+      if (invRes.updatedCount > 0) {
+        setInventory(invRes.updatedInventory);
+      }
+    }
+
+    if (payload.logCashExpense && record.paidAmount > 0) {
+      const itemSummary = record.items
+        .map((i) => `${i.name} ×${i.quantity}`)
+        .slice(0, 3)
+        .join(', ');
+      const extraCount = record.items.length > 3 ? ` (+${record.items.length - 3}টি)` : '';
+      const invLabel = record.invoiceNo ? ` [${record.invoiceNo}]` : '';
+      const expTx: DocumentComputerTx = {
+        id: `tx-pur-${now}`,
+        kind: 'expense',
+        title: `ক্রয় বিল: ${record.supplierName}${invLabel}`,
+        category: 'স্টক ক্রয়',
+        amount: record.paidAmount,
+        date: record.date,
+        time: record.time,
+        note: `${itemSummary}${extraCount}${record.dueAmount > 0 ? ` · বাকি: ৳${record.dueAmount.toLocaleString('en-US')}` : ''}`,
+        createdAt: now,
+      };
+      setTransactions((prev) => [expTx, ...prev]);
+    }
+
+    showToast(
+      record.dueAmount > 0
+        ? `ক্রয় রেকর্ড সংরক্ষিত হয়েছে (বাকি: ৳ ${record.dueAmount.toLocaleString('en-US')})।`
+        : 'ক্রয় রেকর্ড সফলভাবে সংরক্ষিত হয়েছে!'
+    );
+    return true;
+  };
+
+  const handlePayPurchaseDue = (
+    purchaseId: string,
+    payload: { amount: number; date: string; note?: string; logCashExpense: boolean }
+  ): boolean => {
+    const target = purchases.find((p) => p.id === purchaseId);
+    if (!target) return false;
+    const now = Date.now();
+    const res = applyPurchaseDuePayment(target, {
+      amount: payload.amount,
+      date: payload.date,
+      time: getCurrentTime12h(),
+      note: payload.note,
+      now,
+    });
+    if (!res.ok || !res.updated || !res.payment) {
+      showToast(res.error || 'বাকি পরিশোধ করা যায়নি।', 'error');
+      return false;
+    }
+
+    setPurchases((prev) =>
+      prev.map((p) => (p.id === purchaseId ? res.updated! : p))
+    );
+
+    if (payload.logCashExpense) {
+      const invLabel = target.invoiceNo ? ` [${target.invoiceNo}]` : '';
+      const expTx: DocumentComputerTx = {
+        id: `tx-purpay-${now}`,
+        kind: 'expense',
+        title: `ক্রয় বাকি পরিশোধ: ${target.supplierName}${invLabel}`,
+        category: 'স্টক ক্রয়',
+        amount: res.payment.amount,
+        date: res.payment.date,
+        time: res.payment.time,
+        note: res.payment.note || 'সাপ্লায়ার বাকি পরিশোধ',
+        createdAt: now,
+      };
+      setTransactions((prev) => [expTx, ...prev]);
+    }
+
+    showToast(
+      res.updated.dueAmount > 0
+        ? `৳ ${res.payment.amount.toLocaleString('en-US')} পরিশোধ হয়েছে (বাকি: ৳ ${res.updated.dueAmount.toLocaleString('en-US')})।`
+        : `৳ ${res.payment.amount.toLocaleString('en-US')} পরিশোধ হয়েছে — বিল সম্পূর্ণ পরিশোধিত!`
+    );
+    return true;
+  };
+
+  const handleDeletePurchase = (purchaseId: string) => {
+    setPurchases((prev) => prev.filter((p) => p.id !== purchaseId));
+    showToast('ক্রয় রেকর্ড মুছে ফেলা হয়েছে।');
+  };
+
+  const handleSaveSalesInvoice = (payload: SalesInvoiceSubmitPayload): SalesInvoiceRecord | null => {
+    const now = Date.now();
+    const record = createSalesInvoiceRecord({
+      invoiceNo: payload.invoiceNo,
+      customerName: payload.customerName,
+      customerPhone: payload.customerPhone,
+      customerAddress: payload.customerAddress,
+      bakiCustomerId: payload.bakiCustomerId,
+      date: payload.date,
+      time: getCurrentTime12h(),
+      items: payload.items,
+      discount: payload.discount,
+      paidAmount: payload.paidAmount,
+      stockDeducted: payload.deductStock,
+      incomeLogged: payload.logIncome && payload.paidAmount > 0,
+      bakiSynced: false,
+      note: payload.note,
+      now,
+    });
+
+    let nextInventory = inventory;
+    if (payload.deductStock) {
+      const stockRes = deductInvoiceItemsFromInventory(inventory, record.items, now);
+      if (stockRes.deductedCount > 0) {
+        nextInventory = stockRes.updatedInventory;
+        setInventory(nextInventory);
+      }
+    }
+
+    let nextBaki = bakiRecords;
+    let bakiSynced = false;
+    let resolvedBakiCustomerId = record.bakiCustomerId;
+
+    if (payload.syncToBaki && record.dueAmount > 0) {
+      const itemSummary = record.items
+        .map((i) => `${i.name} ×${i.quantity}`)
+        .slice(0, 3)
+        .join(', ');
+      const extraCount = record.items.length > 3 ? ` (+${record.items.length - 3}টি)` : '';
+      const hasInventory = record.items.some((i) => i.source === 'inventory');
+      const hasOnlyServices = record.items.every((i) => i.source === 'custom_service');
+      const dueSource: BakiDueSource = hasOnlyServices
+        ? 'service'
+        : hasInventory
+          ? 'product'
+          : 'general';
+      const dueDesc = `ইনভয়েস ${record.invoiceNo}: ${itemSummary}${extraCount}`;
+      const dueNote = record.note || `সেলস ইনভয়েস ${record.invoiceNo} এর বাকি টাকা`;
+
+      const existingCustomer =
+        (payload.bakiCustomerId
+          ? bakiRecords.find((c) => c.id === payload.bakiCustomerId)
+          : undefined) ||
+        bakiRecords.find(
+          (c) => c.customerName.trim().toLowerCase() === record.customerName.trim().toLowerCase()
+        );
+
+      if (existingCustomer) {
+        const entryRes = addCustomerBakiEntry(bakiRecords, existingCustomer.id, {
+          type: 'due',
+          amount: record.dueAmount,
+          date: record.date,
+          description: dueDesc,
+          note: dueNote,
+          dueSource,
+          costAmount: 0,
+          totalProfit: 0,
+          syncIncome: false,
+        });
+        if (entryRes.ok) {
+          nextBaki = entryRes.updatedRecords;
+          resolvedBakiCustomerId = existingCustomer.id;
+          bakiSynced = true;
+          setBakiRecords(nextBaki);
+        }
+      } else {
+        const createRes = createBakiCustomer(bakiRecords, {
+          customerName: record.customerName,
+          phone: record.customerPhone,
+          address: record.customerAddress,
+          date: record.date,
+          note: dueNote,
+          initialDueAmount: record.dueAmount,
+          initialDueDescription: dueDesc,
+          initialDueSource: dueSource,
+          initialProductProfit: 0,
+          initialPaidAmount: 0,
+        });
+        if (createRes.ok && createRes.customer) {
+          nextBaki = createRes.updatedRecords;
+          resolvedBakiCustomerId = createRes.customer.id;
+          bakiSynced = true;
+          setBakiRecords(nextBaki);
+        }
+      }
+    }
+
+    const finalRecord: SalesInvoiceRecord = {
+      ...record,
+      bakiSynced,
+      bakiCustomerId: resolvedBakiCustomerId,
+    };
+
+    setSalesInvoices((prev) => [finalRecord, ...prev]);
+
+    let nextTransactions = transactions;
+    if (payload.logIncome && finalRecord.paidAmount > 0) {
+      const itemSummary = finalRecord.items
+        .map((i) => `${i.name} ×${i.quantity}`)
+        .slice(0, 3)
+        .join(', ');
+      const extraCount = finalRecord.items.length > 3 ? ` (+${finalRecord.items.length - 3}টি)` : '';
+      const hasOnlyServices = finalRecord.items.every((i) => i.source === 'custom_service');
+      const incTx: DocumentComputerTx = {
+        id: `tx-sinv-${now}`,
+        kind: hasOnlyServices ? 'service_income' : 'income',
+        title: `ইনভয়েস ${finalRecord.invoiceNo}: ${finalRecord.customerName}`,
+        category: hasOnlyServices ? 'সার্ভিস আয়' : 'ইনভয়েস বিক্রি',
+        amount: finalRecord.paidAmount,
+        sellingPrice: finalRecord.paidAmount,
+        date: finalRecord.date,
+        time: finalRecord.time,
+        note: `${itemSummary}${extraCount}${finalRecord.dueAmount > 0 ? ` · বাকি: ৳${finalRecord.dueAmount.toLocaleString('en-US')}` : ''}`,
+        createdAt: now,
+      };
+      nextTransactions = [incTx, ...transactions];
+      setTransactions(nextTransactions);
+    }
+
+    showToast(
+      finalRecord.dueAmount > 0
+        ? `ইনভয়েস ${finalRecord.invoiceNo} সেভ হয়েছে (বাকি: ৳ ${finalRecord.dueAmount.toLocaleString('en-US')})। প্রিন্টের আগে ঘুরিয়ে নিন।`
+        : `ইনভয়েস ${finalRecord.invoiceNo} সফলভাবে সেভ হয়েছে! প্রিন্টের আগে ঘুরিয়ে নিতে পারবেন।`
+    );
+    return finalRecord;
+  };
+
+  const handlePaySalesInvoiceDue = (
+    invoiceId: string,
+    payload: { amount: number; date: string; note?: string; logIncome: boolean }
+  ): boolean => {
+    const target = salesInvoices.find((i) => i.id === invoiceId);
+    if (!target) return false;
+    const now = Date.now();
+    const res = applyInvoiceDuePayment(target, {
+      amount: payload.amount,
+      date: payload.date,
+      time: getCurrentTime12h(),
+      note: payload.note,
+      now,
+    });
+    if (!res.ok || !res.updated || !res.payment) {
+      showToast(res.error || 'বাকি আদায় করা যায়নি।', 'error');
+      return false;
+    }
+
+    setSalesInvoices((prev) =>
+      prev.map((inv) => (inv.id === invoiceId ? res.updated! : inv))
+    );
+
+    if (payload.logIncome) {
+      const incTx: DocumentComputerTx = {
+        id: `tx-sinvpay-${now}`,
+        kind: 'income',
+        title: `ইনভয়েস বাকি আদায় (${target.invoiceNo}): ${target.customerName}`,
+        category: 'ইনভয়েস বিক্রি',
+        amount: res.payment.amount,
+        sellingPrice: res.payment.amount,
+        date: res.payment.date,
+        time: res.payment.time,
+        note: res.payment.note || 'ইনভয়েস বাকি আদায়',
+        createdAt: now,
+      };
+      setTransactions((prev) => [incTx, ...prev]);
+    }
+
+    showToast(
+      res.updated.dueAmount > 0
+        ? `৳ ${res.payment.amount.toLocaleString('en-US')} জমা হয়েছে (বাকি: ৳ ${res.updated.dueAmount.toLocaleString('en-US')})।`
+        : `৳ ${res.payment.amount.toLocaleString('en-US')} জমা হয়েছে — ইনভয়েস পরিশোধিত!`
+    );
+    return true;
+  };
+
+  const handleDeleteSalesInvoice = (invoiceId: string) => {
+    setSalesInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+    showToast('সেলস ইনভয়েস মুছে ফেলা হয়েছে।');
+  };
+
+  const handleUpdateInvoicePrintPrefs = (
+    invoiceId: string,
+    prefs: { lastRotation: InvoiceRotation; lastPaperSize: InvoicePaperSize }
+  ) => {
+    setSalesInvoices((prev) =>
+      prev.map((inv) => (inv.id === invoiceId ? { ...inv, ...prefs } : inv))
+    );
   };
 
   const openSellModal = (item: InventoryItem) => {
@@ -1873,7 +2238,12 @@ export default function DocumentComputerApp() {
 
           {activeTab === 'inventory' && (
             <DocumentComputerInventoryTab
+              todayStr={todayStr}
               inventory={inventory}
+              purchases={purchases}
+              salesInvoices={salesInvoices}
+              bakiRecords={bakiRecords}
+              invoiceShopSettings={invoiceShopSettings}
               soldProductIds={soldProductIds}
               topSellerReminders={topSellerReminders}
               onAddProduct={() => openProductModal()}
@@ -1893,6 +2263,17 @@ export default function DocumentComputerApp() {
               }}
               onRestockProduct={handleRestockProduct}
               onSellProduct={openSellModal}
+              onSavePurchase={handleSavePurchase}
+              onPayPurchaseDue={handlePayPurchaseDue}
+              onDeletePurchase={handleDeletePurchase}
+              onSaveSalesInvoice={handleSaveSalesInvoice}
+              onPaySalesInvoiceDue={handlePaySalesInvoiceDue}
+              onDeleteSalesInvoice={handleDeleteSalesInvoice}
+              onUpdateInvoicePrintPrefs={handleUpdateInvoicePrintPrefs}
+              onUpdateInvoiceShopSettings={(next) => {
+                setInvoiceShopSettings(next);
+                showToast('দোকানের ইনভয়েস তথ্য সংরক্ষিত হয়েছে।');
+              }}
             />
           )}
 

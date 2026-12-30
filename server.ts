@@ -120,13 +120,27 @@ const serverDbFilePath = path.resolve(appRoot, '.salma_preview_db.json');
 function loadServerDbFromDisk(): Record<string, any> {
   try {
     if (fs.existsSync(serverDbFilePath)) {
-      const raw = fs.readFileSync(serverDbFilePath, 'utf-8');
+      const raw = fs.readFileSync(serverDbFilePath, 'utf-8').trim();
+      if (!raw) {
+        return { salma_menu_items: [], _salma_meta: {}, salma_ledger: [], salma_customers: {} };
+      }
       try {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           return parsed;
         }
       } catch (parseErr) {
+        // Recover cleanly from accidental trailing commas in hand-edited JSON
+        const sanitized = raw.replace(/,\s*([}\]])/g, '$1');
+        try {
+          const recovered = JSON.parse(sanitized);
+          if (recovered && typeof recovered === 'object') {
+            saveServerDbToDisk(recovered);
+            return recovered;
+          }
+        } catch {
+          // Fall through to reset
+        }
         console.error('Failed to parse .salma_preview_db.json, resetting to clean state:', parseErr);
         const backupPath = `${serverDbFilePath}.bak.${Date.now()}`;
         try {

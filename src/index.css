@@ -30,3 +30,40 @@
 .animate-pulse-slow {
   animation: pulse-slow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+@media print {
+  body.printing-sales-invoice {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.printing-sales-invoice #document-computer-root > * {
+    visibility: hidden !important;
+  }
+
+  body.printing-sales-invoice .sales-invoice-print-overlay,
+  body.printing-sales-invoice .sales-invoice-print-overlay * {
+    visibility: visible !important;
+  }
+
+  body.printing-sales-invoice .sales-invoice-print-overlay {
+    position: fixed !important;
+    inset: 0 !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: visible !important;
+    z-index: 99999 !important;
+  }
+
+  body.printing-sales-invoice .sales-invoice-print-frame {
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    margin: 0 auto !important;
+  }
+}

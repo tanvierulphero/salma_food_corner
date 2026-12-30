@@ -187,8 +187,34 @@ function pf_has_upload_auto_queue(PDO $pdo, int $shopId): bool {
     }
 }
 
-function pf_enqueue_order_items(PDO $pdo, int $shopId, int $orderId, bool $skipAlreadyCompleted = true): int {
+function pf_ensure_order_edit_columns(PDO $pdo): void {
     try {
+        $chk1 = $pdo->query("SHOW COLUMNS FROM `pf_orders` LIKE 'print_mode'");
+        if ($chk1 && !$chk1->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_orders` ADD COLUMN `print_mode` VARCHAR(20) NOT NULL DEFAULT 'as_is' AFTER `order_status`");
+        }
+        $chk2 = $pdo->query("SHOW COLUMNS FROM `pf_orders` LIKE 'customer_note'");
+        if ($chk2 && !$chk2->fetch()) {
+            $pdo->exec("ALTER TABLE `pf_orders` ADD COLUMN `customer_note` VARCHAR(500) NULL AFTER `print_mode`");
+        }
+    } catch (Throwable $e) {
+        // Ignore if table lacks ALTER privilege
+    }
+}
+
+function pf_enqueue_order_items(PDO $pdo, int $shopId, int $orderId, bool $skipAlreadyCompleted = true, bool $forceManual = false): int {
+    try {
+        if (!$forceManual) {
+            try {
+                $pmStmt = $pdo->prepare('SELECT COALESCE(print_mode, "as_is") FROM pf_orders WHERE id = ? AND shop_id = ? LIMIT 1');
+                $pmStmt->execute([$orderId, $shopId]);
+                $pm = strtolower(trim((string)($pmStmt->fetchColumn() ?: 'as_is')));
+                if ($pm === 'needs_edit') {
+                    return 0;
+                }
+            } catch (Throwable $e) {}
+        }
+
         $stmt = $pdo->prepare(
             'SELECT i.id, d.status AS doc_status
              FROM pf_order_items i

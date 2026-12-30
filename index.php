@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/sms_verify_lib.php';
+pf_ensure_order_edit_columns($pdo);
 
 $shopId = (int)$config['app']['shop_id'];
 $stmt = $pdo->prepare('SELECT name FROM pf_shops WHERE id = ? AND status = "active"');
@@ -78,14 +80,26 @@ $activeOrder = null;
 $activeOrderFileCount = (int)($lastOrder['file_count'] ?? 0);
 $orderLookupNotFound = false;
 if ($activeOrderNo !== '') {
-    $ordStmt = $pdo->prepare(
-        'SELECT o.id, o.order_number, o.customer_name, o.order_status, o.payment_status,
-                (SELECT COUNT(*) FROM pf_order_items i WHERE i.order_id = o.id) AS item_count
-         FROM pf_orders o
-         WHERE o.order_number = ? AND o.shop_id = ?
-         LIMIT 1'
-    );
-    $ordStmt->execute([$activeOrderNo, $shopId]);
+    try {
+        $ordStmt = $pdo->prepare(
+            'SELECT o.id, o.order_number, o.customer_name, o.order_status, o.payment_status,
+                    COALESCE(o.print_mode, "as_is") AS print_mode, o.customer_note,
+                    (SELECT COUNT(*) FROM pf_order_items i WHERE i.order_id = o.id) AS item_count
+             FROM pf_orders o
+             WHERE o.order_number = ? AND o.shop_id = ?
+             LIMIT 1'
+        );
+        $ordStmt->execute([$activeOrderNo, $shopId]);
+    } catch (Throwable $e) {
+        $ordStmt = $pdo->prepare(
+            'SELECT o.id, o.order_number, o.customer_name, o.order_status, o.payment_status,
+                    (SELECT COUNT(*) FROM pf_order_items i WHERE i.order_id = o.id) AS item_count
+             FROM pf_orders o
+             WHERE o.order_number = ? AND o.shop_id = ?
+             LIMIT 1'
+        );
+        $ordStmt->execute([$activeOrderNo, $shopId]);
+    }
     $activeOrder = $ordStmt->fetch() ?: null;
     if ($activeOrder) {
         $activeOrderFileCount = max($activeOrderFileCount, (int)($activeOrder['item_count'] ?? 0));
@@ -167,18 +181,34 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 .remove-btn{width:auto;min-width:28px;height:28px;padding:0 8px;margin:0;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#475569;font-size:14px;line-height:1;cursor:pointer;flex-shrink:0}
 .remove-btn:hover{background:#fee2e2;border-color:#fca5a5;color:#b91c1c}
 .file-error-box{margin-top:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;display:none}
+.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+@media (max-width:540px){.mode-grid{grid-template-columns:1fr}}
+.mode-card{display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px;border:2px solid #cbd5e1;border-radius:10px;background:#f8fafc;cursor:pointer;transition:border-color .15s,background .15s;font-weight:400}
+.mode-card input[type="radio"]{width:auto;margin:3px 0 0;padding:0;accent-color:#146c43;flex-shrink:0}
+.mode-card strong{display:block;font-size:14px;color:#0f172a;margin-bottom:2px}
+.mode-card span{display:block;font-size:12px;color:#475569;line-height:1.4}
+.mode-card.is-selected{border-color:#146c43;background:#f0fdf4}
+.mode-card.is-selected-edit{border-color:#d97706;background:#fffbeb}
+.edit-note-box{margin-top:10px;padding:12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px;display:none}
+.edit-note-box textarea{width:100%;margin-top:8px;padding:10px;border:1px solid #fcd34d;border-radius:8px;font:inherit;background:#fff;resize:vertical}
 </style>
 </head>
 <body>
 <main><section class="panel">
 <h1><?= h($shop['name']) ?> — অনলাইন প্রিন্ট অর্ডার</h1>
 <p class="muted">PDF, Word, Excel অথবা ছবি আপলোড করে প্রিন্ট অর্ডার দিন।</p>
-<p class="note">প্রতিটি ফাইল সর্বোচ্চ <?= $maxMb ?> MB (এক অর্ডারে সর্বোচ্চ <?= $maxFiles ?>টি ফাইল)। ফাইল জমা দিলেই সরাসরি প্রিন্টের জন্য দোকানে পৌঁছে যাবে।</p>
+<p class="note">
+  প্রতিটি ফাইল সর্বোচ্চ <?= $maxMb ?> MB (এক অর্ডারে সর্বোচ্চ <?= $maxFiles ?>টি ফাইল)।
+  সরাসরি প্রিন্টের জন্য <strong>"যা আছে তাই প্রিন্ট"</strong> সিলেক্ট করুন (অটো প্রিন্ট হবে)।
+  আর কম্পিউটারে কোনো এডিট করার প্রয়োজন হলে অবশ্যই <strong>"এডিট করতে হবে"</strong> সিলেক্ট করে আপলোড করুন — তাহলে অটো প্রিন্ট হবে না, দোকান থেকে এডিট করে প্রিন্ট করা হবে।
+</p>
 
 <?php if ($activeOrder):
   $actOrderNo = (string)$activeOrder['order_number'];
   $actOrdSt = (string)($activeOrder['order_status'] ?? 'confirmed');
   $actPaySt = (string)($activeOrder['payment_status'] ?? 'unpaid');
+  $actPrintMode = (string)($activeOrder['print_mode'] ?? 'as_is');
+  $actCustomerNote = trim((string)($activeOrder['customer_note'] ?? ''));
   $ordMeta = $orderStatusLabels[$actOrdSt] ?? [$actOrdSt, '#f1f5f9', '#334155'];
   $isJustSubmitted = ($lastOrder && (($lastOrder['order_number'] ?? '') === $actOrderNo));
 ?>
@@ -194,8 +224,20 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
   </p>
   <div class="status-badges">
     <span class="status-pill" style="background:<?= $ordMeta[1] ?>;color:<?= $ordMeta[2] ?>"><?= h($ordMeta[0]) ?></span>
+    <?php if ($actPrintMode === 'needs_edit'): ?>
+      <span class="status-pill" style="background:#fef3c7;color:#92400e">✂️ এডিট করতে হবে (অটো প্রিন্ট নয়)</span>
+    <?php else: ?>
+      <span class="status-pill" style="background:#dcfce7;color:#166534">🖨️ যা আছে তাই প্রিন্ট</span>
+    <?php endif; ?>
   </div>
-  <p id="statusRefreshHint" class="muted" style="margin:6px 0 0;font-size:12px;color:#047857">দোকান থেকে প্রিন্ট স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডের মধ্যে পেজটি অটো রিফ্রেশ হবে।</p>
+  <?php if ($actCustomerNote !== ''): ?>
+    <p style="margin:0 0 6px;font-size:12px;color:#334155"><strong>এডিট/নোট:</strong> <?= h($actCustomerNote) ?></p>
+  <?php endif; ?>
+  <p id="statusRefreshHint" class="muted" style="margin:6px 0 0;font-size:12px;color:#047857">
+    <?= $actPrintMode === 'needs_edit'
+      ? 'এডিট প্রয়োজন হওয়ায় ফাইলটি অটো প্রিন্ট হয়নি — দোকানদার এডিট করে প্রিন্ট করবেন। স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডে আপডেট হবে।'
+      : 'দোকান থেকে প্রিন্ট স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডের মধ্যে পেজটি অটো রিফ্রেশ হবে।' ?>
+  </p>
 </div>
 <?php elseif ($orderLookupNotFound): ?>
 <p class="note note-error">দুঃখিত, "<?= h($activeOrderNo) ?>" নম্বরের কোনো অর্ডার পাওয়া যায়নি।</p>
@@ -248,6 +290,30 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     <option value="single">একপাশে</option>
     <option value="duplex">দুইপাশে</option>
   </select>
+
+  <label>ফাইলটি কিভাবে প্রিন্ট হবে? (অবশ্যই সিলেক্ট করুন)</label>
+  <div class="mode-grid" id="printModeGroup">
+    <label class="mode-card is-selected" data-mode="as_is">
+      <input type="radio" name="print_mode" value="as_is" checked>
+      <div>
+        <strong>যা আছে তাই প্রিন্ট</strong>
+        <span>ফাইলে কোনো এডিট করতে হবে না — সরাসরি অটো প্রিন্ট হবে।</span>
+      </div>
+    </label>
+    <label class="mode-card" data-mode="needs_edit">
+      <input type="radio" name="print_mode" value="needs_edit">
+      <div>
+        <strong>এডিট করতে হবে</strong>
+        <span>কম্পিউটারে এডিট করে প্রিন্ট করতে হবে (অটো প্রিন্ট হবে না)।</span>
+      </div>
+    </label>
+  </div>
+
+  <div id="editNoteBox" class="edit-note-box">
+    <strong>এডিট নির্দেশনা (অটো প্রিন্ট বন্ধ থাকবে):</strong>
+    এই ফাইলটি অটো প্রিন্ট হবে না। কী কী এডিট করতে হবে তা চাইলে সংক্ষেপে লিখুন:
+    <textarea id="customer_note" name="customer_note" maxlength="500" rows="2" placeholder="যেমন: নাম/তারিখ পরিবর্তন, ২ ছবি এক পেজে বসানো, পেজ ক্রপ করা..."></textarea>
+  </div>
 
   <button id="submitBtn" type="submit">অর্ডার জমা দিন</button>
 </form>
@@ -460,11 +526,14 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     var hintEl = document.getElementById('statusRefreshHint');
     var pendingReload = false;
 
+    var noteInput = document.getElementById('customer_note');
+
     function isFormDirty() {
       var hasName = !!(nameInput && nameInput.value.trim() !== '');
       var hasPhone = !!(phoneInput && phoneInput.value.trim() !== '');
+      var hasNote = !!(noteInput && noteInput.value.trim() !== '');
       var hasFile = selectedFiles.length > 0 || !!(fileInput && fileInput.files && fileInput.files.length > 0);
-      return hasName || hasPhone || hasFile;
+      return hasName || hasPhone || hasNote || hasFile;
     }
 
     function pollOrderStatus() {
@@ -491,11 +560,40 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     setInterval(pollOrderStatus, 5000);
   }
 
+  var modeRadios = document.querySelectorAll('input[name="print_mode"]');
+  var modeCards = document.querySelectorAll('.mode-card');
+  var editNoteBox = document.getElementById('editNoteBox');
+
+  function syncPrintModeUI() {
+    var selectedMode = 'as_is';
+    for (var r = 0; r < modeRadios.length; r++) {
+      if (modeRadios[r].checked) {
+        selectedMode = modeRadios[r].value;
+      }
+    }
+    for (var c = 0; c < modeCards.length; c++) {
+      var cardMode = modeCards[c].getAttribute('data-mode');
+      modeCards[c].classList.remove('is-selected', 'is-selected-edit');
+      if (cardMode === selectedMode) {
+        modeCards[c].classList.add(selectedMode === 'needs_edit' ? 'is-selected-edit' : 'is-selected');
+      }
+    }
+    if (editNoteBox) {
+      editNoteBox.style.display = selectedMode === 'needs_edit' ? 'block' : 'none';
+    }
+  }
+
+  for (var m = 0; m < modeRadios.length; m++) {
+    modeRadios[m].addEventListener('change', syncPrintModeUI);
+  }
+  syncPrintModeUI();
+
   window.addEventListener('pageshow', function (ev) {
     if (ev.persisted && submitBtn) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'অর্ডার জমা দিন';
     }
+    syncPrintModeUI();
   });
 })();
 </script>

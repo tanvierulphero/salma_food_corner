@@ -101,12 +101,15 @@ $copies = filter_var($_POST['copies'] ?? null, FILTER_VALIDATE_INT);
 $color = (string)($_POST['color_mode'] ?? 'bw');
 $paper = (string)($_POST['paper_size'] ?? 'A4');
 $sides = (string)($_POST['sides'] ?? 'single');
+$printMode = (string)($_POST['print_mode'] ?? 'as_is');
+$customerNote = mb_substr(trim((string)($_POST['customer_note'] ?? '')), 0, 500);
 
 if ($name === '' || mb_strlen($name) > 120 || $phone === '' || mb_strlen($phone) > 30 ||
     !$copies || $copies < 1 || $copies > 100 ||
     !in_array($color, ['bw', 'color'], true) ||
     !in_array($paper, ['A4', 'A3', 'LEGAL'], true) ||
-    !in_array($sides, ['single', 'duplex'], true)) {
+    !in_array($sides, ['single', 'duplex'], true) ||
+    !in_array($printMode, ['as_is', 'needs_edit'], true)) {
     pf_upload_redirect_error('নাম, মোবাইল নম্বর ও প্রিন্টের তথ্য সঠিকভাবে পূরণ করুন।', 422);
 }
 
@@ -198,6 +201,8 @@ try {
         ];
     }
 
+    pf_ensure_order_edit_columns($pdo);
+
     $pdo->beginTransaction();
 
     $stmt = $pdo->prepare(
@@ -208,12 +213,21 @@ try {
     $customerId = (int)$pdo->lastInsertId();
 
     $orderNo = 'PF' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
-    $stmt = $pdo->prepare(
-        'INSERT INTO pf_orders
-         (shop_id, customer_id, order_number, customer_name, customer_phone, order_status, payment_status)
-         VALUES (?, ?, ?, ?, ?, "confirmed", "unpaid")'
-    );
-    $stmt->execute([$shopId, $customerId, $orderNo, $name, $phone]);
+    try {
+        $stmt = $pdo->prepare(
+            'INSERT INTO pf_orders
+             (shop_id, customer_id, order_number, customer_name, customer_phone, order_status, print_mode, customer_note, payment_status)
+             VALUES (?, ?, ?, ?, ?, "confirmed", ?, ?, "unpaid")'
+        );
+        $stmt->execute([$shopId, $customerId, $orderNo, $name, $phone, $printMode, $customerNote !== '' ? $customerNote : null]);
+    } catch (Throwable $colErr) {
+        $stmt = $pdo->prepare(
+            'INSERT INTO pf_orders
+             (shop_id, customer_id, order_number, customer_name, customer_phone, order_status, payment_status)
+             VALUES (?, ?, ?, ?, ?, "confirmed", "unpaid")'
+        );
+        $stmt->execute([$shopId, $customerId, $orderNo, $name, $phone]);
+    }
     $orderId = (int)$pdo->lastInsertId();
 
     $docStmt = $pdo->prepare(
@@ -246,8 +260,8 @@ try {
 
     $pdo->commit();
 
-    if (pf_has_auto_print_enabled($pdo, $shopId)) {
-        pf_enqueue_order_items($pdo, $shopId, $orderId, true);
+    if ($printMode === 'as_is' && pf_has_auto_print_enabled($pdo, $shopId)) {
+        pf_enqueue_order_items($pdo, $shopId, $orderId, true, false);
     }
 
     if ($uploadNonce !== '') {
@@ -258,10 +272,11 @@ try {
     }
 
     $fileCount = count($savedFiles);
-    if ($fileCount > 1) {
-        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে ({$fileCount}টি ফাইল)। অর্ডার নম্বর: {$orderNo}। প্রিন্টের জন্য পাঠানো হয়েছে।";
+    $countTxt = $fileCount > 1 ? " ({$fileCount}টি ফাইল)" : '';
+    if ($printMode === 'needs_edit') {
+        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে{$countTxt}। অর্ডার নম্বর: {$orderNo}। ('এডিট করতে হবে' সিলেক্ট থাকায় অটো প্রিন্ট হয়নি — দোকান থেকে এডিট করে প্রিন্ট করা হবে।)";
     } else {
-        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে। অর্ডার নম্বর: {$orderNo}। প্রিন্টের জন্য পাঠানো হয়েছে।";
+        $_SESSION['pf_flash'] = "অর্ডার জমা হয়েছে{$countTxt}। অর্ডার নম্বর: {$orderNo}। সরাসরি প্রিন্টের জন্য পাঠানো হয়েছে।";
     }
     $_SESSION['pf_last_order'] = [
         'order_number' => $orderNo,

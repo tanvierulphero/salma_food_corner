@@ -7,20 +7,51 @@ import {
   Lock,
   Package,
   Plus,
+  Receipt,
+  ReceiptText,
   Search,
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
 import {
   INVENTORY_CATEGORIES,
+  type BakiRecord,
   type InventoryCategory,
   type InventoryItem,
   type TopSellerStockReminderItem,
   type TopSellerStockReminderReport,
 } from '../../utils/documentComputerLedger';
+import {
+  summarizePurchases,
+  type PurchaseRecord,
+} from '../../utils/documentComputerPurchase';
+import {
+  generateNextInvoiceNumber,
+  summarizeSalesInvoices,
+  type InvoicePaperSize,
+  type InvoiceRotation,
+  type InvoiceShopSettings,
+  type SalesInvoiceRecord,
+} from '../../utils/documentComputerInvoice';
+import { DocumentComputerPurchaseSection } from './DocumentComputerPurchaseSection';
+import {
+  DocumentComputerPurchaseModal,
+  type PurchaseFormSubmitPayload,
+} from './DocumentComputerPurchaseModal';
+import { DocumentComputerSalesInvoiceSection } from './DocumentComputerSalesInvoiceSection';
+import {
+  DocumentComputerSalesInvoiceModal,
+  type SalesInvoiceSubmitPayload,
+} from './DocumentComputerSalesInvoiceModal';
+import { DocumentComputerInvoicePrintModal } from './DocumentComputerInvoicePrintModal';
 
 interface Props {
+  todayStr: string;
   inventory: InventoryItem[];
+  purchases: PurchaseRecord[];
+  salesInvoices: SalesInvoiceRecord[];
+  bakiRecords: BakiRecord[];
+  invoiceShopSettings: InvoiceShopSettings;
   soldProductIds: Set<string>;
   topSellerReminders?: TopSellerStockReminderReport;
   onAddProduct: () => void;
@@ -28,10 +59,32 @@ interface Props {
   onDeleteProduct: (id: string) => void;
   onRestockProduct: (id: string, addedQty: number, recordAsExpense: boolean) => void;
   onSellProduct: (item: InventoryItem) => void;
+  onSavePurchase: (payload: PurchaseFormSubmitPayload) => boolean;
+  onPayPurchaseDue: (
+    purchaseId: string,
+    payload: { amount: number; date: string; note?: string; logCashExpense: boolean }
+  ) => boolean;
+  onDeletePurchase: (purchaseId: string) => void;
+  onSaveSalesInvoice: (payload: SalesInvoiceSubmitPayload) => SalesInvoiceRecord | null;
+  onPaySalesInvoiceDue: (
+    invoiceId: string,
+    payload: { amount: number; date: string; note?: string; logIncome: boolean }
+  ) => boolean;
+  onDeleteSalesInvoice: (invoiceId: string) => void;
+  onUpdateInvoicePrintPrefs: (
+    invoiceId: string,
+    prefs: { lastRotation: InvoiceRotation; lastPaperSize: InvoicePaperSize }
+  ) => void;
+  onUpdateInvoiceShopSettings: (next: InvoiceShopSettings) => void;
 }
 
 export const DocumentComputerInventoryTab: React.FC<Props> = ({
+  todayStr,
   inventory,
+  purchases,
+  salesInvoices,
+  bakiRecords,
+  invoiceShopSettings,
   soldProductIds,
   topSellerReminders,
   onAddProduct,
@@ -39,7 +92,19 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
   onDeleteProduct,
   onRestockProduct,
   onSellProduct,
+  onSavePurchase,
+  onPayPurchaseDue,
+  onDeletePurchase,
+  onSaveSalesInvoice,
+  onPaySalesInvoiceDue,
+  onDeleteSalesInvoice,
+  onUpdateInvoicePrintPrefs,
+  onUpdateInvoiceShopSettings,
 }) => {
+  const [subView, setSubView] = useState<'products' | 'purchases' | 'invoices'>('products');
+  const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [printPreviewInvoiceId, setPrintPreviewInvoiceId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'reminders' | InventoryCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [restockId, setRestockId] = useState<string | null>(null);
@@ -56,6 +121,43 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
     }
     return map;
   }, [topSellerReminders]);
+
+  const purchaseSummary = useMemo(() => summarizePurchases(purchases), [purchases]);
+  const invoiceSummary = useMemo(() => summarizeSalesInvoices(salesInvoices), [salesInvoices]);
+
+  const nextInvoiceNo = useMemo(
+    () => generateNextInvoiceNumber(salesInvoices),
+    [salesInvoices]
+  );
+
+  const supplierSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const p of purchases) {
+      const name = p.supplierName.trim();
+      const key = name.toLowerCase();
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        list.push(name);
+      }
+    }
+    return list;
+  }, [purchases]);
+
+  const pastInvoiceCustomers = useMemo(
+    () =>
+      salesInvoices.map((inv) => ({
+        name: inv.customerName,
+        phone: inv.customerPhone,
+        address: inv.customerAddress,
+      })),
+    [salesInvoices]
+  );
+
+  const activePrintInvoice = useMemo(
+    () => salesInvoices.find((i) => i.id === printPreviewInvoiceId) || null,
+    [salesInvoices, printPreviewInvoiceId]
+  );
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -82,11 +184,29 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
     return { costValue, retailValue, totalUnits };
   }, [inventory]);
 
+  const handlePurchaseSubmit = (payload: PurchaseFormSubmitPayload) => {
+    const ok = onSavePurchase(payload);
+    if (ok) {
+      setSubView('purchases');
+    }
+    return ok;
+  };
+
+  const handleSalesInvoiceSubmit = (payload: SalesInvoiceSubmitPayload) => {
+    const created = onSaveSalesInvoice(payload);
+    if (created) {
+      setSubView('invoices');
+      setPrintPreviewInvoiceId(created.id);
+      return true;
+    }
+    return false;
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">ইনভেন্টরি ও স্টক ম্যানেজমেন্ট</h2>
+          <h2 className="text-lg font-bold text-slate-900">ইনভেন্টরি, ক্রয় ও ইনভয়েস</h2>
           <p className="text-xs text-slate-500 tabular-nums">
             মোট পণ্য: {totals.totalUnits} পিস · ক্রয়মূল্য: ৳{' '}
             {totals.costValue.toLocaleString('en-US')} · বিক্রয়মূল্য: ৳{' '}
@@ -94,23 +214,122 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setInvoiceModalOpen(true)}
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 sm:flex-none"
+          >
+            <Receipt className="h-4 w-4" />
+            <span className="whitespace-nowrap">ইনভয়েস তৈরি</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPurchaseModalOpen(true)}
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 sm:flex-none"
+          >
+            <Plus className="h-4 w-4" />
+            <span className="whitespace-nowrap">ক্রয় এন্ট্রি</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onAddProduct}
+            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 sm:w-auto"
+          >
+            <Plus className="h-4 w-4" />
+            <span className="whitespace-nowrap">নতুন পণ্য যোগ</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-view Switcher */}
+      <div
+        className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex"
+        role="tablist"
+        aria-label="ইনভেন্টরি বিভাগ"
+      >
         <button
           type="button"
-          onClick={onAddProduct}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+          role="tab"
+          aria-selected={subView === 'products'}
+          onClick={() => setSubView('products')}
+          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            subView === 'products'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
         >
-          <Plus className="h-4 w-4" />
-          <span className="whitespace-nowrap">নতুন পণ্য যোগ</span>
+          <Package className="h-3.5 w-3.5" />
+          <span>পণ্য তালিকা ({inventory.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'invoices'}
+          onClick={() => setSubView('invoices')}
+          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            subView === 'invoices'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Receipt className="h-3.5 w-3.5" />
+          <span>সেলস ইনভয়েস ({salesInvoices.length})</span>
+          {invoiceSummary.totalDue > 0 && (
+            <span className="ml-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+              বাকি ৳{invoiceSummary.totalDue.toLocaleString('en-US')}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'purchases'}
+          onClick={() => setSubView('purchases')}
+          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            subView === 'purchases'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <ReceiptText className="h-3.5 w-3.5" />
+          <span>ক্রয় রেকর্ড ({purchases.length})</span>
+          {purchaseSummary.totalDue > 0 && (
+            <span className="ml-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+              বাকি ৳{purchaseSummary.totalDue.toLocaleString('en-US')}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* Category filter + Search */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('all')}
-            className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+      {subView === 'purchases' ? (
+        <DocumentComputerPurchaseSection
+          todayStr={todayStr}
+          purchases={purchases}
+          onOpenNewPurchase={() => setPurchaseModalOpen(true)}
+          onPayDue={onPayPurchaseDue}
+          onDeletePurchase={onDeletePurchase}
+        />
+      ) : subView === 'invoices' ? (
+        <DocumentComputerSalesInvoiceSection
+          todayStr={todayStr}
+          invoices={salesInvoices}
+          onOpenNewInvoice={() => setInvoiceModalOpen(true)}
+          onOpenPrintPreview={(inv) => setPrintPreviewInvoiceId(inv.id)}
+          onPayDue={onPaySalesInvoiceDue}
+          onDeleteInvoice={onDeleteSalesInvoice}
+        />
+      ) : (
+        <>
+          {/* Category filter + Search */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('all')}
+                className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               categoryFilter === 'all'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -367,6 +586,36 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
           })}
         </div>
       )}
+        </>
+      )}
+
+      <DocumentComputerPurchaseModal
+        isOpen={purchaseModalOpen}
+        todayStr={todayStr}
+        inventory={inventory}
+        supplierSuggestions={supplierSuggestions}
+        onClose={() => setPurchaseModalOpen(false)}
+        onSubmit={handlePurchaseSubmit}
+      />
+
+      <DocumentComputerSalesInvoiceModal
+        isOpen={invoiceModalOpen}
+        todayStr={todayStr}
+        defaultInvoiceNo={nextInvoiceNo}
+        inventory={inventory}
+        bakiRecords={bakiRecords}
+        pastCustomers={pastInvoiceCustomers}
+        onClose={() => setInvoiceModalOpen(false)}
+        onSubmit={handleSalesInvoiceSubmit}
+      />
+
+      <DocumentComputerInvoicePrintModal
+        invoice={activePrintInvoice}
+        shopSettings={invoiceShopSettings}
+        onUpdateShopSettings={onUpdateInvoiceShopSettings}
+        onUpdateInvoicePrintPrefs={onUpdateInvoicePrintPrefs}
+        onClose={() => setPrintPreviewInvoiceId(null)}
+      />
     </div>
   );
 };
