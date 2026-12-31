@@ -5,6 +5,7 @@ import {
   Edit3,
   Flame,
   Lock,
+  Megaphone,
   Package,
   Plus,
   Receipt,
@@ -59,6 +60,7 @@ interface Props {
   onDeleteProduct: (id: string) => void;
   onRestockProduct: (id: string, addedQty: number, recordAsExpense: boolean) => void;
   onSellProduct: (item: InventoryItem) => void;
+  onPromoteProduct?: (item: InventoryItem) => void;
   onSavePurchase: (payload: PurchaseFormSubmitPayload) => boolean;
   onPayPurchaseDue: (
     purchaseId: string,
@@ -92,6 +94,7 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
   onDeleteProduct,
   onRestockProduct,
   onSellProduct,
+  onPromoteProduct,
   onSavePurchase,
   onPayPurchaseDue,
   onDeletePurchase,
@@ -558,12 +561,12 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
                     </label>
                   </div>
                 ) : (
-                  <div className="mt-3 flex gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
                       disabled={item.stock <= 0}
                       onClick={() => onSellProduct(item)}
-                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                      className="flex min-h-[44px] min-w-[120px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                     >
                       <ShoppingBag className="h-4 w-4" />
                       <span>বিক্রি করুন</span>
@@ -574,11 +577,23 @@ export const DocumentComputerInventoryTab: React.FC<Props> = ({
                         setRestockId(item.id);
                         setRestockQty('5');
                       }}
-                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
                     >
                       <Package className="h-4 w-4 text-slate-600" />
                       <span>+ স্টক</span>
                     </button>
+                    {onPromoteProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onPromoteProduct(item)}
+                        aria-label={`প্রমোট ${item.name}`}
+                        title="কাস্টমারদের কাছে প্রমোশন পাঠান"
+                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <Megaphone className="h-4 w-4" />
+                        <span>প্রমোট</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

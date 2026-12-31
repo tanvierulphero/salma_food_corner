@@ -33,7 +33,9 @@ export const SYNCED_KEYS = new Set([
   'document_computer_tools',
   'document_computer_purchases',
   'document_computer_sales_invoices',
-  'document_computer_invoice_settings'
+  'document_computer_invoice_settings',
+  'document_computer_customers',
+  'document_computer_promo_logs'
 ]);
 
 const SYNC_META_STORAGE_KEY = 'salma_sync_meta_ts';

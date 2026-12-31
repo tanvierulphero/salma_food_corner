@@ -7,6 +7,7 @@ import {
   BellRing,
   BookOpen,
   CheckCircle2,
+  Contact,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -98,6 +99,16 @@ import {
 import type { CustomerEntryInput } from './components/documentComputer/DocumentComputerBakiLoanTab';
 import type { PurchaseFormSubmitPayload } from './components/documentComputer/DocumentComputerPurchaseModal';
 import type { SalesInvoiceSubmitPayload } from './components/documentComputer/DocumentComputerSalesInvoiceModal';
+import type { CustomerFormPayload } from './components/documentComputer/DocumentComputerCustomerModal';
+import {
+  buildUnifiedCustomerList,
+  parseBulkCustomersInput,
+  saveManualCustomer,
+  type CustomerTag,
+  type DocumentComputerCustomer,
+  type PromotionCampaignLog,
+  type UnifiedCustomerRecord,
+} from './utils/documentComputerCustomers';
 
 const DocumentComputerLedgerTab = lazy(() =>
   import('./components/documentComputer/DocumentComputerLedgerTab').then((m) => ({ default: m.DocumentComputerLedgerTab }))
@@ -125,6 +136,11 @@ const DocumentComputerHouseholdTab = lazy(() =>
     default: m.DocumentComputerHouseholdTab,
   }))
 );
+const DocumentComputerCustomersTab = lazy(() =>
+  import('./components/documentComputer/DocumentComputerCustomersTab').then((m) => ({
+    default: m.DocumentComputerCustomersTab,
+  }))
+);
 
 const DOCUMENT_COMPUTER_AUTH_KEY = 'document_computer_auth';
 const DOCUMENT_COMPUTER_INVENTORY_KEY = 'document_computer_inventory';
@@ -138,6 +154,8 @@ const DOCUMENT_COMPUTER_TOOLS_KEY = 'document_computer_tools';
 const DOCUMENT_COMPUTER_PURCHASES_KEY = 'document_computer_purchases';
 const DOCUMENT_COMPUTER_SALES_INVOICES_KEY = 'document_computer_sales_invoices';
 const DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY = 'document_computer_invoice_settings';
+const DOCUMENT_COMPUTER_CUSTOMERS_KEY = 'document_computer_customers';
+const DOCUMENT_COMPUTER_PROMO_LOGS_KEY = 'document_computer_promo_logs';
 const DOCUMENT_COMPUTER_DEMO_RESET_KEY = 'document_computer_demo_cleared_v1';
 const DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY = 'document_computer_reminder_dismissed_v1';
 
@@ -146,6 +164,7 @@ type DocumentComputerTab =
   | 'ledger'
   | 'inventory'
   | 'baki_loan'
+  | 'customers'
   | 'savings'
   | 'household'
   | 'loss'
@@ -260,6 +279,14 @@ export default function DocumentComputerApp() {
   const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRecord[]>(() =>
     loadStoredArray<SalesInvoiceRecord>(DOCUMENT_COMPUTER_SALES_INVOICES_KEY, () => [])
   );
+  const [manualCustomers, setManualCustomers] = useState<DocumentComputerCustomer[]>(() =>
+    loadStoredArray<DocumentComputerCustomer>(DOCUMENT_COMPUTER_CUSTOMERS_KEY, () => [])
+  );
+  const [promoLogs, setPromoLogs] = useState<PromotionCampaignLog[]>(() =>
+    loadStoredArray<PromotionCampaignLog>(DOCUMENT_COMPUTER_PROMO_LOGS_KEY, () => [])
+  );
+  const [customersSubView, setCustomersSubView] = useState<'list' | 'promote'>('list');
+  const [promoteProductId, setPromoteProductId] = useState<string | null>(null);
   const [invoiceShopSettings, setInvoiceShopSettings] = useState<InvoiceShopSettings>(() => {
     try {
       const raw = localStorage.getItem(DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY);
@@ -286,6 +313,14 @@ export default function DocumentComputerApp() {
   useEffect(() => {
     localStorage.setItem(DOCUMENT_COMPUTER_SALES_INVOICES_KEY, JSON.stringify(salesInvoices));
   }, [salesInvoices]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_CUSTOMERS_KEY, JSON.stringify(manualCustomers));
+  }, [manualCustomers]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_PROMO_LOGS_KEY, JSON.stringify(promoLogs));
+  }, [promoLogs]);
 
   useEffect(() => {
     localStorage.setItem(
@@ -437,6 +472,7 @@ export default function DocumentComputerApp() {
     sellingPrice: string;
     stock: string;
     lowStockAlert: string;
+    promoteAfterSave: boolean;
   }>({
     name: '',
     category: INVENTORY_CATEGORIES[0],
@@ -444,6 +480,7 @@ export default function DocumentComputerApp() {
     sellingPrice: '',
     stock: '',
     lowStockAlert: '5',
+    promoteAfterSave: false,
   });
 
   const [sellItem, setSellItem] = useState<InventoryItem | null>(null);
@@ -565,6 +602,16 @@ export default function DocumentComputerApp() {
     date: todayStr,
     note: '',
   });
+
+  const unifiedCustomers = useMemo(
+    () =>
+      buildUnifiedCustomerList({
+        manualCustomers,
+        bakiRecords,
+        salesInvoices,
+      }),
+    [manualCustomers, bakiRecords, salesInvoices]
+  );
 
   const summary = useMemo(
     () =>
@@ -834,6 +881,7 @@ export default function DocumentComputerApp() {
         sellingPrice: String(existing.sellingPrice),
         stock: String(existing.stock),
         lowStockAlert: String(existing.lowStockAlert),
+        promoteAfterSave: false,
       });
     } else {
       setEditingProductId(null);
@@ -844,6 +892,7 @@ export default function DocumentComputerApp() {
         sellingPrice: '',
         stock: '',
         lowStockAlert: '5',
+        promoteAfterSave: false,
       });
     }
     setProductModalOpen(true);
@@ -916,9 +965,137 @@ export default function DocumentComputerApp() {
         };
         setTransactions((prev) => [expTx, ...prev]);
       }
-      showToast('নতুন পণ্য ইনভেন্টরিতে যোগ হয়েছে এবং ক্রয় বাবদ ক্যাশ থেকে খরচ কাটা হয়েছে।');
+
+      if (productForm.promoteAfterSave) {
+        setPromoteProductId(newItem.id);
+        setCustomersSubView('promote');
+        setActiveTab('customers');
+        showToast('নতুন পণ্য যোগ হয়েছে — এখন কাস্টমারদের কাছে প্রমোশন পাঠাতে পারেন!');
+      } else {
+        showToast('নতুন পণ্য ইনভেন্টরিতে যোগ হয়েছে এবং ক্রয় বাবদ ক্যাশ থেকে খরচ কাটা হয়েছে।');
+      }
     }
     setProductModalOpen(false);
+  };
+
+  const handlePromoteInventoryProduct = (item: InventoryItem) => {
+    setPromoteProductId(item.id);
+    setCustomersSubView('promote');
+    setActiveTab('customers');
+  };
+
+  const handleSaveManualCustomer = (
+    payload: CustomerFormPayload
+  ): { ok: boolean; error?: string } => {
+    const res = saveManualCustomer(manualCustomers, {
+      id: payload.id,
+      name: payload.name,
+      phone: payload.phone,
+      address: payload.address,
+      tags: payload.tags,
+      note: payload.note,
+      optedOut: payload.optedOut,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    setManualCustomers(res.updatedList);
+    showToast(
+      payload.id
+        ? 'কাস্টমার তথ্য আপডেট হয়েছে।'
+        : `"${payload.name.trim()}" কাস্টমার তালিকায় সংরক্ষিত হয়েছে।`
+    );
+    return { ok: true };
+  };
+
+  const handleBulkAddCustomers = (
+    rawText: string,
+    tags: CustomerTag[]
+  ): { ok: boolean; error?: string } => {
+    const res = parseBulkCustomersInput(rawText, unifiedCustomers, tags);
+    if (res.newCustomers.length === 0) {
+      if (res.skippedExistingCount > 0) {
+        return {
+          ok: false,
+          error: `সব নম্বর (${res.skippedExistingCount}টি) আগে থেকেই কাস্টমার তালিকায় রয়েছে।`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'সঠিক ১১ ডিজিটের কোনো বাংলাদেশি মোবাইল নম্বর পাওয়া যায়নি।',
+      };
+    }
+    setManualCustomers((prev) => [...res.newCustomers, ...prev]);
+    const skippedNote =
+      res.skippedExistingCount > 0 ? ` (${res.skippedExistingCount}টি ডুপ্লিকেট বাদ)` : '';
+    showToast(`${res.newCustomers.length} জন নতুন কাস্টমার যুক্ত হয়েছে${skippedNote}!`);
+    return { ok: true };
+  };
+
+  const handleDeleteManualCustomer = (manualId: string) => {
+    setManualCustomers((prev) => prev.filter((c) => c.id !== manualId));
+    showToast('ডিরেক্টরি থেকে কাস্টমার মুছে ফেলা হয়েছে।');
+  };
+
+  const handleToggleCustomerOptOut = (customer: UnifiedCustomerRecord) => {
+    const nextOptOut = !customer.optedOut;
+    if (customer.manualId) {
+      setManualCustomers((prev) =>
+        prev.map((c) =>
+          c.id === customer.manualId
+            ? { ...c, optedOut: nextOptOut, updatedAt: Date.now() }
+            : c
+        )
+      );
+    } else {
+      if (!customer.hasValidPhone) {
+        showToast('বৈধ মোবাইল নম্বর ছাড়া অপ্ট-আউট পরিবর্তন করা যাবে না।', 'error');
+        return;
+      }
+      const res = saveManualCustomer(manualCustomers, {
+        name: customer.name,
+        phone: customer.phone,
+        address: customer.address,
+        tags: customer.tags.length > 0 ? customer.tags : ['নিয়মিত'],
+        note: customer.note,
+        optedOut: nextOptOut,
+      });
+      if (!res.ok) {
+        showToast(res.error || 'স্ট্যাটাস আপডেট করা যায়নি।', 'error');
+        return;
+      }
+      setManualCustomers(res.updatedList);
+    }
+    showToast(
+      nextOptOut
+        ? `"${customer.name}" এর জন্য প্রমোশনাল মেসেজ বন্ধ করা হয়েছে।`
+        : `"${customer.name}" এর জন্য প্রমোশনাল মেসেজ চালু করা হয়েছে।`
+    );
+  };
+
+  const handleLogPromoCampaign = (input: {
+    productId?: string;
+    productName: string;
+    channel: 'WhatsApp' | 'Mobile SMS' | 'Copy / CSV';
+    recipientCount: number;
+    message: string;
+  }) => {
+    const now = Date.now();
+    const newLog: PromotionCampaignLog = {
+      id: `promo-${now}`,
+      date: todayStr,
+      time: getCurrentTime12h(),
+      productId: input.productId,
+      productName: input.productName,
+      channel: input.channel,
+      recipientCount: input.recipientCount,
+      message: input.message,
+      createdAt: now,
+    };
+    setPromoLogs((prev) => [newLog, ...prev]);
+  };
+
+  const handleDeletePromoCampaignLog = (logId: string) => {
+    setPromoLogs((prev) => prev.filter((l) => l.id !== logId));
+    showToast('প্রমোশন হিস্ট্রি মুছে ফেলা হয়েছে।');
   };
 
   const handleRestockProduct = (id: string, addedQty: number, recordAsExpense: boolean) => {
@@ -2018,6 +2195,7 @@ export default function DocumentComputerApp() {
     { id: 'ledger', label: 'আয়-খরচ', icon: Receipt },
     { id: 'inventory', label: 'ইনভেন্টরি', icon: Package },
     { id: 'baki_loan', label: 'বাকি ও লোন', icon: BookOpen },
+    { id: 'customers', label: 'কাস্টমার', icon: Contact },
     { id: 'savings', label: 'সঞ্চয়', icon: PiggyBank },
     { id: 'household', label: 'সংসার খরচ', mobileLabel: 'সংসার', icon: Users },
     { id: 'loss', label: 'আর্থিক ক্ষতি', mobileLabel: 'ক্ষতি', icon: AlertTriangle },
@@ -2121,7 +2299,10 @@ export default function DocumentComputerApp() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  if (tab.id === 'customers') setCustomersSubView('list');
+                  setActiveTab(tab.id);
+                }}
                 className={`min-h-[42px] whitespace-nowrap shrink-0 border-b-2 px-1 transition-colors ${
                   activeTab === tab.id
                     ? 'border-emerald-600 text-emerald-700'
@@ -2263,6 +2444,7 @@ export default function DocumentComputerApp() {
               }}
               onRestockProduct={handleRestockProduct}
               onSellProduct={openSellModal}
+              onPromoteProduct={handlePromoteInventoryProduct}
               onSavePurchase={handleSavePurchase}
               onPayPurchaseDue={handlePayPurchaseDue}
               onDeletePurchase={handleDeletePurchase}
@@ -2298,6 +2480,26 @@ export default function DocumentComputerApp() {
                 setLoans((prev) => prev.filter((l) => l.id !== id));
                 showToast('লোন রেকর্ড মুছে ফেলা হয়েছে।');
               }}
+            />
+          )}
+
+          {activeTab === 'customers' && (
+            <DocumentComputerCustomersTab
+              todayStr={todayStr}
+              customers={unifiedCustomers}
+              inventory={inventory}
+              shopSettings={invoiceShopSettings}
+              promoLogs={promoLogs}
+              initialSubView={customersSubView}
+              preselectedProductId={promoteProductId}
+              onClearPreselectedProduct={() => setPromoteProductId(null)}
+              onSaveCustomer={handleSaveManualCustomer}
+              onBulkAddCustomers={handleBulkAddCustomers}
+              onDeleteCustomer={handleDeleteManualCustomer}
+              onToggleOptOut={handleToggleCustomerOptOut}
+              onLogCampaign={handleLogPromoCampaign}
+              onDeleteCampaignLog={handleDeletePromoCampaignLog}
+              onShowToast={(text, type) => showToast(text, type)}
             />
           )}
 
@@ -2376,7 +2578,10 @@ export default function DocumentComputerApp() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                if (tab.id === 'customers') setCustomersSubView('list');
+                setActiveTab(tab.id);
+              }}
               className={`flex min-w-[60px] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold transition-colors ${
                 isActive ? 'text-emerald-700' : 'text-slate-500'
               }`}
@@ -2796,6 +3001,24 @@ export default function DocumentComputerApp() {
                   />
                 </div>
               </div>
+
+              {!editingProductId && (
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs font-semibold text-emerald-900">
+                  <input
+                    id="prod-promote-after"
+                    type="checkbox"
+                    checked={productForm.promoteAfterSave}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        promoteAfterSave: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 rounded border-emerald-400 text-emerald-600"
+                  />
+                  <span>সংরক্ষণের পর কাস্টমারদের নতুন পণ্য জানান (প্রমোশন)</span>
+                </label>
+              )}
 
               <div className="flex gap-2.5 pt-2">
                 <button
