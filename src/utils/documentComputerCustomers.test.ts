@@ -121,7 +121,75 @@ test('buildUnifiedCustomerList deduplicates and merges manual, invoice, and baki
   const karim = unified.find((u) => u.phone === '01822000000')!;
   assert.equal(karim.bakiDue, 150);
   assert.equal(karim.invoiceCount, 1);
+  assert.equal(karim.customerGroup, 'both');
+  assert.equal(karim.isServiceCustomer, true);
+  assert.equal(karim.isBakiCustomer, true);
   assert.deepEqual(karim.sources.sort(), ['baki', 'invoice']);
+
+  assert.equal(hasan.customerGroup, 'service');
+  assert.equal(hasan.isServiceCustomer, true);
+  assert.equal(hasan.isBakiCustomer, false);
+
+  const nameless = unified.find((u) => u.name === 'নামমাত্র ক্রেতা')!;
+  assert.equal(nameless.customerGroup, 'baki');
+  assert.equal(nameless.isServiceCustomer, false);
+  assert.equal(nameless.isBakiCustomer, true);
+});
+
+test('separates service transaction customers from baki-only customers cleanly', () => {
+  const unified = buildUnifiedCustomerList({
+    manualCustomers: [
+      {
+        id: 'm-baki',
+        name: 'বাকি মামুন',
+        phone: '01722000000',
+        customerType: 'baki',
+        tags: ['বাকি কাস্টমার'],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    bakiRecords: [
+      {
+        id: 'b-only',
+        customerName: 'বাকি মামুন',
+        phone: '01722000000',
+        description: 'বাকি',
+        totalAmount: 500,
+        paidAmount: 100,
+        date: '2027-01-01',
+        payments: [],
+        createdAt: 2,
+      },
+    ],
+    salesInvoices: [],
+    transactions: [
+      {
+        id: 'tx-srv-1',
+        kind: 'service_income',
+        title: 'ছবি',
+        category: 'ছবি',
+        amount: 100,
+        serviceType: 'ছবি',
+        customerName: 'সার্ভিস রনি',
+        customerPhone: '01833000000',
+        date: '2027-01-01',
+        createdAt: 5,
+      },
+    ],
+  });
+
+  const mamun = unified.find((u) => u.phone === '01722000000')!;
+  assert.equal(mamun.isBakiCustomer, true);
+  assert.equal(mamun.isServiceCustomer, false);
+  assert.equal(mamun.customerGroup, 'baki');
+
+  const rony = unified.find((u) => u.phone === '01833000000')!;
+  assert.equal(rony.isServiceCustomer, true);
+  assert.equal(rony.isBakiCustomer, false);
+  assert.equal(rony.customerGroup, 'service');
+  assert.equal(rony.serviceCount, 1);
+  assert.equal(rony.serviceSpent, 100);
 });
 
 test('saveManualCustomer prevents invalid BD phone and duplicate numbers', () => {
@@ -135,11 +203,13 @@ test('saveManualCustomer prevents invalid BD phone and duplicate numbers', () =>
   const res2 = saveManualCustomer([], {
     name: 'রহিম',
     phone: '+8801712345678',
-    tags: ['নিয়মিত'],
+    customerType: 'baki',
+    tags: ['বাকি কাস্টমার'],
     now: 2,
   });
   assert.equal(res2.ok, true);
   assert.equal(res2.customer!.phone, '01712345678');
+  assert.equal(res2.customer!.customerType, 'baki');
 
   const dup = saveManualCustomer(res2.updatedList, {
     name: 'অন্য নাম',
@@ -174,12 +244,14 @@ test('parseBulkCustomersInput parses named lines and comma-separated phone lists
     ].join('\n'),
     existing,
     ['নিয়মিত'],
-    100
+    100,
+    'baki'
   );
 
   assert.equal(parsed.newCustomers.length, 3);
   assert.equal(parsed.newCustomers[0].name, 'সজীব আহমেদ');
   assert.equal(parsed.newCustomers[0].address, 'চান্দনা');
+  assert.equal(parsed.newCustomers[0].customerType, 'baki');
   assert.equal(parsed.newCustomers[1].phone, '01911223344');
   assert.equal(parsed.skippedExistingCount, 1);
   assert.equal(parsed.invalidLinesCount, 1);
@@ -222,9 +294,14 @@ test('promotion message composer, WhatsApp URL, SMS URI, and CSV export work cle
       name: 'কামাল, হাসান',
       phone: '01712345678',
       address: 'গাজীপুর',
+      customerGroup: 'service',
+      isServiceCustomer: true,
+      isBakiCustomer: false,
       tags: ['VIP'],
       optedOut: false,
       sources: ['manual', 'invoice'],
+      serviceCount: 0,
+      serviceSpent: 0,
       invoiceCount: 2,
       totalSpent: 900,
       bakiDue: 0,
@@ -232,5 +309,6 @@ test('promotion message composer, WhatsApp URL, SMS URI, and CSV export work cle
     },
   ]);
   assert.ok(csv.includes('"কামাল, হাসান"'));
+  assert.ok(csv.includes('সার্ভিসের কাস্টমার'));
   assert.ok(csv.includes('01712345678'));
 });

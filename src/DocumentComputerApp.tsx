@@ -104,6 +104,7 @@ import {
   buildUnifiedCustomerList,
   parseBulkCustomersInput,
   saveManualCustomer,
+  type CustomerCategory,
   type CustomerTag,
   type DocumentComputerCustomer,
   type PromotionCampaignLog,
@@ -446,6 +447,8 @@ export default function DocumentComputerApp() {
     commissionType: RechargeCommissionType;
     operatorName: string;
     serviceType: ShopServiceType;
+    customerName: string;
+    customerPhone: string;
     inventoryId: string;
     quantity: string;
     note: string;
@@ -458,6 +461,8 @@ export default function DocumentComputerApp() {
     commissionType: RECHARGE_COMMISSION_TYPES[0],
     operatorName: MOBILE_OPERATORS[0],
     serviceType: SHOP_SERVICE_TYPES[0],
+    customerName: '',
+    customerPhone: '',
     inventoryId: '',
     quantity: '1',
     note: '',
@@ -609,8 +614,9 @@ export default function DocumentComputerApp() {
         manualCustomers,
         bakiRecords,
         salesInvoices,
+        transactions,
       }),
-    [manualCustomers, bakiRecords, salesInvoices]
+    [manualCustomers, bakiRecords, salesInvoices, transactions]
   );
 
   const summary = useMemo(
@@ -732,6 +738,8 @@ export default function DocumentComputerApp() {
         commissionType: existing.commissionType || RECHARGE_COMMISSION_TYPES[0],
         operatorName: existing.operatorName || MOBILE_OPERATORS[0],
         serviceType: existing.serviceType || SHOP_SERVICE_TYPES[0],
+        customerName: existing.customerName || '',
+        customerPhone: existing.customerPhone || '',
         inventoryId: '',
         quantity: String(existing.quantity || 1),
         note: existing.note || '',
@@ -754,6 +762,8 @@ export default function DocumentComputerApp() {
         commissionType: RECHARGE_COMMISSION_TYPES[0],
         operatorName: MOBILE_OPERATORS[0],
         serviceType: SHOP_SERVICE_TYPES[0],
+        customerName: '',
+        customerPhone: '',
         inventoryId: '',
         quantity: '1',
         note: '',
@@ -835,6 +845,14 @@ export default function DocumentComputerApp() {
                 commissionType: isRecharge ? txForm.commissionType : undefined,
                 operatorName: isRecharge ? txForm.operatorName : undefined,
                 serviceType: isService ? txForm.serviceType : undefined,
+                customerName:
+                  isService || txForm.kind === 'income' || isTools
+                    ? txForm.customerName.trim() || undefined
+                    : undefined,
+                customerPhone:
+                  isService || txForm.kind === 'income' || isTools
+                    ? txForm.customerPhone.trim() || undefined
+                    : undefined,
                 note: txForm.note.trim(),
               }
             : tx
@@ -855,6 +873,14 @@ export default function DocumentComputerApp() {
         commissionType: isRecharge ? txForm.commissionType : undefined,
         operatorName: isRecharge ? txForm.operatorName : undefined,
         serviceType: isService ? txForm.serviceType : undefined,
+        customerName:
+          isService || txForm.kind === 'income' || isTools
+            ? txForm.customerName.trim() || undefined
+            : undefined,
+        customerPhone:
+          isService || txForm.kind === 'income' || isTools
+            ? txForm.customerPhone.trim() || undefined
+            : undefined,
         date: txForm.date,
         time: getCurrentTime12h(),
         note: txForm.note.trim(),
@@ -992,6 +1018,7 @@ export default function DocumentComputerApp() {
       name: payload.name,
       phone: payload.phone,
       address: payload.address,
+      customerType: payload.customerType,
       tags: payload.tags,
       note: payload.note,
       optedOut: payload.optedOut,
@@ -1001,16 +1028,19 @@ export default function DocumentComputerApp() {
     showToast(
       payload.id
         ? 'কাস্টমার তথ্য আপডেট হয়েছে।'
-        : `"${payload.name.trim()}" কাস্টমার তালিকায় সংরক্ষিত হয়েছে।`
+        : `"${payload.name.trim()}" (${
+            payload.customerType === 'baki' ? 'বাকির কাস্টমার' : 'সার্ভিসের কাস্টমার'
+          }) তালিকায় সংরক্ষিত হয়েছে।`
     );
     return { ok: true };
   };
 
   const handleBulkAddCustomers = (
     rawText: string,
-    tags: CustomerTag[]
+    tags: CustomerTag[],
+    customerType: CustomerCategory
   ): { ok: boolean; error?: string } => {
-    const res = parseBulkCustomersInput(rawText, unifiedCustomers, tags);
+    const res = parseBulkCustomersInput(rawText, unifiedCustomers, tags, undefined, customerType);
     if (res.newCustomers.length === 0) {
       if (res.skippedExistingCount > 0) {
         return {
@@ -1050,11 +1080,20 @@ export default function DocumentComputerApp() {
         showToast('বৈধ মোবাইল নম্বর ছাড়া অপ্ট-আউট পরিবর্তন করা যাবে না।', 'error');
         return;
       }
+      const inferredType: CustomerCategory =
+        customer.isBakiCustomer && !customer.isServiceCustomer ? 'baki' : 'service';
+      const defaultTags: CustomerTag[] =
+        customer.tags.length > 0
+          ? customer.tags
+          : inferredType === 'baki'
+            ? ['বাকি কাস্টমার']
+            : ['সার্ভিস'];
       const res = saveManualCustomer(manualCustomers, {
         name: customer.name,
         phone: customer.phone,
         address: customer.address,
-        tags: customer.tags.length > 0 ? customer.tags : ['নিয়মিত'],
+        customerType: inferredType,
+        tags: defaultTags,
         note: customer.note,
         optedOut: nextOptOut,
       });
@@ -2845,6 +2884,41 @@ export default function DocumentComputerApp() {
                   />
                 </div>
               </div>
+
+              {(txForm.kind === 'service_income' || txForm.kind === 'income' || txForm.kind === 'tools_income') && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="tx-cust-name" className="block text-xs font-semibold text-slate-700">
+                      কাস্টমারের নাম (ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="tx-cust-name"
+                      type="text"
+                      value={txForm.customerName}
+                      onChange={(e) =>
+                        setTxForm((prev) => ({ ...prev, customerName: e.target.value }))
+                      }
+                      placeholder="সার্ভিস কাস্টমার লিস্টের জন্য"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tx-cust-phone" className="block text-xs font-semibold text-slate-700">
+                      কাস্টমার মোবাইল (ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="tx-cust-phone"
+                      type="tel"
+                      value={txForm.customerPhone}
+                      onChange={(e) =>
+                        setTxForm((prev) => ({ ...prev, customerPhone: e.target.value }))
+                      }
+                      placeholder="017XXXXXXXX"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="tx-note" className="block text-xs font-semibold text-slate-700">

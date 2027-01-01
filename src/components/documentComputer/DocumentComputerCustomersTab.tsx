@@ -27,6 +27,7 @@ import {
   buildSmsGroupUri,
   buildWhatsAppUrl,
   personalizePromoText,
+  type CustomerCategory,
   type CustomerTag,
   type PromotionCampaignLog,
   type UnifiedCustomerRecord,
@@ -46,7 +47,11 @@ interface Props {
   preselectedProductId?: string | null;
   onClearPreselectedProduct?: () => void;
   onSaveCustomer: (payload: CustomerFormPayload) => { ok: boolean; error?: string };
-  onBulkAddCustomers: (rawText: string, tags: CustomerTag[]) => { ok: boolean; error?: string };
+  onBulkAddCustomers: (
+    rawText: string,
+    tags: CustomerTag[],
+    customerType: CustomerCategory
+  ) => { ok: boolean; error?: string };
   onDeleteCustomer: (manualId: string) => void;
   onToggleOptOut: (customer: UnifiedCustomerRecord) => void;
   onLogCampaign: (input: {
@@ -77,8 +82,9 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
   onShowToast,
 }) => {
   const [subView, setSubView] = useState<'list' | 'promote'>(initialSubView);
+  const [listSegment, setListSegment] = useState<'service' | 'baki' | 'all'>('service');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'has_phone' | 'invoice' | 'baki' | 'manual' | CustomerTag>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'has_phone' | 'invoice' | 'manual' | CustomerTag>('all');
   const [modalState, setModalState] = useState<{
     open: boolean;
     mode: 'single' | 'bulk';
@@ -105,7 +111,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
       shopSettings,
     })
   );
-  const [audienceFilter, setAudienceFilter] = useState<'all_valid' | 'invoice' | 'baki' | 'vip' | 'custom'>('all_valid');
+  const [audienceFilter, setAudienceFilter] = useState<'all_valid' | 'service' | 'baki' | 'vip' | 'custom'>('all_valid');
   const [selectedCustomerKeys, setSelectedCustomerKeys] = useState<string[]>([]);
   const [sentKeysInSession, setSentKeysInSession] = useState<Set<string>>(() => new Set());
 
@@ -134,7 +140,11 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
     let validPhoneCount = 0;
     let optedInCount = 0;
     let vipCount = 0;
+    let serviceCount = 0;
+    let bakiCount = 0;
     for (const c of customers) {
+      if (c.isServiceCustomer) serviceCount += 1;
+      if (c.isBakiCustomer) bakiCount += 1;
       if (c.hasValidPhone) {
         validPhoneCount += 1;
         if (!c.optedOut) optedInCount += 1;
@@ -143,18 +153,34 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
     }
     return {
       total: customers.length,
+      serviceCount,
+      bakiCount,
       validPhoneCount,
       optedInCount,
       vipCount,
     };
   }, [customers]);
 
+  const handleSelectSegment = (next: 'service' | 'baki' | 'all') => {
+    setListSegment(next);
+    setSourceFilter('all');
+  };
+
+  const segmentedCustomers = useMemo(() => {
+    if (listSegment === 'service') {
+      return customers.filter((c) => c.isServiceCustomer);
+    }
+    if (listSegment === 'baki') {
+      return customers.filter((c) => c.isBakiCustomer);
+    }
+    return customers;
+  }, [customers, listSegment]);
+
   const filteredDirectory = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return customers.filter((c) => {
+    return segmentedCustomers.filter((c) => {
       if (sourceFilter === 'has_phone' && !c.hasValidPhone) return false;
       if (sourceFilter === 'invoice' && !c.sources.includes('invoice')) return false;
-      if (sourceFilter === 'baki' && !c.sources.includes('baki')) return false;
       if (sourceFilter === 'manual' && !c.sources.includes('manual')) return false;
       if (
         (CUSTOMER_TAGS as string[]).includes(sourceFilter) &&
@@ -170,7 +196,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
         (c.note?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [customers, searchQuery, sourceFilter]);
+  }, [segmentedCustomers, searchQuery, sourceFilter]);
 
   const reachableCustomers = useMemo(
     () => customers.filter((c) => c.hasValidPhone && !c.optedOut),
@@ -178,11 +204,11 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
   );
 
   const targetedRecipients = useMemo(() => {
-    if (audienceFilter === 'invoice') {
-      return reachableCustomers.filter((c) => c.sources.includes('invoice'));
+    if (audienceFilter === 'service') {
+      return reachableCustomers.filter((c) => c.isServiceCustomer);
     }
     if (audienceFilter === 'baki') {
-      return reachableCustomers.filter((c) => c.sources.includes('baki'));
+      return reachableCustomers.filter((c) => c.isBakiCustomer);
     }
     if (audienceFilter === 'vip') {
       return reachableCustomers.filter((c) => c.tags.includes('VIP'));
@@ -352,7 +378,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">কাস্টমার লিস্ট ও প্রডাক্ট প্রমোশন</h2>
           <p className="text-xs text-slate-500 tabular-nums">
-            মোট কাস্টমার: {stats.total} জন · সক্রিয় নম্বর: {stats.optedInCount} জন · VIP: {stats.vipCount} জন
+            সার্ভিসের কাস্টমার: {stats.serviceCount} জন · বাকির কাস্টমার: {stats.bakiCount} জন · সক্রিয় নম্বর: {stats.optedInCount} জন
           </p>
         </div>
 
@@ -436,20 +462,38 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
         <div className="space-y-4">
           {/* Summary Strip */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-              <p className="text-[11px] font-medium text-slate-500">মোট কাস্টমার</p>
-              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">{stats.total} জন</p>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleSelectSegment('service')}
+              className={`rounded-2xl border p-3.5 text-left transition-colors ${
+                listSegment === 'service'
+                  ? 'border-sky-400 bg-sky-50/70'
+                  : 'border-slate-200 bg-white hover:border-sky-300'
+              }`}
+            >
+              <p className="text-[11px] font-medium text-sky-700">সার্ভিসের কাস্টমার</p>
+              <p className="mt-1 text-lg font-bold text-sky-900 tabular-nums">
+                {stats.serviceCount} জন
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectSegment('baki')}
+              className={`rounded-2xl border p-3.5 text-left transition-colors ${
+                listSegment === 'baki'
+                  ? 'border-amber-400 bg-amber-50/70'
+                  : 'border-slate-200 bg-white hover:border-amber-300'
+              }`}
+            >
+              <p className="text-[11px] font-medium text-amber-800">বাকির কাস্টমার</p>
+              <p className="mt-1 text-lg font-bold text-amber-900 tabular-nums">
+                {stats.bakiCount} জন
+              </p>
+            </button>
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5">
               <p className="text-[11px] font-medium text-emerald-700">প্রমোশনযোগ্য নম্বর</p>
               <p className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">
                 {stats.optedInCount} জন
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-              <p className="text-[11px] font-medium text-slate-500">ইনভয়েস + বাকি থেকে</p>
-              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-                {customers.filter((c) => c.sources.includes('invoice') || c.sources.includes('baki')).length} জন
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
@@ -460,15 +504,66 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Primary Category Switcher: Service vs Baki */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2.5">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="কাস্টমারের ধরন">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={listSegment === 'service'}
+                onClick={() => handleSelectSegment('service')}
+                className={`min-h-[40px] rounded-xl px-4 text-xs font-bold whitespace-nowrap transition-colors ${
+                  listSegment === 'service'
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                সার্ভিসের কাস্টমার ({stats.serviceCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={listSegment === 'baki'}
+                onClick={() => handleSelectSegment('baki')}
+                className={`min-h-[40px] rounded-xl px-4 text-xs font-bold whitespace-nowrap transition-colors ${
+                  listSegment === 'baki'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                বাকির কাস্টমার ({stats.bakiCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={listSegment === 'all'}
+                onClick={() => handleSelectSegment('all')}
+                className={`min-h-[40px] rounded-xl px-4 text-xs font-bold whitespace-nowrap transition-colors ${
+                  listSegment === 'all'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                সব কাস্টমার ({stats.total})
+              </button>
+            </div>
+            <p className="px-1 text-[11px] font-medium text-slate-500">
+              {listSegment === 'service'
+                ? 'সার্ভিস, ইনভয়েস ও নগদ ক্রেতা তালিকা'
+                : listSegment === 'baki'
+                  ? 'বাকি খাতা ও বকেয়া কাস্টমার তালিকা'
+                  : 'সার্ভিস ও বাকি সকল কাস্টমার'}
+            </p>
+          </div>
+
           {/* Filter & Search */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
               {(
                 [
-                  { id: 'all', label: `সব (${customers.length})` },
-                  { id: 'has_phone', label: `নম্বর আছে (${stats.validPhoneCount})` },
+                  { id: 'all', label: `সব (${segmentedCustomers.length})` },
+                  { id: 'has_phone', label: 'নম্বর আছে' },
                   { id: 'invoice', label: 'ইনভয়েস' },
-                  { id: 'baki', label: 'বাকি খাতা' },
                   { id: 'VIP', label: 'VIP' },
                   { id: 'manual', label: 'সেভড ডিরেক্টরি' },
                 ] as const
@@ -506,21 +601,29 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
               <Users className="mx-auto h-9 w-9 text-slate-300" />
               <p className="mt-2 text-sm font-semibold text-slate-700">
-                {customers.length === 0
-                  ? 'এখনো কোনো কাস্টমার তালিকায় নেই।'
+                {segmentedCustomers.length === 0
+                  ? listSegment === 'service'
+                    ? 'সার্ভিসের কাস্টমার তালিকায় এখনো কেউ নেই।'
+                    : listSegment === 'baki'
+                      ? 'বাকির কাস্টমার তালিকায় এখনো কেউ নেই।'
+                      : 'এখনো কোনো কাস্টমার তালিকায় নেই।'
                   : 'খোঁজা শর্তের সাথে কোনো কাস্টমার মেলেনি।'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                সেলস ইনভয়েস ও বাকি খাতার কাস্টমার অটো এখানে যুক্ত হয়, অথবা নতুন কাস্টমার যোগ করুন।
+                {listSegment === 'baki'
+                  ? 'বাকি ও লোন ট্যাবে কাস্টমার যুক্ত করলে বা বাকি কাস্টমার হিসেবে সেভ করলে এখানে দেখাবে।'
+                  : 'দোকানের সার্ভিস, সেলস ইনভয়েস বা ম্যানুয়ালভাবে সার্ভিসের কাস্টমার যোগ করলে এখানে দেখাবে।'}
               </p>
-              {customers.length === 0 && (
+              {segmentedCustomers.length === 0 && (
                 <button
                   type="button"
                   onClick={() => setModalState({ open: true, mode: 'single', customer: null })}
                   className="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>প্রথম কাস্টমার যোগ করুন</span>
+                  <span>
+                    {listSegment === 'baki' ? 'বাকির কাস্টমার যোগ করুন' : 'সার্ভিসের কাস্টমার যোগ করুন'}
+                  </span>
                 </button>
               )}
             </div>
@@ -544,7 +647,30 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="text-base font-bold text-slate-900">{cust.name}</h3>
-                          {cust.tags.map((t) => (
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              cust.customerGroup === 'both'
+                                ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                                : cust.customerGroup === 'baki'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-sky-200 bg-sky-50 text-sky-800'
+                            }`}
+                          >
+                            {cust.customerGroup === 'both'
+                              ? 'সার্ভিস ও বাকি'
+                              : cust.customerGroup === 'baki'
+                                ? 'বাকি কাস্টমার'
+                                : 'সার্ভিস কাস্টমার'}
+                          </span>
+                          {cust.tags
+                            .filter(
+                              (t) =>
+                                !(
+                                  t === 'বাকি কাস্টমার' &&
+                                  (cust.customerGroup === 'baki' || cust.customerGroup === 'both')
+                                )
+                            )
+                            .map((t) => (
                             <span
                               key={t}
                               className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
@@ -629,6 +755,11 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                         {cust.sources.includes('manual') && (
                           <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700">
                             ডিরেক্টরি
+                          </span>
+                        )}
+                        {cust.sources.includes('service') && (
+                          <span className="rounded bg-teal-50 px-1.5 py-0.5 font-semibold text-teal-700">
+                            সার্ভিস ({cust.serviceCount})
                           </span>
                         )}
                         {cust.sources.includes('invoice') && (
@@ -927,8 +1058,14 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                 {(
                   [
                     { id: 'all_valid', label: `সকল সক্রিয় (${reachableCustomers.length})` },
-                    { id: 'invoice', label: 'ইনভয়েস ক্রেতা' },
-                    { id: 'baki', label: 'বাকি খাতা' },
+                    {
+                      id: 'service',
+                      label: `সার্ভিসের কাস্টমার (${reachableCustomers.filter((c) => c.isServiceCustomer).length})`,
+                    },
+                    {
+                      id: 'baki',
+                      label: `বাকির কাস্টমার (${reachableCustomers.filter((c) => c.isBakiCustomer).length})`,
+                    },
                     { id: 'vip', label: 'VIP' },
                     { id: 'custom', label: 'নিজে বাছাই' },
                   ] as const
@@ -1153,6 +1290,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
       <DocumentComputerCustomerModal
         isOpen={modalState.open}
         mode={modalState.mode}
+        defaultCustomerType={listSegment === 'baki' ? 'baki' : 'service'}
         initialCustomer={modalState.customer}
         onClose={() => setModalState({ open: false, mode: 'single', customer: null })}
         onSaveSingle={onSaveCustomer}

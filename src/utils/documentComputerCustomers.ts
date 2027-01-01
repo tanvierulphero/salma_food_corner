@@ -1,8 +1,11 @@
 import { normalizeBdPhone } from './sqlSync';
-import type { BakiRecord, InventoryItem } from './documentComputerLedger';
+import type { BakiRecord, DocumentComputerTx, InventoryItem } from './documentComputerLedger';
 import type { InvoiceShopSettings, SalesInvoiceRecord } from './documentComputerInvoice';
 
-export type CustomerSource = 'manual' | 'invoice' | 'baki';
+export type CustomerSource = 'manual' | 'service' | 'invoice' | 'baki';
+
+export type CustomerCategory = 'service' | 'baki';
+export type CustomerGroup = 'service' | 'baki' | 'both';
 
 export type CustomerTag = 'VIP' | 'নিয়মিত' | 'সার্ভিস' | 'এক্সেসরিজ' | 'বাকি কাস্টমার';
 
@@ -19,6 +22,7 @@ export interface DocumentComputerCustomer {
   name: string;
   phone: string; // normalized 01XXXXXXXXX or ''
   address?: string;
+  customerType?: CustomerCategory;
   tags: CustomerTag[];
   note?: string;
   optedOut?: boolean;
@@ -34,10 +38,16 @@ export interface UnifiedCustomerRecord {
   phone: string;
   hasValidPhone: boolean;
   address?: string;
+  customerType?: CustomerCategory;
+  customerGroup: CustomerGroup;
+  isServiceCustomer: boolean;
+  isBakiCustomer: boolean;
   tags: CustomerTag[];
   note?: string;
   optedOut: boolean;
   sources: CustomerSource[];
+  serviceCount: number;
+  serviceSpent: number;
   invoiceCount: number;
   totalSpent: number;
   bakiDue: number;
@@ -102,6 +112,7 @@ export function buildUnifiedCustomerList(input: {
   manualCustomers: DocumentComputerCustomer[];
   bakiRecords: BakiRecord[];
   salesInvoices: SalesInvoiceRecord[];
+  transactions?: DocumentComputerTx[];
 }): UnifiedCustomerRecord[] {
   const map = new Map<string, UnifiedCustomerRecord>();
   const nameToKey = new Map<string, string>();
@@ -143,10 +154,16 @@ export function buildUnifiedCustomerList(input: {
         phone: idInfo.phone,
         hasValidPhone: idInfo.hasValidPhone,
         address: undefined,
+        customerType: undefined,
+        customerGroup: 'service',
+        isServiceCustomer: false,
+        isBakiCustomer: false,
         tags: [],
         note: undefined,
         optedOut: false,
         sources: [],
+        serviceCount: 0,
+        serviceSpent: 0,
         invoiceCount: 0,
         totalSpent: 0,
         bakiDue: 0,
@@ -172,12 +189,32 @@ export function buildUnifiedCustomerList(input: {
     rec.name = cust.name.trim() || rec.name;
     if (cust.address?.trim()) rec.address = cust.address.trim();
     if (cust.note?.trim()) rec.note = cust.note.trim();
+    if (cust.customerType) rec.customerType = cust.customerType;
     rec.optedOut = Boolean(cust.optedOut);
     rec.tags = mergeTags(rec.tags, cust.tags || []);
     if (!rec.sources.includes('manual')) rec.sources.push('manual');
   }
 
-  // 2) Sales Invoices
+  // 2) Service / Income transactions with optional customer details
+  for (const tx of input.transactions || []) {
+    if (
+      (tx.kind !== 'service_income' && tx.kind !== 'tools_income' && tx.kind !== 'income') ||
+      tx.bakiEntryId
+    ) {
+      continue;
+    }
+    if (!tx.customerName?.trim() && !tx.customerPhone?.trim()) continue;
+    const rec = getOrCreate(tx.customerName || 'সার্ভিস গ্রাহক', tx.customerPhone);
+    if (!rec) continue;
+    const spent = Math.max(0, Number(tx.sellingPrice ?? tx.amount) || 0);
+    rec.serviceCount += 1;
+    rec.serviceSpent = Math.round((rec.serviceSpent + spent) * 100) / 100;
+    rec.totalSpent = Math.round((rec.totalSpent + spent) * 100) / 100;
+    rec.lastActivityDate = maxDateStr(rec.lastActivityDate, tx.date);
+    if (!rec.sources.includes('service')) rec.sources.push('service');
+  }
+
+  // 3) Sales Invoices (service & cash/invoice customers)
   for (const inv of input.salesInvoices) {
     const rec = getOrCreate(inv.customerName, inv.customerPhone);
     if (!rec) continue;
@@ -190,7 +227,7 @@ export function buildUnifiedCustomerList(input: {
     if (!rec.sources.includes('invoice')) rec.sources.push('invoice');
   }
 
-  // 3) Baki Customers
+  // 4) Baki Customers
   for (const baki of input.bakiRecords) {
     const rec = getOrCreate(baki.customerName, baki.phone);
     if (!rec) continue;
@@ -204,7 +241,28 @@ export function buildUnifiedCustomerList(input: {
     if (!rec.sources.includes('baki')) rec.sources.push('baki');
   }
 
-  return Array.from(map.values()).sort((a, b) => {
+  // Classify each customer cleanly into Service vs Baki (or both)
+  const records = Array.from(map.values());
+  for (const rec of records) {
+    const hasBaki =
+      rec.sources.includes('baki') ||
+      rec.bakiDue > 0 ||
+      rec.customerType === 'baki' ||
+      rec.tags.includes('বাকি কাস্টমার');
+
+    const hasService =
+      rec.sources.includes('service') ||
+      rec.sources.includes('invoice') ||
+      rec.customerType === 'service' ||
+      rec.tags.includes('সার্ভিস') ||
+      (rec.sources.includes('manual') && !hasBaki);
+
+    rec.isBakiCustomer = hasBaki;
+    rec.isServiceCustomer = hasService;
+    rec.customerGroup = hasService && hasBaki ? 'both' : hasBaki ? 'baki' : 'service';
+  }
+
+  return records.sort((a, b) => {
     const dateA = a.lastActivityDate || '';
     const dateB = b.lastActivityDate || '';
     if (dateB !== dateA) return dateB.localeCompare(dateA);
@@ -220,6 +278,7 @@ export function saveManualCustomer(
     name: string;
     phone: string;
     address?: string;
+    customerType?: CustomerCategory;
     tags?: CustomerTag[];
     note?: string;
     optedOut?: boolean;
@@ -265,6 +324,7 @@ export function saveManualCustomer(
         name,
         phone: normPhone,
         address: input.address?.trim() || undefined,
+        customerType: input.customerType ?? c.customerType,
         tags: input.tags ?? c.tags,
         note: input.note?.trim() || undefined,
         optedOut: input.optedOut ?? c.optedOut,
@@ -280,7 +340,8 @@ export function saveManualCustomer(
     name,
     phone: normPhone,
     address: input.address?.trim() || undefined,
-    tags: input.tags ?? ['নিয়মিত'],
+    customerType: input.customerType ?? 'service',
+    tags: input.tags ?? (input.customerType === 'baki' ? ['বাকি কাস্টমার'] : ['সার্ভিস']),
     note: input.note?.trim() || undefined,
     optedOut: Boolean(input.optedOut),
     createdAt: now,
@@ -297,7 +358,8 @@ export function parseBulkCustomersInput(
   rawText: string,
   existingCustomers: UnifiedCustomerRecord[],
   defaultTags: CustomerTag[] = ['নিয়মিত'],
-  now = Date.now()
+  now = Date.now(),
+  customerType: CustomerCategory = 'service'
 ): {
   newCustomers: DocumentComputerCustomer[];
   skippedExistingCount: number;
@@ -336,6 +398,7 @@ export function parseBulkCustomersInput(
           id: `cust-${now}-${idx}`,
           name: `কাস্টমার (${norm.slice(-4)})`,
           phone: norm,
+          customerType,
           tags: [...defaultTags],
           createdAt: now,
           updatedAt: now,
@@ -385,6 +448,7 @@ export function parseBulkCustomersInput(
       name,
       phone,
       address,
+      customerType,
       tags: [...defaultTags],
       createdAt: now,
       updatedAt: now,
@@ -470,6 +534,7 @@ export function buildCustomersCsv(customers: UnifiedCustomerRecord[]): string {
   const header = [
     'নাম',
     'মোবাইল',
+    'ধরন',
     'ঠিকানা',
     'ট্যাগ',
     'উৎস',
@@ -480,12 +545,19 @@ export function buildCustomersCsv(customers: UnifiedCustomerRecord[]): string {
   ];
   const sourceLabels: Record<CustomerSource, string> = {
     manual: 'ডিরেক্টরি',
+    service: 'সার্ভিস',
     invoice: 'ইনভয়েস',
     baki: 'বাকি খাতা',
+  };
+  const groupLabels: Record<CustomerGroup, string> = {
+    service: 'সার্ভিসের কাস্টমার',
+    baki: 'বাকির কাস্টমার',
+    both: 'সার্ভিস ও বাকি',
   };
   const rows = customers.map((c) => [
     escapeCsvCell(c.name),
     escapeCsvCell(c.phone || ''),
+    escapeCsvCell(groupLabels[c.customerGroup]),
     escapeCsvCell(c.address || ''),
     escapeCsvCell(c.tags.join(' | ')),
     escapeCsvCell(c.sources.map((s) => sourceLabels[s]).join(', ')),

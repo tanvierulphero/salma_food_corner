@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, Upload, UserPlus, X } from 'lucide-react';
 import {
   CUSTOMER_TAGS,
+  type CustomerCategory,
   type CustomerTag,
 } from '../../utils/documentComputerCustomers';
 
@@ -10,6 +11,7 @@ export interface CustomerFormPayload {
   name: string;
   phone: string;
   address?: string;
+  customerType: CustomerCategory;
   tags: CustomerTag[];
   note?: string;
   optedOut: boolean;
@@ -18,23 +20,32 @@ export interface CustomerFormPayload {
 interface Props {
   isOpen: boolean;
   mode: 'single' | 'bulk';
+  defaultCustomerType?: CustomerCategory;
   initialCustomer?: {
     manualId?: string;
     name: string;
     phone: string;
     address?: string;
+    customerType?: CustomerCategory;
+    isBakiCustomer?: boolean;
+    isServiceCustomer?: boolean;
     tags: CustomerTag[];
     note?: string;
     optedOut?: boolean;
   } | null;
   onClose: () => void;
   onSaveSingle: (payload: CustomerFormPayload) => { ok: boolean; error?: string };
-  onSaveBulk: (rawText: string, tags: CustomerTag[]) => { ok: boolean; error?: string };
+  onSaveBulk: (
+    rawText: string,
+    tags: CustomerTag[],
+    customerType: CustomerCategory
+  ) => { ok: boolean; error?: string };
 }
 
 export const DocumentComputerCustomerModal: React.FC<Props> = ({
   isOpen,
   mode,
+  defaultCustomerType = 'service',
   initialCustomer,
   onClose,
   onSaveSingle,
@@ -43,6 +54,7 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [customerType, setCustomerType] = useState<CustomerCategory>(defaultCustomerType);
   const [tags, setTags] = useState<CustomerTag[]>(['নিয়মিত']);
   const [note, setNote] = useState('');
   const [optedOut, setOptedOut] = useState(false);
@@ -54,25 +66,39 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
     setError('');
     if (mode === 'single') {
       if (initialCustomer) {
+        const inferredType: CustomerCategory =
+          initialCustomer.customerType ||
+          (initialCustomer.isBakiCustomer && !initialCustomer.isServiceCustomer
+            ? 'baki'
+            : 'service');
         setName(initialCustomer.name || '');
         setPhone(initialCustomer.phone || '');
         setAddress(initialCustomer.address || '');
-        setTags(initialCustomer.tags.length ? initialCustomer.tags : ['নিয়মিত']);
+        setCustomerType(inferredType);
+        setTags(
+          initialCustomer.tags.length
+            ? initialCustomer.tags
+            : inferredType === 'baki'
+              ? ['বাকি কাস্টমার']
+              : ['সার্ভিস']
+        );
         setNote(initialCustomer.note || '');
         setOptedOut(Boolean(initialCustomer.optedOut));
       } else {
         setName('');
         setPhone('');
         setAddress('');
-        setTags(['নিয়মিত']);
+        setCustomerType(defaultCustomerType);
+        setTags(defaultCustomerType === 'baki' ? ['বাকি কাস্টমার'] : ['সার্ভিস']);
         setNote('');
         setOptedOut(false);
       }
     } else {
       setBulkText('');
-      setTags(['নিয়মিত']);
+      setCustomerType(defaultCustomerType);
+      setTags(defaultCustomerType === 'baki' ? ['বাকি কাস্টমার'] : ['সার্ভিস']);
     }
-  }, [isOpen, mode, initialCustomer]);
+  }, [isOpen, mode, initialCustomer, defaultCustomerType]);
 
   if (!isOpen) return null;
 
@@ -80,6 +106,17 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
     setTags((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
+  };
+
+  const handleSelectCustomerType = (nextType: CustomerCategory) => {
+    setCustomerType(nextType);
+    setTags((prev) => {
+      const cleaned = prev.filter((t) =>
+        nextType === 'baki' ? t !== 'সার্ভিস' : t !== 'বাকি কাস্টমার'
+      );
+      const targetTag: CustomerTag = nextType === 'baki' ? 'বাকি কাস্টমার' : 'সার্ভিস';
+      return cleaned.includes(targetTag) ? cleaned : [targetTag, ...cleaned];
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -90,6 +127,7 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
         name,
         phone,
         address,
+        customerType,
         tags,
         note,
         optedOut,
@@ -104,7 +142,7 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
         setError('কমপক্ষে একটি মোবাইল নম্বর বা কাস্টমারের তথ্য দিন।');
         return;
       }
-      const res = onSaveBulk(bulkText, tags);
+      const res = onSaveBulk(bulkText, tags, customerType);
       if (!res.ok) {
         setError(res.error || 'বাল্ক কাস্টমার যোগ করা যায়নি।');
         return;
@@ -156,6 +194,36 @@ export const DocumentComputerCustomerModal: React.FC<Props> = ({
           onSubmit={handleSubmit}
           className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4"
         >
+          <div>
+            <span className="block text-xs font-semibold text-slate-700">কাস্টমারের ধরন *</span>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectCustomerType('service')}
+                aria-pressed={customerType === 'service'}
+                className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold transition-colors ${
+                  customerType === 'service'
+                    ? 'border-sky-600 bg-sky-50 text-sky-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                সার্ভিসের কাস্টমার
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectCustomerType('baki')}
+                aria-pressed={customerType === 'baki'}
+                className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold transition-colors ${
+                  customerType === 'baki'
+                    ? 'border-amber-600 bg-amber-50 text-amber-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                বাকির কাস্টমার
+              </button>
+            </div>
+          </div>
+
           {mode === 'single' ? (
             <>
               <div>

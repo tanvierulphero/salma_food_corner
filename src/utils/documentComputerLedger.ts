@@ -60,6 +60,8 @@ export interface DocumentComputerTx {
   commissionType?: RechargeCommissionType;
   operatorName?: string;
   serviceType?: ShopServiceType;
+  customerName?: string;
+  customerPhone?: string;
   bakiCustomerId?: string;
   bakiEntryId?: string;
   bakiCollectionSource?: 'service' | 'product';
