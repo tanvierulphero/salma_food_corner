@@ -133,201 +133,959 @@ $payStatusLabels = [
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>অনলাইন প্রিন্ট অর্ডার - <?= h($shop['name']) ?></title>
+<title>অনলাইন প্রিন্ট - <?= h($shop['name']) ?></title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box}
-body{font-family:system-ui,"Noto Sans Bengali",sans-serif;background:#f4f6f8;margin:0;color:#17202a}
-main{max-width:680px;margin:35px auto;padding:22px}
-.panel{background:#fff;border:1px solid #e4e8ec;border-radius:14px;padding:24px;box-shadow:0 8px 28px #17202a0b}
-h1{font-size:25px;margin-top:0;margin-bottom:8px}
-.muted{color:#64748b;font-size:14px;line-height:1.5}
-label{display:block;font-weight:600;margin:16px 0 7px}
-input,select,button{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fff}
-input[type="file"]{padding:10px;background:#f8fafc;cursor:pointer}
-input[type="file"]:hover{border-color:#146c43;background:#f0fdf4}
-button[type="submit"]{background:#146c43;color:#fff;border:0;font-weight:700;margin-top:20px;cursor:pointer;transition:background .15s}
-button[type="submit"]:hover{background:#0f5132}
-button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
-.note{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;padding:12px;border-radius:8px;font-size:14px;margin:12px 0}
-.note-error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
-.note-success{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}
-.pay-cta-box{background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;padding:16px;border-radius:10px;margin:14px 0}
-.pay-cta-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px}
-.pay-cta-dismiss{color:#047857;font-size:12px;text-decoration:none;font-weight:600;white-space:nowrap}
-.pay-cta-dismiss:hover{text-decoration:underline}
-.status-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
-.status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}
-.pay-cta-box p{margin:0 0 10px;font-size:14px;line-height:1.5}
-.pay-cta-btn{display:inline-block;background:#146c43;color:#fff;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:8px;font-size:14px}
-.pay-cta-btn:hover{background:#0f5132}
-.track-box{margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0}
-.track-form{display:flex;gap:8px;align-items:center;margin-top:8px}
-.track-form input{flex:1;padding:9px 11px;font-size:14px}
-.track-form button{width:auto;margin:0;padding:9px 14px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-weight:600;cursor:pointer;white-space:nowrap}
-.track-form button:hover{background:#115e59}
-.file-hint{margin:6px 0 0;font-size:12px;color:#64748b}
-.file-list-wrap{margin-top:10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;overflow:hidden;display:none}
-.file-list-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#334155}
-.clear-btn{width:auto;padding:2px 8px;margin:0;border:1px solid #fca5a5;border-radius:6px;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer}
-.clear-btn:hover{background:#fee2e2}
-.file-list{list-style:none;margin:0;padding:0;max-height:240px;overflow-y:auto}
-.file-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px}
-.file-item:last-child{border-bottom:0}
-.file-item.is-invalid{background:#fef2f2;color:#991b1b}
-.file-meta{min-width:0;flex:1}
-.file-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.file-size{font-size:11px;color:#64748b;margin-top:2px}
-.file-item.is-invalid .file-size{color:#b91c1c}
-.remove-btn{width:auto;min-width:28px;height:28px;padding:0 8px;margin:0;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#475569;font-size:14px;line-height:1;cursor:pointer;flex-shrink:0}
-.remove-btn:hover{background:#fee2e2;border-color:#fca5a5;color:#b91c1c}
-.file-error-box{margin-top:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;display:none}
-.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
-@media (max-width:540px){.mode-grid{grid-template-columns:1fr}}
-.mode-card{display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px;border:2px solid #cbd5e1;border-radius:10px;background:#f8fafc;cursor:pointer;transition:border-color .15s,background .15s;font-weight:400}
-.mode-card input[type="radio"]{width:auto;margin:3px 0 0;padding:0;accent-color:#146c43;flex-shrink:0}
-.mode-card strong{display:block;font-size:14px;color:#0f172a;margin-bottom:2px}
-.mode-card span{display:block;font-size:12px;color:#475569;line-height:1.4}
-.mode-card.is-selected{border-color:#146c43;background:#f0fdf4}
-.mode-card.is-selected-edit{border-color:#d97706;background:#fffbeb}
-.edit-note-box{margin-top:10px;padding:12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px;display:none}
-.edit-note-box textarea{width:100%;margin-top:8px;padding:10px;border:1px solid #fcd34d;border-radius:8px;font:inherit;background:#fff;resize:vertical}
+  :root {
+    --bg: #f4f6f8;
+    --surface: #ffffff;
+    --surface-subtle: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #146c43;
+    --accent-hover: #0f5132;
+    --accent-soft: #ecfdf5;
+    --accent-border: #a7f3d0;
+    --danger: #b91c1c;
+    --danger-soft: #fef2f2;
+    --danger-border: #fecaca;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    font-family: "Hind Siliguri", system-ui, -apple-system, "Noto Sans Bengali", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 0;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main {
+    max-width: 620px;
+    margin: 24px auto;
+    padding: 0 16px 40px;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 24px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+  }
+
+  .page-head {
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  h1 {
+    font-size: clamp(1.3rem, 2.5vw, 1.55rem);
+    font-weight: 700;
+    line-height: 1.25;
+    margin: 0 0 4px;
+    color: var(--text);
+    text-wrap: balance;
+  }
+
+  .subhead {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Alerts & Status */
+  .note {
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    margin: 0 0 16px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+  }
+  .note-error {
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+  .note-success {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: #065f46;
+  }
+
+  .status-card {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin: 0 0 18px;
+    color: #064e3b;
+  }
+
+  .status-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+  .status-head strong { font-size: 15px; font-weight: 700; }
+
+  .status-dismiss {
+    color: #047857;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+  .status-dismiss:hover { background: rgba(4, 120, 87, 0.1); }
+
+  .status-meta {
+    margin: 0 0 8px;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .status-meta code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.8);
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+
+  .status-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .status-hint {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    color: #047857;
+  }
+
+  /* Form Layout */
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .field-label {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+    margin: 0 0 6px;
+  }
+
+  input[type="text"],
+  input[type="tel"],
+  input[type="number"],
+  textarea {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    font: inherit;
+    font-size: 15px;
+    background: var(--surface);
+    color: var(--text);
+    transition: border-color 0.15s ease;
+  }
+
+  input:focus-visible,
+  button:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Big Dropzone */
+  .dropzone {
+    position: relative;
+    border: 2px dashed #94a3b8;
+    border-radius: 16px;
+    background: var(--surface-subtle);
+    padding: 28px 18px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .dropzone.is-compact {
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .dropzone:hover,
+  .dropzone.is-dragover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .dropzone input[type="file"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .dropzone-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 10px;
+    border-radius: 12px;
+    background: #e2e8f0;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .dropzone.is-compact .dropzone-icon {
+    width: 34px;
+    height: 34px;
+    margin: 0;
+    border-radius: 8px;
+  }
+
+  .dropzone:hover .dropzone-icon,
+  .dropzone.is-dragover .dropzone-icon {
+    background: #d1fae5;
+    color: var(--accent);
+  }
+
+  .dropzone-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .dropzone.is-compact .dropzone-title {
+    font-size: 14.5px;
+  }
+
+  .dropzone-sub {
+    margin: 3px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .dropzone.is-compact .dropzone-sub {
+    display: none;
+  }
+
+  .file-error-box {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--danger-soft);
+    border: 1px solid var(--danger-border);
+    color: var(--danger);
+    font-size: 13px;
+    font-weight: 600;
+    display: none;
+  }
+
+  /* Selected Files Preview Grid/List */
+  .file-list-wrap {
+    margin-top: 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    overflow: hidden;
+    display: none;
+  }
+
+  .file-list-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .file-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mini-btn {
+    min-height: 34px;
+    padding: 4px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .mini-btn:hover { background: #f1f5f9; }
+  .mini-btn-accent {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: #065f46;
+  }
+  .mini-btn-accent:hover { background: #d1fae5; }
+  .mini-btn-danger {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .mini-btn-danger:hover { background: #fee2e2; }
+
+  .file-list {
+    list-style: none;
+    margin: 0;
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 10px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .file-card {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .file-card.is-invalid {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+  }
+
+  .file-preview-box {
+    height: 92px;
+    background: #eef2f6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .file-preview-box img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .file-badge {
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid var(--border-strong);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+
+  .file-card-info {
+    padding: 7px 9px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+
+  .file-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .file-size {
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .file-card.is-invalid .file-size { color: var(--danger); font-weight: 600; }
+
+  .remove-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    color: var(--text);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  }
+  .remove-btn:hover {
+    background: #fee2e2;
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+
+  .add-tile-btn {
+    min-height: 138px;
+    border: 2px dashed var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 12px;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .add-tile-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .add-tile-plus {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  /* Quick Print Controls */
+  .controls-row {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    gap: 12px;
+    align-items: end;
+  }
+
+  .stepper {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    overflow: hidden;
+    height: 44px;
+  }
+
+  .step-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: var(--surface-subtle);
+    color: var(--text);
+    font: inherit;
+    font-size: 19px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .step-btn:hover { background: #e2e8f0; }
+
+  .stepper input[type="number"] {
+    min-height: 42px;
+    height: 42px;
+    border: 0;
+    border-radius: 0;
+    text-align: center;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 0 4px;
+    -moz-appearance: textfield;
+  }
+  .stepper input[type="number"]::-webkit-outer-spin-button,
+  .stepper input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  .seg-group {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    padding: 4px;
+    border-radius: 11px;
+    background: #f1f5f9;
+    border: 1px solid var(--border);
+  }
+  .seg-group.cols-3 { grid-template-columns: repeat(3, 1fr); }
+
+  .seg-btn {
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.is-active {
+    background: var(--surface);
+    color: var(--accent);
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  }
+
+  /* Compact Extra Options Bar */
+  .extra-bar {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    padding: 10px 14px;
+  }
+  .extra-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .extra-summary-text {
+    font-size: 13px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .extra-summary-text strong { color: var(--text); }
+
+  .extra-toggle-btn {
+    min-height: 36px;
+    padding: 4px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .extra-toggle-btn:hover { background: #f1f5f9; }
+
+  .extra-fields {
+    display: none;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    gap: 12px;
+  }
+  .extra-fields.is-open {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .submit-btn {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px 18px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.1s ease;
+  }
+  .submit-btn:hover { background: var(--accent-hover); }
+  .submit-btn:active { transform: scale(0.99); }
+  .submit-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+
+  /* Step-2 Name Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.is-open { display: flex; }
+
+  .modal-card {
+    width: 100%;
+    max-width: 430px;
+    background: var(--surface);
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+    overflow: hidden;
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .modal-summary {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .modal-close {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    color: var(--muted);
+    font-size: 20px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-close:hover { background: #e2e8f0; color: var(--text); }
+
+  .modal-body {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .modal-body textarea {
+    min-height: 64px;
+    resize: vertical;
+  }
+
+  .modal-foot {
+    display: flex;
+    gap: 10px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--surface-subtle);
+  }
+
+  .btn-cancel {
+    min-height: 46px;
+    padding: 0 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 14.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-cancel:hover { background: #f1f5f9; }
+
+  .modal-foot .submit-btn {
+    flex: 1;
+    min-height: 46px;
+  }
+
+  /* Order Tracker Footer */
+  .track-box {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  .track-title {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .track-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .track-form input {
+    flex: 1;
+    min-height: 42px;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+  .track-form button {
+    min-height: 42px;
+    padding: 0 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .track-form button:hover { background: #e2e8f0; }
+
+  @media (max-width: 560px) {
+    main { margin: 12px auto; padding: 0 12px 28px; }
+    .panel { padding: 18px 16px; border-radius: 16px; }
+    .controls-row,
+    .extra-fields.is-open {
+      grid-template-columns: 1fr;
+    }
+    .file-list {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .modal-backdrop {
+      align-items: flex-end;
+      padding: 0;
+    }
+    .modal-card {
+      max-width: 100%;
+      border-radius: 20px 20px 0 0;
+    }
+  }
 </style>
 </head>
 <body>
-<main><section class="panel">
-<h1><?= h($shop['name']) ?> — অনলাইন প্রিন্ট অর্ডার</h1>
-<p class="muted">PDF, Word, Excel অথবা ছবি আপলোড করে প্রিন্ট অর্ডার দিন।</p>
-<p class="note">
-  প্রতিটি ফাইল সর্বোচ্চ <?= $maxMb ?> MB (এক অর্ডারে সর্বোচ্চ <?= $maxFiles ?>টি ফাইল)।
-  সরাসরি প্রিন্টের জন্য <strong>"যা আছে তাই প্রিন্ট"</strong> সিলেক্ট করুন (অটো প্রিন্ট হবে)।
-  আর কম্পিউটারে কোনো এডিট করার প্রয়োজন হলে অবশ্যই <strong>"এডিট করতে হবে"</strong> সিলেক্ট করে আপলোড করুন — তাহলে অটো প্রিন্ট হবে না, দোকান থেকে এডিট করে প্রিন্ট করা হবে।
-</p>
+<main>
+  <section class="panel">
+    <header class="page-head">
+      <h1><?= h($shop['name']) ?> — অনলাইন প্রিন্ট</h1>
+      <p class="subhead">ফাইল বা ছবি জমা দিন · প্রতিটি সর্বোচ্চ <?= $maxMb ?> MB (সর্বোচ্চ <?= $maxFiles ?>টি)</p>
+    </header>
 
-<?php if ($activeOrder):
-  $actOrderNo = (string)$activeOrder['order_number'];
-  $actOrdSt = (string)($activeOrder['order_status'] ?? 'confirmed');
-  $actPaySt = (string)($activeOrder['payment_status'] ?? 'unpaid');
-  $actPrintMode = (string)($activeOrder['print_mode'] ?? 'as_is');
-  $actCustomerNote = trim((string)($activeOrder['customer_note'] ?? ''));
-  $ordMeta = $orderStatusLabels[$actOrdSt] ?? [$actOrdSt, '#f1f5f9', '#334155'];
-  $isJustSubmitted = ($lastOrder && (($lastOrder['order_number'] ?? '') === $actOrderNo));
-?>
-<div class="pay-cta-box" id="liveOrderStatusBox" data-order="<?= h($actOrderNo) ?>" data-sig="<?= h($actOrdSt . '|' . $actPaySt) ?>">
-  <div class="pay-cta-head">
-    <strong><?= $isJustSubmitted ? 'অর্ডার সফলভাবে জমা হয়েছে!' : 'আপনার অর্ডারের সর্বশেষ স্ট্যাটাস' ?></strong>
-    <a class="pay-cta-dismiss" href="index.php?clear_active_order=1">বন্ধ করুন ×</a>
-  </div>
-  <p style="margin-bottom:6px">
-    অর্ডার নম্বর: <code><?= h($actOrderNo) ?></code>
-    <?php if ($activeOrderFileCount > 0): ?> · মোট <?= $activeOrderFileCount ?>টি ফাইল<?php endif; ?>
-    <?php if (!empty($activeOrder['customer_name'])): ?> · <?= h((string)$activeOrder['customer_name']) ?><?php endif; ?>
-  </p>
-  <div class="status-badges">
-    <span class="status-pill" style="background:<?= $ordMeta[1] ?>;color:<?= $ordMeta[2] ?>"><?= h($ordMeta[0]) ?></span>
-    <?php if ($actPrintMode === 'needs_edit'): ?>
-      <span class="status-pill" style="background:#fef3c7;color:#92400e">✂️ এডিট করতে হবে (অটো প্রিন্ট নয়)</span>
-    <?php else: ?>
-      <span class="status-pill" style="background:#dcfce7;color:#166534">🖨️ যা আছে তাই প্রিন্ট</span>
-    <?php endif; ?>
-  </div>
-  <?php if ($actCustomerNote !== ''): ?>
-    <p style="margin:0 0 6px;font-size:12px;color:#334155"><strong>এডিট/নোট:</strong> <?= h($actCustomerNote) ?></p>
-  <?php endif; ?>
-  <p id="statusRefreshHint" class="muted" style="margin:6px 0 0;font-size:12px;color:#047857">
-    <?= $actPrintMode === 'needs_edit'
-      ? 'এডিট প্রয়োজন হওয়ায় ফাইলটি অটো প্রিন্ট হয়নি — দোকানদার এডিট করে প্রিন্ট করবেন। স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডে আপডেট হবে।'
-      : 'দোকান থেকে প্রিন্ট স্ট্যাটাস পরিবর্তন হলে ৫ সেকেন্ডের মধ্যে পেজটি অটো রিফ্রেশ হবে।' ?>
-  </p>
-</div>
-<?php elseif ($orderLookupNotFound): ?>
-<p class="note note-error">দুঃখিত, "<?= h($activeOrderNo) ?>" নম্বরের কোনো অর্ডার পাওয়া যায়নি।</p>
-<?php elseif ($flashMsg !== ''): ?>
-<p class="note <?= $flashType === 'error' ? 'note-error' : 'note-success' ?>"><?= h($flashMsg) ?></p>
-<?php endif; ?>
-
-<form id="printOrderForm" action="upload.php" method="post" enctype="multipart/form-data">
-  <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-  <input type="hidden" name="upload_nonce" value="<?= h(bin2hex(random_bytes(16))) ?>">
-
-  <label for="customer_name">আপনার নাম</label>
-  <input id="customer_name" name="customer_name" maxlength="120" required>
-
-  <label for="phone">মোবাইল নম্বর</label>
-  <input id="phone" name="phone" maxlength="30" required>
-
-  <label for="file">প্রিন্টের ফাইল (একাধিক ফাইল দেওয়া যাবে)</label>
-  <input id="file" type="file" name="documents[]" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" multiple required>
-  <p class="file-hint">একসাথে একাধিক ফাইল সিলেক্ট করুন, অথবা বারবার "Choose File" চেপে আরও ফাইল যোগ করুন।</p>
-
-  <div id="fileErrorBox" class="file-error-box" role="alert"></div>
-
-  <div id="fileListWrap" class="file-list-wrap">
-    <div class="file-list-head">
-      <span id="fileSummary">নির্বাচিত ফাইল: 0টি</span>
-      <button type="button" id="clearFilesBtn" class="clear-btn">সব মুছুন</button>
+    <?php if ($activeOrder):
+      $actOrderNo = (string)$activeOrder['order_number'];
+      $actOrdSt = (string)($activeOrder['order_status'] ?? 'confirmed');
+      $actPaySt = (string)($activeOrder['payment_status'] ?? 'unpaid');
+      $actCustomerNote = trim((string)($activeOrder['customer_note'] ?? ''));
+      $ordMeta = $orderStatusLabels[$actOrdSt] ?? [$actOrdSt, '#f1f5f9', '#334155'];
+      $isJustSubmitted = ($lastOrder && (($lastOrder['order_number'] ?? '') === $actOrderNo));
+    ?>
+    <div class="status-card" id="liveOrderStatusBox" data-order="<?= h($actOrderNo) ?>" data-sig="<?= h($actOrdSt . '|' . $actPaySt) ?>">
+      <div class="status-head">
+        <strong><?= $isJustSubmitted ? 'অর্ডার জমা হয়েছে!' : 'অর্ডারের সর্বশেষ স্ট্যাটাস' ?></strong>
+        <a class="status-dismiss" href="index.php?clear_active_order=1">বন্ধ করুন ×</a>
+      </div>
+      <p class="status-meta">
+        অর্ডার নম্বর: <code><?= h($actOrderNo) ?></code>
+        <?php if ($activeOrderFileCount > 0): ?> · <?= $activeOrderFileCount ?>টি ফাইল<?php endif; ?>
+        <?php if (!empty($activeOrder['customer_name'])): ?> · <?= h((string)$activeOrder['customer_name']) ?><?php endif; ?>
+      </p>
+      <div>
+        <span class="status-tag" style="background:<?= $ordMeta[1] ?>;color:<?= $ordMeta[2] ?>"><?= h($ordMeta[0]) ?></span>
+      </div>
+      <?php if ($actCustomerNote !== ''): ?>
+        <p style="margin:6px 0 0;font-size:12.5px;color:#334155"><strong>নোট:</strong> <?= h($actCustomerNote) ?></p>
+      <?php endif; ?>
+      <p id="statusRefreshHint" class="status-hint">দোকান থেকে প্রিন্টের স্ট্যাটাস আপডেট হলে এখানে দেখতে পাবেন।</p>
     </div>
-    <ul id="fileList" class="file-list"></ul>
-  </div>
+    <?php elseif ($orderLookupNotFound): ?>
+    <p class="note note-error">দুঃখিত, "<?= h($activeOrderNo) ?>" নম্বরের কোনো অর্ডার পাওয়া যায়নি।</p>
+    <?php elseif ($flashMsg !== ''): ?>
+    <p class="note <?= $flashType === 'error' ? 'note-error' : 'note-success' ?>"><?= h($flashMsg) ?></p>
+    <?php endif; ?>
 
-  <label for="copies">কপি সংখ্যা (প্রতিটি ফাইল)</label>
-  <input id="copies" type="number" name="copies" min="1" max="100" value="1" required>
+    <form id="printOrderForm" class="form-stack" action="upload.php" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+      <input type="hidden" name="upload_nonce" value="<?= h(bin2hex(random_bytes(16))) ?>">
+      <input type="hidden" id="color_mode" name="color_mode" value="bw">
+      <input type="hidden" id="paper_size" name="paper_size" value="A4">
+      <input type="hidden" id="sides" name="sides" value="single">
+      <input type="hidden" id="print_mode" name="print_mode" value="as_is">
 
-  <label for="color_mode">প্রিন্টের ধরন</label>
-  <select id="color_mode" name="color_mode">
-    <option value="bw">সাদা-কালো</option>
-    <option value="color">কালার</option>
-  </select>
-
-  <label for="paper_size">কাগজের সাইজ</label>
-  <select id="paper_size" name="paper_size">
-    <option>A4</option>
-    <option>LEGAL</option>
-    <option>A3</option>
-  </select>
-
-  <label for="sides">প্রিন্ট</label>
-  <select id="sides" name="sides">
-    <option value="single">একপাশে</option>
-    <option value="duplex">দুইপাশে</option>
-  </select>
-
-  <label>ফাইলটি কিভাবে প্রিন্ট হবে? (অবশ্যই সিলেক্ট করুন)</label>
-  <div class="mode-grid" id="printModeGroup">
-    <label class="mode-card is-selected" data-mode="as_is">
-      <input type="radio" name="print_mode" value="as_is" checked>
+      <!-- 1. Big Tap / Drop Upload Box with Image Previews & + Button -->
       <div>
-        <strong>যা আছে তাই প্রিন্ট</strong>
-        <span>ফাইলে কোনো এডিট করতে হবে না — সরাসরি অটো প্রিন্ট হবে।</span>
+        <div id="dropZone" class="dropzone">
+          <input id="file" type="file" name="documents[]" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" multiple aria-label="প্রিন্টের ফাইল বা ছবি নির্বাচন করুন">
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <p class="dropzone-title" id="dropZoneTitle">এখানে ট্যাপ করে ফাইল বা ছবি দিন</p>
+          <p class="dropzone-sub">PDF, Word, Excel, JPG বা PNG · একসাথে একাধিক ফাইল নেওয়া যাবে</p>
+        </div>
+
+        <div id="fileErrorBox" class="file-error-box" role="alert"></div>
+
+        <div id="fileListWrap" class="file-list-wrap">
+          <div class="file-list-head">
+            <span id="fileSummary">0টি ফাইল</span>
+            <div class="file-head-actions">
+              <button type="button" id="addMoreFilesBtn" class="mini-btn mini-btn-accent">+ আরও যোগ করুন</button>
+              <button type="button" id="clearFilesBtn" class="mini-btn mini-btn-danger">সব মুছুন</button>
+            </div>
+          </div>
+          <ul id="fileList" class="file-list"></ul>
+        </div>
       </div>
-    </label>
-    <label class="mode-card" data-mode="needs_edit">
-      <input type="radio" name="print_mode" value="needs_edit">
-      <div>
-        <strong>এডিট করতে হবে</strong>
-        <span>কম্পিউটারে এডিট করে প্রিন্ট করতে হবে (অটো প্রিন্ট হবে না)।</span>
+
+      <!-- 2. Simple Print Settings -->
+      <div class="controls-row">
+        <div>
+          <label class="field-label" for="copies">কপি সংখ্যা</label>
+          <div class="stepper">
+            <button type="button" id="copiesMinus" class="step-btn" aria-label="কপি কমান">−</button>
+            <input id="copies" type="number" name="copies" min="1" max="100" value="1" required>
+            <button type="button" id="copiesPlus" class="step-btn" aria-label="কপি বাড়ান">+</button>
+          </div>
+        </div>
+
+        <div>
+          <span class="field-label">রং</span>
+          <div class="seg-group" id="colorGroup" role="group" aria-label="প্রিন্টের রং">
+            <button type="button" class="seg-btn is-active" data-target="color_mode" data-val="bw" aria-pressed="true">সাদা-কালো</button>
+            <button type="button" class="seg-btn" data-target="color_mode" data-val="color" aria-pressed="false">কালার</button>
+          </div>
+        </div>
       </div>
-    </label>
-  </div>
 
-  <div id="editNoteBox" class="edit-note-box">
-    <strong>এডিট নির্দেশনা (অটো প্রিন্ট বন্ধ থাকবে):</strong>
-    এই ফাইলটি অটো প্রিন্ট হবে না। কী কী এডিট করতে হবে তা চাইলে সংক্ষেপে লিখুন:
-    <textarea id="customer_note" name="customer_note" maxlength="500" rows="2" placeholder="যেমন: নাম/তারিখ পরিবর্তন, ২ ছবি এক পেজে বসানো, পেজ ক্রপ করা..."></textarea>
-  </div>
+      <!-- 3. Paper & Sides (Default A4 Single-sided) -->
+      <div class="extra-bar">
+        <div class="extra-summary">
+          <span class="extra-summary-text">কাগজ ও পাশ: <strong id="extraSummaryLabel">A4 · একপাশে</strong></span>
+          <button type="button" id="toggleExtraBtn" class="extra-toggle-btn" aria-expanded="false" aria-controls="extraFieldsPanel">পরিবর্তন</button>
+        </div>
 
-  <button id="submitBtn" type="submit">অর্ডার জমা দিন</button>
-</form>
+        <div id="extraFieldsPanel" class="extra-fields">
+          <div>
+            <span class="field-label">কাগজের সাইজ</span>
+            <div class="seg-group cols-3" id="paperGroup" role="group" aria-label="কাগজের সাইজ">
+              <button type="button" class="seg-btn is-active" data-target="paper_size" data-val="A4" aria-pressed="true">A4</button>
+              <button type="button" class="seg-btn" data-target="paper_size" data-val="LEGAL" aria-pressed="false">LEGAL</button>
+              <button type="button" class="seg-btn" data-target="paper_size" data-val="A3" aria-pressed="false">A3</button>
+            </div>
+          </div>
 
-<p class="muted" style="margin-top:16px">একই অর্ডারে একাধিক ফাইল পাঠালে সবগুলো ফাইল একটি অর্ডার নম্বরেই দোকানে পৌঁছে যাবে।</p>
+          <div>
+            <span class="field-label">পৃষ্ঠার পাশ</span>
+            <div class="seg-group" id="sidesGroup" role="group" aria-label="পৃষ্ঠার পাশ">
+              <button type="button" class="seg-btn is-active" data-target="sides" data-val="single" aria-pressed="true">একপাশে</button>
+              <button type="button" class="seg-btn" data-target="sides" data-val="duplex" aria-pressed="false">দুইপাশে</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-<div class="track-box">
-  <strong style="font-size:13px;color:#334155">অর্ডার নম্বর দিয়ে স্ট্যাটাস দেখুন</strong>
-  <form class="track-form" method="get" action="index.php">
-    <input type="text" name="order" placeholder="অর্ডার নম্বর লিখুন (যেমন: PF261228...)" value="<?= h($activeOrder ? (string)$activeOrder['order_number'] : '') ?>" required>
-    <button type="submit">স্ট্যাটাস দেখুন</button>
-  </form>
-</div>
-</section></main>
+      <!-- 4. Primary Order Button (opens Name & Submit Modal) -->
+      <button id="openSubmitModalBtn" class="submit-btn" type="button">অর্ডার জমা দিন</button>
+
+      <!-- Step 2 Modal: Enter Name & Submit -->
+      <div id="customerSubmitModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="submitModalTitle">
+        <div class="modal-card">
+          <div class="modal-head">
+            <div>
+              <h2 id="submitModalTitle">আপনার নাম লিখে জমা দিন</h2>
+              <p id="modalOrderSummary" class="modal-summary">১টি ফাইল · ১ কপি · সাদা-কালো</p>
+            </div>
+            <button type="button" id="closeSubmitModalBtn" class="modal-close" aria-label="বন্ধ করুন">×</button>
+          </div>
+
+          <div class="modal-body">
+            <div>
+              <label class="field-label" for="customer_name">আপনার নাম *</label>
+              <input id="customer_name" name="customer_name" type="text" autocomplete="name" maxlength="120" placeholder="যেমন: মো. রাশেদ" required>
+            </div>
+
+            <div>
+              <label class="field-label" for="phone">মোবাইল নম্বর (ঐচ্ছিক)</label>
+              <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="017XXXXXXXX">
+            </div>
+
+            <div>
+              <label class="field-label" for="customer_note">কোনো কথা থাকলে লিখুন (ঐচ্ছিক)</label>
+              <textarea id="customer_note" name="customer_note" maxlength="500" rows="2" placeholder="যেমন: ২ ছবি এক পেজে বসাবেন, বা একটু এডিট লাগবে..."></textarea>
+            </div>
+          </div>
+
+          <div class="modal-foot">
+            <button type="button" id="cancelSubmitModalBtn" class="btn-cancel">বাতিল</button>
+            <button id="submitBtn" class="submit-btn" type="submit">অর্ডার কনফার্ম করুন</button>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <div class="track-box">
+      <span class="track-title">আগের অর্ডারের অবস্থা দেখতে নম্বর দিন</span>
+      <form class="track-form" method="get" action="index.php">
+        <input type="text" name="order" placeholder="অর্ডার নম্বর (যেমন: PF261228...)" value="<?= h($activeOrder ? (string)$activeOrder['order_number'] : '') ?>" required>
+        <button type="submit">দেখুন</button>
+      </form>
+    </div>
+  </section>
+</main>
 
 <script>
 (function () {
@@ -335,18 +1093,52 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
   var MAX_MB = <?= $maxMb ?>;
   var MAX_FILES = <?= $maxFiles ?>;
   var ALLOWED_EXT = { pdf: 1, doc: 1, docx: 1, xls: 1, xlsx: 1, jpg: 1, jpeg: 1, png: 1 };
+  var IMAGE_EXT = { jpg: 1, jpeg: 1, png: 1 };
 
   var form = document.getElementById('printOrderForm');
+  var dropZone = document.getElementById('dropZone');
+  var dropZoneTitle = document.getElementById('dropZoneTitle');
   var fileInput = document.getElementById('file');
+  var addMoreBtn = document.getElementById('addMoreFilesBtn');
   var listWrap = document.getElementById('fileListWrap');
   var listEl = document.getElementById('fileList');
   var summaryEl = document.getElementById('fileSummary');
   var clearBtn = document.getElementById('clearFilesBtn');
   var errorBox = document.getElementById('fileErrorBox');
+
+  var openModalBtn = document.getElementById('openSubmitModalBtn');
+  var submitModal = document.getElementById('customerSubmitModal');
+  var closeModalBtn = document.getElementById('closeSubmitModalBtn');
+  var cancelModalBtn = document.getElementById('cancelSubmitModalBtn');
+  var modalSummary = document.getElementById('modalOrderSummary');
   var submitBtn = document.getElementById('submitBtn');
+
+  var nameInput = document.getElementById('customer_name');
+  var phoneInput = document.getElementById('phone');
+  var copiesInput = document.getElementById('copies');
+  var copiesMinus = document.getElementById('copiesMinus');
+  var copiesPlus = document.getElementById('copiesPlus');
+
+  var colorInput = document.getElementById('color_mode');
+  var paperInput = document.getElementById('paper_size');
+  var sidesInput = document.getElementById('sides');
+
+  var toggleExtraBtn = document.getElementById('toggleExtraBtn');
+  var extraFieldsPanel = document.getElementById('extraFieldsPanel');
+  var extraSummaryLabel = document.getElementById('extraSummaryLabel');
 
   var canAccumulate = typeof DataTransfer !== 'undefined';
   var selectedFiles = [];
+  var previewUrls = [];
+
+  var savedName = '';
+  var savedPhone = '';
+  try {
+    savedName = localStorage.getItem('pf_saved_name') || '';
+    savedPhone = localStorage.getItem('pf_saved_phone') || '';
+    if (nameInput && !nameInput.value && savedName) nameInput.value = savedName;
+    if (phoneInput && !phoneInput.value && savedPhone) phoneInput.value = savedPhone;
+  } catch (e) {}
 
   function formatBytes(bytes) {
     if (bytes <= 0) return '0 B';
@@ -362,9 +1154,9 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
 
   function getFileError(file) {
     var ext = getExt(file.name);
-    if (!ALLOWED_EXT[ext]) return 'এই ফরম্যাট গ্রহণযোগ্য নয় (PDF, Word, Excel, JPG, PNG দিন)';
+    if (!ALLOWED_EXT[ext]) return 'গ্রহণযোগ্য নয় (PDF, Word, Excel, JPG, PNG দিন)';
     if (file.size <= 0) return 'ফাইলটি খালি';
-    if (file.size > MAX_BYTES) return 'ফাইল ' + MAX_MB + ' MB সীমা অতিক্রম করেছে';
+    if (file.size > MAX_BYTES) return MAX_MB + ' MB সীমা অতিক্রম করেছে';
     return '';
   }
 
@@ -378,6 +1170,13 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     errorBox.style.display = 'block';
   }
 
+  function revokePreviews() {
+    for (var i = 0; i < previewUrls.length; i++) {
+      try { URL.revokeObjectURL(previewUrls[i]); } catch (e) {}
+    }
+    previewUrls = [];
+  }
+
   function syncInputFiles() {
     if (!canAccumulate) return;
     var dt = new DataTransfer();
@@ -388,11 +1187,18 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
   }
 
   function renderFiles() {
+    revokePreviews();
     listEl.innerHTML = '';
+
     if (selectedFiles.length === 0) {
       listWrap.style.display = 'none';
+      if (dropZone) dropZone.classList.remove('is-compact');
+      if (dropZoneTitle) dropZoneTitle.textContent = 'এখানে ট্যাপ করে ফাইল বা ছবি দিন';
       return;
     }
+
+    if (dropZone) dropZone.classList.add('is-compact');
+    if (dropZoneTitle) dropZoneTitle.textContent = '+ আরও ফাইল বা ছবি যোগ করুন';
 
     var totalBytes = 0;
     var hasInvalid = false;
@@ -400,33 +1206,52 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     for (var i = 0; i < selectedFiles.length; i++) {
       (function (idx) {
         var file = selectedFiles[idx];
+        var ext = getExt(file.name);
         var err = getFileError(file);
         if (err) hasInvalid = true;
         totalBytes += file.size;
 
         var li = document.createElement('li');
-        li.className = 'file-item' + (err ? ' is-invalid' : '');
+        li.className = 'file-card' + (err ? ' is-invalid' : '');
 
-        var meta = document.createElement('div');
-        meta.className = 'file-meta';
+        var prevBox = document.createElement('div');
+        prevBox.className = 'file-preview-box';
+        if (IMAGE_EXT[ext] && typeof URL !== 'undefined' && URL.createObjectURL) {
+          var img = document.createElement('img');
+          var objUrl = URL.createObjectURL(file);
+          previewUrls.push(objUrl);
+          img.src = objUrl;
+          img.alt = file.name;
+          prevBox.appendChild(img);
+        } else {
+          var badge = document.createElement('span');
+          badge.className = 'file-badge';
+          badge.textContent = (ext || 'FILE').toUpperCase().slice(0, 4);
+          prevBox.appendChild(badge);
+        }
+
+        var info = document.createElement('div');
+        info.className = 'file-card-info';
 
         var nameDiv = document.createElement('div');
         nameDiv.className = 'file-name';
-        nameDiv.textContent = (idx + 1) + '. ' + file.name;
+        nameDiv.textContent = file.name;
 
         var sizeDiv = document.createElement('div');
         sizeDiv.className = 'file-size';
-        sizeDiv.textContent = formatBytes(file.size) + (err ? ' — ' + err : '');
+        sizeDiv.textContent = err ? err : formatBytes(file.size);
 
-        meta.appendChild(nameDiv);
-        meta.appendChild(sizeDiv);
-        li.appendChild(meta);
+        info.appendChild(nameDiv);
+        info.appendChild(sizeDiv);
+        li.appendChild(prevBox);
+        li.appendChild(info);
 
         if (canAccumulate) {
           var removeBtn = document.createElement('button');
           removeBtn.type = 'button';
           removeBtn.className = 'remove-btn';
           removeBtn.title = 'ফাইল বাদ দিন';
+          removeBtn.setAttribute('aria-label', file.name + ' বাদ দিন');
           removeBtn.textContent = '×';
           removeBtn.addEventListener('click', function () {
             selectedFiles.splice(idx, 1);
@@ -441,18 +1266,41 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
       })(i);
     }
 
-    summaryEl.textContent = 'মোট ' + selectedFiles.length + 'টি ফাইল নির্বাচিত (' + formatBytes(totalBytes) + ')';
+    if (canAccumulate && selectedFiles.length < MAX_FILES) {
+      var addTileLi = document.createElement('li');
+      var addTileBtn = document.createElement('button');
+      addTileBtn.type = 'button';
+      addTileBtn.className = 'add-tile-btn';
+      addTileBtn.setAttribute('aria-label', 'আরও ফাইল যোগ করুন');
+      var plusCircle = document.createElement('span');
+      plusCircle.className = 'add-tile-plus';
+      plusCircle.textContent = '+';
+      var plusLabel = document.createElement('span');
+      plusLabel.textContent = 'আরও যোগ করুন';
+      addTileBtn.appendChild(plusCircle);
+      addTileBtn.appendChild(plusLabel);
+      addTileBtn.addEventListener('click', function () {
+        fileInput.click();
+      });
+      addTileLi.appendChild(addTileBtn);
+      listEl.appendChild(addTileLi);
+    }
+
+    summaryEl.textContent = selectedFiles.length + 'টি ফাইল (' + formatBytes(totalBytes) + ')';
     listWrap.style.display = 'block';
     clearBtn.style.display = canAccumulate ? 'inline-block' : 'none';
+    if (addMoreBtn) addMoreBtn.style.display = canAccumulate && selectedFiles.length < MAX_FILES ? 'inline-block' : 'none';
 
     if (hasInvalid) {
-      showError('লাল রঙের ফাইলটি বাদ দিন অথবা সঠিক ফাইল সিলেক্ট করুন।');
+      showError('লাল রঙের ফাইলটি বাদ দিয়ে সঠিক ফাইল দিন।');
     }
   }
 
-  fileInput.addEventListener('change', function () {
+  function addIncomingFiles(fileListObj) {
     showError('');
-    var incoming = Array.prototype.slice.call(fileInput.files || []);
+    var incoming = Array.prototype.slice.call(fileListObj || []);
+    if (!incoming.length) return;
+
     if (!canAccumulate) {
       selectedFiles = incoming;
       if (selectedFiles.length > MAX_FILES) {
@@ -481,7 +1329,39 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     if (skippedLimit) {
       showError('এক অর্ডারে সর্বোচ্চ ' + MAX_FILES + 'টি ফাইল যোগ করা যাবে।');
     }
+  }
+
+  fileInput.addEventListener('change', function () {
+    addIncomingFiles(fileInput.files);
   });
+
+  if (addMoreBtn) {
+    addMoreBtn.addEventListener('click', function () {
+      fileInput.click();
+    });
+  }
+
+  if (dropZone) {
+    ['dragenter', 'dragover'].forEach(function (evName) {
+      dropZone.addEventListener(evName, function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add('is-dragover');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (evName) {
+      dropZone.addEventListener(evName, function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('is-dragover');
+      });
+    });
+    dropZone.addEventListener('drop', function (e) {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        addIncomingFiles(e.dataTransfer.files);
+      }
+    });
+  }
 
   clearBtn.addEventListener('click', function () {
     selectedFiles = [];
@@ -490,50 +1370,190 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     renderFiles();
   });
 
-  form.addEventListener('submit', function (e) {
+  // Copies stepper
+  function clampCopies(val) {
+    var n = parseInt(val, 10);
+    if (isNaN(n) || n < 1) return 1;
+    if (n > 100) return 100;
+    return n;
+  }
+
+  if (copiesMinus && copiesPlus && copiesInput) {
+    copiesMinus.addEventListener('click', function () {
+      copiesInput.value = String(clampCopies((parseInt(copiesInput.value, 10) || 1) - 1));
+    });
+    copiesPlus.addEventListener('click', function () {
+      copiesInput.value = String(clampCopies((parseInt(copiesInput.value, 10) || 1) + 1));
+    });
+    copiesInput.addEventListener('blur', function () {
+      copiesInput.value = String(clampCopies(copiesInput.value));
+    });
+  }
+
+  // Segmented 1-tap controls
+  var segButtons = document.querySelectorAll('.seg-btn');
+
+  function syncSegmentedUI() {
+    var values = {
+      color_mode: colorInput ? colorInput.value : 'bw',
+      paper_size: paperInput ? paperInput.value : 'A4',
+      sides: sidesInput ? sidesInput.value : 'single'
+    };
+
+    for (var i = 0; i < segButtons.length; i++) {
+      var btn = segButtons[i];
+      var t = btn.getAttribute('data-target');
+      var v = btn.getAttribute('data-val');
+      var active = values[t] === v;
+      btn.classList.remove('is-active');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (active) btn.classList.add('is-active');
+    }
+
+    if (extraSummaryLabel) {
+      extraSummaryLabel.textContent = values.paper_size + ' · ' + (values.sides === 'duplex' ? 'দুইপাশে' : 'একপাশে');
+    }
+  }
+
+  for (var b = 0; b < segButtons.length; b++) {
+    segButtons[b].addEventListener('click', function () {
+      var targetId = this.getAttribute('data-target');
+      var val = this.getAttribute('data-val');
+      var hiddenEl = document.getElementById(targetId);
+      if (hiddenEl && val) {
+        hiddenEl.value = val;
+        syncSegmentedUI();
+      }
+    });
+  }
+  syncSegmentedUI();
+
+  if (toggleExtraBtn && extraFieldsPanel) {
+    toggleExtraBtn.addEventListener('click', function () {
+      var open = extraFieldsPanel.classList.toggle('is-open');
+      toggleExtraBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggleExtraBtn.textContent = open ? 'বন্ধ করুন' : 'পরিবর্তন';
+    });
+  }
+
+  function validateSelectedFiles() {
     if (selectedFiles.length === 0 && (!fileInput.files || fileInput.files.length === 0)) {
-      e.preventDefault();
-      showError('অন্তত ১টি ফাইল সিলেক্ট করুন।');
-      return;
+      showError('অন্তত ১টি ফাইল বা ছবি দিন।');
+      if (dropZone && dropZone.scrollIntoView) {
+        dropZone.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return false;
     }
 
     var filesToCheck = selectedFiles.length > 0 ? selectedFiles : Array.prototype.slice.call(fileInput.files || []);
     if (filesToCheck.length > MAX_FILES) {
-      e.preventDefault();
       showError('এক অর্ডারে সর্বোচ্চ ' + MAX_FILES + 'টি ফাইল পাঠানো যাবে।');
-      return;
+      return false;
     }
 
     for (var i = 0; i < filesToCheck.length; i++) {
       var err = getFileError(filesToCheck[i]);
       if (err) {
-        e.preventDefault();
         showError('"' + filesToCheck[i].name + '": ' + err);
-        return;
+        return false;
       }
     }
+    return true;
+  }
 
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'ফাইল আপলোড হচ্ছে, অপেক্ষা করুন...';
+  function openSubmitModal() {
+    if (!validateSelectedFiles()) return;
+    var count = selectedFiles.length > 0 ? selectedFiles.length : (fileInput.files ? fileInput.files.length : 0);
+    var copies = clampCopies(copiesInput ? copiesInput.value : 1);
+    var colorText = (colorInput && colorInput.value === 'color') ? 'কালার' : 'সাদা-কালো';
+    var paperText = paperInput ? paperInput.value : 'A4';
+    var sidesText = (sidesInput && sidesInput.value === 'duplex') ? 'দুইপাশে' : 'একপাশে';
+    if (modalSummary) {
+      modalSummary.textContent = count + 'টি ফাইল · ' + copies + ' কপি · ' + colorText + ' · ' + paperText + ' (' + sidesText + ')';
+    }
+    if (submitModal) {
+      submitModal.classList.add('is-open');
+      setTimeout(function () {
+        if (nameInput) nameInput.focus();
+      }, 40);
+    }
+  }
+
+  function closeSubmitModal() {
+    if (submitModal) submitModal.classList.remove('is-open');
+  }
+
+  if (openModalBtn) {
+    openModalBtn.addEventListener('click', openSubmitModal);
+  }
+  if (closeModalBtn) {
+    closeModalBtn.addEventListener('click', closeSubmitModal);
+  }
+  if (cancelModalBtn) {
+    cancelModalBtn.addEventListener('click', closeSubmitModal);
+  }
+  if (submitModal) {
+    submitModal.addEventListener('click', function (e) {
+      if (e.target === submitModal) closeSubmitModal();
+    });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && submitModal && submitModal.classList.contains('is-open')) {
+      closeSubmitModal();
+    }
   });
 
+  form.addEventListener('submit', function (e) {
+    if (copiesInput) {
+      copiesInput.value = String(clampCopies(copiesInput.value));
+    }
+
+    if (!validateSelectedFiles()) {
+      e.preventDefault();
+      closeSubmitModal();
+      return;
+    }
+
+    if (!nameInput || !nameInput.value.trim()) {
+      e.preventDefault();
+      if (submitModal && !submitModal.classList.contains('is-open')) {
+        openSubmitModal();
+      } else if (nameInput) {
+        nameInput.focus();
+      }
+      return;
+    }
+
+    try {
+      localStorage.setItem('pf_saved_name', nameInput.value.trim());
+      if (phoneInput && phoneInput.value.trim()) {
+        localStorage.setItem('pf_saved_phone', phoneInput.value.trim());
+      } else {
+        localStorage.removeItem('pf_saved_phone');
+      }
+    } catch (errStore) {}
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'ফাইল জমা হচ্ছে, অপেক্ষা করুন...';
+  });
+
+  // Live order status poller
   var liveBox = document.getElementById('liveOrderStatusBox');
   if (liveBox && window.fetch) {
     var trackedOrder = liveBox.getAttribute('data-order') || '';
     var initialSig = liveBox.getAttribute('data-sig') || '';
-    var nameInput = document.getElementById('customer_name');
-    var phoneInput = document.getElementById('phone');
     var hintEl = document.getElementById('statusRefreshHint');
+    var noteInput = document.getElementById('customer_note');
     var pendingReload = false;
 
-    var noteInput = document.getElementById('customer_note');
-
     function isFormDirty() {
-      var hasName = !!(nameInput && nameInput.value.trim() !== '');
-      var hasPhone = !!(phoneInput && phoneInput.value.trim() !== '');
+      var curName = nameInput ? nameInput.value.trim() : '';
+      var curPhone = phoneInput ? phoneInput.value.trim() : '';
+      var hasChangedName = curName !== '' && curName !== savedName;
+      var hasChangedPhone = curPhone !== '' && curPhone !== savedPhone;
       var hasNote = !!(noteInput && noteInput.value.trim() !== '');
       var hasFile = selectedFiles.length > 0 || !!(fileInput && fileInput.files && fileInput.files.length > 0);
-      return hasName || hasPhone || hasNote || hasFile;
+      return hasChangedName || hasChangedPhone || hasNote || hasFile;
     }
 
     function pollOrderStatus() {
@@ -560,40 +1580,12 @@ button[type="submit"]:disabled{opacity:.65;cursor:not-allowed}
     setInterval(pollOrderStatus, 5000);
   }
 
-  var modeRadios = document.querySelectorAll('input[name="print_mode"]');
-  var modeCards = document.querySelectorAll('.mode-card');
-  var editNoteBox = document.getElementById('editNoteBox');
-
-  function syncPrintModeUI() {
-    var selectedMode = 'as_is';
-    for (var r = 0; r < modeRadios.length; r++) {
-      if (modeRadios[r].checked) {
-        selectedMode = modeRadios[r].value;
-      }
-    }
-    for (var c = 0; c < modeCards.length; c++) {
-      var cardMode = modeCards[c].getAttribute('data-mode');
-      modeCards[c].classList.remove('is-selected', 'is-selected-edit');
-      if (cardMode === selectedMode) {
-        modeCards[c].classList.add(selectedMode === 'needs_edit' ? 'is-selected-edit' : 'is-selected');
-      }
-    }
-    if (editNoteBox) {
-      editNoteBox.style.display = selectedMode === 'needs_edit' ? 'block' : 'none';
-    }
-  }
-
-  for (var m = 0; m < modeRadios.length; m++) {
-    modeRadios[m].addEventListener('change', syncPrintModeUI);
-  }
-  syncPrintModeUI();
-
   window.addEventListener('pageshow', function (ev) {
     if (ev.persisted && submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'অর্ডার জমা দিন';
+      submitBtn.textContent = 'অর্ডার কনফার্ম করুন';
     }
-    syncPrintModeUI();
+    syncSegmentedUI();
   });
 })();
 </script>
