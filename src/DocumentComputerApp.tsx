@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -102,14 +102,20 @@ import type { SalesInvoiceSubmitPayload } from './components/documentComputer/Do
 import type { CustomerFormPayload } from './components/documentComputer/DocumentComputerCustomerModal';
 import {
   buildUnifiedCustomerList,
+  mergeSyncedPrintCustomers,
   parseBulkCustomersInput,
   saveManualCustomer,
   type CustomerCategory,
   type CustomerTag,
   type DocumentComputerCustomer,
+  type PrintPortalCustomer,
   type PromotionCampaignLog,
   type UnifiedCustomerRecord,
 } from './utils/documentComputerCustomers';
+import {
+  fetchPrintPortalCustomers,
+  savePrintSyncTokenAndFetch,
+} from './utils/printCustomerSync';
 
 const DocumentComputerLedgerTab = lazy(() =>
   import('./components/documentComputer/DocumentComputerLedgerTab').then((m) => ({ default: m.DocumentComputerLedgerTab }))
@@ -157,6 +163,8 @@ const DOCUMENT_COMPUTER_SALES_INVOICES_KEY = 'document_computer_sales_invoices';
 const DOCUMENT_COMPUTER_INVOICE_SETTINGS_KEY = 'document_computer_invoice_settings';
 const DOCUMENT_COMPUTER_CUSTOMERS_KEY = 'document_computer_customers';
 const DOCUMENT_COMPUTER_PROMO_LOGS_KEY = 'document_computer_promo_logs';
+const DOCUMENT_COMPUTER_PRINT_CUSTOMERS_KEY = 'document_computer_print_customers';
+const DOCUMENT_COMPUTER_PRINT_DISMISSED_KEY = 'document_computer_print_dismissed';
 const DOCUMENT_COMPUTER_DEMO_RESET_KEY = 'document_computer_demo_cleared_v1';
 const DOCUMENT_COMPUTER_REMINDER_DISMISSED_KEY = 'document_computer_reminder_dismissed_v1';
 
@@ -283,6 +291,24 @@ export default function DocumentComputerApp() {
   const [manualCustomers, setManualCustomers] = useState<DocumentComputerCustomer[]>(() =>
     loadStoredArray<DocumentComputerCustomer>(DOCUMENT_COMPUTER_CUSTOMERS_KEY, () => [])
   );
+  const [printCustomers, setPrintCustomers] = useState<PrintPortalCustomer[]>(() =>
+    loadStoredArray<PrintPortalCustomer>(DOCUMENT_COMPUTER_PRINT_CUSTOMERS_KEY, () => [])
+  );
+  const [dismissedPrintKeys, setDismissedPrintKeys] = useState<string[]>(() =>
+    loadStoredArray<string>(DOCUMENT_COMPUTER_PRINT_DISMISSED_KEY, () => [])
+  );
+  const [printSyncState, setPrintSyncState] = useState<{
+    syncing: boolean;
+    needsToken: boolean;
+    lastSyncedAt: number | null;
+    error: string | null;
+  }>({
+    syncing: false,
+    needsToken: false,
+    lastSyncedAt: null,
+    error: null,
+  });
+  const lastPrintAutoSyncAtRef = useRef(0);
   const [promoLogs, setPromoLogs] = useState<PromotionCampaignLog[]>(() =>
     loadStoredArray<PromotionCampaignLog>(DOCUMENT_COMPUTER_PROMO_LOGS_KEY, () => [])
   );
@@ -318,6 +344,14 @@ export default function DocumentComputerApp() {
   useEffect(() => {
     localStorage.setItem(DOCUMENT_COMPUTER_CUSTOMERS_KEY, JSON.stringify(manualCustomers));
   }, [manualCustomers]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_PRINT_CUSTOMERS_KEY, JSON.stringify(printCustomers));
+  }, [printCustomers]);
+
+  useEffect(() => {
+    localStorage.setItem(DOCUMENT_COMPUTER_PRINT_DISMISSED_KEY, JSON.stringify(dismissedPrintKeys));
+  }, [dismissedPrintKeys]);
 
   useEffect(() => {
     localStorage.setItem(DOCUMENT_COMPUTER_PROMO_LOGS_KEY, JSON.stringify(promoLogs));
@@ -615,8 +649,10 @@ export default function DocumentComputerApp() {
         bakiRecords,
         salesInvoices,
         transactions,
+        printCustomers,
+        dismissedPrintKeys,
       }),
-    [manualCustomers, bakiRecords, salesInvoices, transactions]
+    [manualCustomers, bakiRecords, salesInvoices, transactions, printCustomers, dismissedPrintKeys]
   );
 
   const summary = useMemo(
@@ -1064,6 +1100,85 @@ export default function DocumentComputerApp() {
     setManualCustomers((prev) => prev.filter((c) => c.id !== manualId));
     showToast('ডিরেক্টরি থেকে কাস্টমার মুছে ফেলা হয়েছে।');
   };
+
+  const handleDismissPrintCustomer = (customerKey: string) => {
+    setDismissedPrintKeys((prev) => (prev.includes(customerKey) ? prev : [...prev, customerKey]));
+    setPrintCustomers((prev) => prev.filter((p) => p.key !== customerKey));
+    showToast('অনলাইন প্রিন্ট তালিকা থেকে কাস্টমারটি সরানো হয়েছে।');
+  };
+
+  const applyFetchedPrintCustomers = useCallback(
+    (incoming: Parameters<typeof mergeSyncedPrintCustomers>[1], silent: boolean) => {
+      const result = mergeSyncedPrintCustomers(printCustomers, incoming, dismissedPrintKeys);
+      setPrintCustomers(result.merged);
+      setPrintSyncState({
+        syncing: false,
+        needsToken: false,
+        lastSyncedAt: Date.now(),
+        error: null,
+      });
+      if (!silent) {
+        if (result.addedCount > 0) {
+          showToast(`প্রিন্ট প্যানেল থেকে ${result.addedCount} জন নতুন কাস্টমার যুক্ত হয়েছে!`);
+        } else if (result.updatedCount > 0) {
+          showToast(`প্রিন্ট প্যানেলের ${result.updatedCount} জন কাস্টমারের তথ্য আপডেট হয়েছে।`);
+        } else {
+          showToast(`প্রিন্ট প্যানেলের সব (${result.merged.length} জন) কাস্টমার আপডেট আছে।`);
+        }
+      }
+    },
+    [printCustomers, dismissedPrintKeys]
+  );
+
+  const handleSyncPrintCustomers = useCallback(
+    async (silent = false): Promise<{ ok: boolean; needsToken: boolean }> => {
+      setPrintSyncState((prev) => ({ ...prev, syncing: true, error: null }));
+      const res = await fetchPrintPortalCustomers();
+      if (res.ok === true) {
+        applyFetchedPrintCustomers(res.customers, silent);
+        return { ok: true, needsToken: false };
+      }
+      setPrintSyncState((prev) => ({
+        ...prev,
+        syncing: false,
+        needsToken: res.needsToken,
+        error: silent && res.needsToken ? null : res.error,
+      }));
+      if (!silent) {
+        showToast(res.error, 'error');
+      }
+      return { ok: false, needsToken: res.needsToken };
+    },
+    [applyFetchedPrintCustomers]
+  );
+
+  const handleConnectPrintSyncToken = useCallback(
+    async (token: string) => {
+      setPrintSyncState((prev) => ({ ...prev, syncing: true, error: null }));
+      const res = await savePrintSyncTokenAndFetch(token);
+      if (res.ok === true) {
+        applyFetchedPrintCustomers(res.customers, false);
+        return { ok: true };
+      }
+      setPrintSyncState((prev) => ({
+        ...prev,
+        syncing: false,
+        needsToken: res.needsToken,
+        error: res.error,
+      }));
+      return { ok: false, error: res.error };
+    },
+    [applyFetchedPrintCustomers]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (activeTab !== 'customers' && lastPrintAutoSyncAtRef.current > 0) return;
+    const now = Date.now();
+    if (now - lastPrintAutoSyncAtRef.current < 20000) return;
+    lastPrintAutoSyncAtRef.current = now;
+    void handleSyncPrintCustomers(true);
+  }, [isAuthenticated, activeTab, handleSyncPrintCustomers]);
 
   const handleToggleCustomerOptOut = (customer: UnifiedCustomerRecord) => {
     const nextOptOut = !customer.optedOut;
@@ -2531,6 +2646,10 @@ export default function DocumentComputerApp() {
               promoLogs={promoLogs}
               initialSubView={customersSubView}
               preselectedProductId={promoteProductId}
+              printSyncState={printSyncState}
+              onSyncPrintCustomers={() => handleSyncPrintCustomers(false)}
+              onSavePrintSyncToken={handleConnectPrintSyncToken}
+              onDismissPrintCustomer={handleDismissPrintCustomer}
               onClearPreselectedProduct={() => setPromoteProductId(null)}
               onSaveCustomer={handleSaveManualCustomer}
               onBulkAddCustomers={handleBulkAddCustomers}

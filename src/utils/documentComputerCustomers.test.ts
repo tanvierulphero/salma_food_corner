@@ -7,6 +7,7 @@ import {
   buildUnifiedCustomerList,
   buildWhatsAppUrl,
   isValidBdMobile,
+  mergeSyncedPrintCustomers,
   parseBulkCustomersInput,
   personalizePromoText,
   saveManualCustomer,
@@ -192,6 +193,86 @@ test('separates service transaction customers from baki-only customers cleanly',
   assert.equal(rony.serviceSpent, 100);
 });
 
+test('mergeSyncedPrintCustomers and buildUnifiedCustomerList collect Print Portal customers cleanly without duplicates', () => {
+  const firstSync = mergeSyncedPrintCustomers(
+    [],
+    [
+      {
+        name: 'রাশেদ মিয়া',
+        phone: '+8801755000000',
+        orderCount: 2,
+        lastOrderDate: '2027-01-02',
+        lastOrderNumber: 'PF270102AAA',
+        note: 'রঙিন প্রিন্ট',
+      },
+      {
+        name: 'সজীব',
+        phone: '',
+        orderCount: 1,
+        lastOrderDate: '2027-01-01',
+      },
+      {
+        name: 'বাদ পড়া',
+        phone: '01999000000',
+        orderCount: 1,
+      },
+    ],
+    ['phone:01999000000'],
+    1000
+  );
+
+  assert.equal(firstSync.addedCount, 2);
+  assert.equal(firstSync.merged.length, 2);
+  assert.equal(firstSync.merged[0].phone, '01755000000');
+
+  const secondSync = mergeSyncedPrintCustomers(
+    firstSync.merged,
+    [
+      {
+        name: 'রাশেদ মিয়া',
+        phone: '০১৭৫৫০০০০০০',
+        orderCount: 3,
+        lastOrderDate: '2027-01-03',
+      },
+    ],
+    [],
+    2000
+  );
+  assert.equal(secondSync.addedCount, 0);
+  assert.equal(secondSync.updatedCount, 1);
+  assert.equal(secondSync.merged.find((c) => c.phone === '01755000000')?.orderCount, 3);
+
+  const unified = buildUnifiedCustomerList({
+    manualCustomers: [
+      {
+        id: 'm1',
+        name: 'মো. রাশেদ',
+        phone: '01755000000',
+        tags: ['নিয়মিত'],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    bakiRecords: [],
+    salesInvoices: [],
+    printCustomers: secondSync.merged,
+  });
+
+  assert.equal(unified.length, 2);
+  const rashed = unified.find((u) => u.phone === '01755000000')!;
+  assert.equal(rashed.name, 'মো. রাশেদ');
+  assert.equal(rashed.printCount, 3);
+  assert.equal(rashed.isServiceCustomer, true);
+  assert.equal(rashed.isBakiCustomer, false);
+  assert.deepEqual(rashed.sources.sort(), ['manual', 'print']);
+
+  const sajib = unified.find((u) => u.name === 'সজীব')!;
+  assert.equal(sajib.printCount, 1);
+  assert.equal(sajib.hasValidPhone, false);
+  assert.equal(sajib.isServiceCustomer, true);
+  assert.deepEqual(sajib.sources, ['print']);
+});
+
 test('saveManualCustomer prevents invalid BD phone and duplicate numbers', () => {
   const res1 = saveManualCustomer([], {
     name: 'রহিম',
@@ -299,9 +380,10 @@ test('promotion message composer, WhatsApp URL, SMS URI, and CSV export work cle
       isBakiCustomer: false,
       tags: ['VIP'],
       optedOut: false,
-      sources: ['manual', 'invoice'],
+      sources: ['manual', 'invoice', 'print'],
       serviceCount: 0,
       serviceSpent: 0,
+      printCount: 2,
       invoiceCount: 2,
       totalSpent: 900,
       bakiDue: 0,
@@ -310,5 +392,6 @@ test('promotion message composer, WhatsApp URL, SMS URI, and CSV export work cle
   ]);
   assert.ok(csv.includes('"কামাল, হাসান"'));
   assert.ok(csv.includes('সার্ভিসের কাস্টমার'));
+  assert.ok(csv.includes('অনলাইন প্রিন্ট'));
   assert.ok(csv.includes('01712345678'));
 });

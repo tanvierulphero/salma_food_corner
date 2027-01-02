@@ -2,7 +2,7 @@ import { normalizeBdPhone } from './sqlSync';
 import type { BakiRecord, DocumentComputerTx, InventoryItem } from './documentComputerLedger';
 import type { InvoiceShopSettings, SalesInvoiceRecord } from './documentComputerInvoice';
 
-export type CustomerSource = 'manual' | 'service' | 'invoice' | 'baki';
+export type CustomerSource = 'manual' | 'service' | 'invoice' | 'baki' | 'print';
 
 export type CustomerCategory = 'service' | 'baki';
 export type CustomerGroup = 'service' | 'baki' | 'both';
@@ -30,6 +30,17 @@ export interface DocumentComputerCustomer {
   updatedAt: number;
 }
 
+export interface PrintPortalCustomer {
+  key: string; // 'phone:01XXXXXXXXX' or 'name:<lower>'
+  name: string;
+  phone: string; // normalized 01XXXXXXXXX or ''
+  orderCount: number;
+  lastOrderDate?: string; // YYYY-MM-DD
+  lastOrderNumber?: string;
+  note?: string;
+  syncedAt: number;
+}
+
 export interface UnifiedCustomerRecord {
   key: string; // normalized phone or 'name:<lowercase>'
   manualId?: string;
@@ -48,6 +59,7 @@ export interface UnifiedCustomerRecord {
   sources: CustomerSource[];
   serviceCount: number;
   serviceSpent: number;
+  printCount: number;
   invoiceCount: number;
   totalSpent: number;
   bakiDue: number;
@@ -113,9 +125,12 @@ export function buildUnifiedCustomerList(input: {
   bakiRecords: BakiRecord[];
   salesInvoices: SalesInvoiceRecord[];
   transactions?: DocumentComputerTx[];
+  printCustomers?: PrintPortalCustomer[];
+  dismissedPrintKeys?: string[];
 }): UnifiedCustomerRecord[] {
   const map = new Map<string, UnifiedCustomerRecord>();
   const nameToKey = new Map<string, string>();
+  const dismissedPrintSet = new Set(input.dismissedPrintKeys || []);
 
   const getOrCreate = (
     name: string,
@@ -164,6 +179,7 @@ export function buildUnifiedCustomerList(input: {
         sources: [],
         serviceCount: 0,
         serviceSpent: 0,
+        printCount: 0,
         invoiceCount: 0,
         totalSpent: 0,
         bakiDue: 0,
@@ -214,7 +230,25 @@ export function buildUnifiedCustomerList(input: {
     if (!rec.sources.includes('service')) rec.sources.push('service');
   }
 
-  // 3) Sales Invoices (service & cash/invoice customers)
+  // 3) Online Print Portal customers (synced from localmarket247.top/print)
+  for (const pc of input.printCustomers || []) {
+    const cleanName = pc.name?.trim() || '';
+    const normPhone = normalizeBdPhone(pc.phone || '');
+    const idInfo = resolveIdentityKey(cleanName || 'প্রিন্ট গ্রাহক', normPhone);
+    if (dismissedPrintSet.has(pc.key) || dismissedPrintSet.has(idInfo.key)) {
+      continue;
+    }
+    const rec = getOrCreate(cleanName || 'প্রিন্ট গ্রাহক', normPhone);
+    if (!rec) continue;
+    rec.printCount += Math.max(1, Number(pc.orderCount) || 1);
+    rec.lastActivityDate = maxDateStr(rec.lastActivityDate, pc.lastOrderDate);
+    if (!rec.note && pc.note?.trim()) {
+      rec.note = pc.note.trim();
+    }
+    if (!rec.sources.includes('print')) rec.sources.push('print');
+  }
+
+  // 4) Sales Invoices (service & cash/invoice customers)
   for (const inv of input.salesInvoices) {
     const rec = getOrCreate(inv.customerName, inv.customerPhone);
     if (!rec) continue;
@@ -227,7 +261,7 @@ export function buildUnifiedCustomerList(input: {
     if (!rec.sources.includes('invoice')) rec.sources.push('invoice');
   }
 
-  // 4) Baki Customers
+  // 5) Baki Customers
   for (const baki of input.bakiRecords) {
     const rec = getOrCreate(baki.customerName, baki.phone);
     if (!rec) continue;
@@ -252,6 +286,7 @@ export function buildUnifiedCustomerList(input: {
 
     const hasService =
       rec.sources.includes('service') ||
+      rec.sources.includes('print') ||
       rec.sources.includes('invoice') ||
       rec.customerType === 'service' ||
       rec.tags.includes('সার্ভিস') ||
@@ -269,6 +304,112 @@ export function buildUnifiedCustomerList(input: {
     if (b.totalSpent !== a.totalSpent) return b.totalSpent - a.totalSpent;
     return a.name.localeCompare(b.name, 'bn');
   });
+}
+
+export interface IncomingPrintCustomerRaw {
+  name?: string | null;
+  phone?: string | null;
+  orderCount?: number | null;
+  lastOrderDate?: string | null;
+  lastOrderNumber?: string | null;
+  note?: string | null;
+}
+
+export function mergeSyncedPrintCustomers(
+  existing: PrintPortalCustomer[],
+  incoming: IncomingPrintCustomerRaw[],
+  dismissedPrintKeys: string[] = [],
+  now = Date.now()
+): {
+  merged: PrintPortalCustomer[];
+  addedCount: number;
+  updatedCount: number;
+} {
+  const dismissedSet = new Set(dismissedPrintKeys);
+  const existingByKey = new Map<string, PrintPortalCustomer>();
+  for (const item of existing) {
+    if (item && item.key) {
+      existingByKey.set(item.key, item);
+    }
+  }
+
+  const nextMap = new Map<string, PrintPortalCustomer>(existingByKey);
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (const raw of incoming) {
+    const cleanName = (raw.name || '').trim();
+    const normPhone = normalizeBdPhone(raw.phone || '');
+    if (!cleanName && !normPhone) continue;
+
+    const idInfo = resolveIdentityKey(cleanName || 'প্রিন্ট গ্রাহক', normPhone);
+    if (dismissedSet.has(idInfo.key)) continue;
+
+    const orderCount = Math.max(1, Number(raw.orderCount) || 1);
+    const lastOrderDate = raw.lastOrderDate?.trim() || undefined;
+    const lastOrderNumber = raw.lastOrderNumber?.trim() || undefined;
+    const note = raw.note?.trim() || undefined;
+
+    const prev = nextMap.get(idInfo.key);
+    if (!prev) {
+      nextMap.set(idInfo.key, {
+        key: idInfo.key,
+        name: cleanName || idInfo.phone,
+        phone: idInfo.phone,
+        orderCount,
+        lastOrderDate,
+        lastOrderNumber,
+        note,
+        syncedAt: now,
+      });
+      addedCount += 1;
+    } else {
+      const nextDate = maxDateStr(prev.lastOrderDate, lastOrderDate);
+      const nextName =
+        prev.name === prev.phone && cleanName
+          ? cleanName
+          : cleanName && nextDate === lastOrderDate && lastOrderDate !== prev.lastOrderDate
+            ? cleanName
+            : prev.name;
+      const nextOrders = Math.max(prev.orderCount, orderCount);
+      const nextOrderNum =
+        nextDate === lastOrderDate && lastOrderNumber
+          ? lastOrderNumber
+          : prev.lastOrderNumber || lastOrderNumber;
+      const nextNote = prev.note || note;
+
+      const changed =
+        nextName !== prev.name ||
+        nextOrders !== prev.orderCount ||
+        nextDate !== prev.lastOrderDate ||
+        nextOrderNum !== prev.lastOrderNumber ||
+        nextNote !== prev.note;
+
+      if (changed) {
+        updatedCount += 1;
+      }
+
+      nextMap.set(idInfo.key, {
+        ...prev,
+        name: nextName,
+        phone: idInfo.phone || prev.phone,
+        orderCount: nextOrders,
+        lastOrderDate: nextDate,
+        lastOrderNumber: nextOrderNum,
+        note: nextNote,
+        syncedAt: now,
+      });
+    }
+  }
+
+  const merged = Array.from(nextMap.values()).sort((a, b) => {
+    const da = a.lastOrderDate || '';
+    const db = b.lastOrderDate || '';
+    if (db !== da) return db.localeCompare(da);
+    return a.name.localeCompare(b.name, 'bn');
+  });
+
+  return { merged, addedCount, updatedCount };
 }
 
 export function saveManualCustomer(
@@ -548,6 +689,7 @@ export function buildCustomersCsv(customers: UnifiedCustomerRecord[]): string {
     service: 'সার্ভিস',
     invoice: 'ইনভয়েস',
     baki: 'বাকি খাতা',
+    print: 'অনলাইন প্রিন্ট',
   };
   const groupLabels: Record<CustomerGroup, string> = {
     service: 'সার্ভিসের কাস্টমার',

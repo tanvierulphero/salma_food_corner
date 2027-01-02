@@ -219,6 +219,143 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $reqAction === 'clear_sms_logs') {
     exit;
 }
 
+function pf_normalize_bd_phone(string $raw): string {
+    $bnDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    $enDigits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    $ascii = str_replace($bnDigits, $enDigits, trim($raw));
+    $digits = preg_replace('/\D+/', '', $ascii) ?? '';
+    if (str_starts_with($digits, '8801')) {
+        $digits = substr($digits, 2);
+    } elseif (str_starts_with($digits, '88') && strlen($digits) > 11) {
+        $digits = substr($digits, 2);
+    } elseif (str_starts_with($digits, '1') && strlen($digits) === 10) {
+        $digits = '0' . $digits;
+    }
+    return substr($digits, 0, 11);
+}
+
+// GET ?action=print_customers: return deduplicated customers from pf_orders & pf_customers
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && $reqAction === 'print_customers') {
+    $customerMap = [];
+
+    $addPrintEntry = static function (
+        string $rawName,
+        string $rawPhone,
+        string $orderDate,
+        string $orderNumber,
+        string $note
+    ) use (&$customerMap): void {
+        $cleanName = trim($rawName);
+        $normPhone = pf_normalize_bd_phone($rawPhone);
+        if ($cleanName === '' && $normPhone === '') {
+            return;
+        }
+        $key = ($normPhone !== '' && strlen($normPhone) >= 8)
+            ? ('phone:' . $normPhone)
+            : ('name:' . (function_exists('mb_strtolower') ? mb_strtolower($cleanName, 'UTF-8') : strtolower($cleanName)));
+
+        if (!isset($customerMap[$key])) {
+            $customerMap[$key] = [
+                'name' => $cleanName !== '' ? $cleanName : $normPhone,
+                'phone' => $normPhone,
+                'orderCount' => 1,
+                'lastOrderDate' => $orderDate !== '' ? $orderDate : null,
+                'lastOrderNumber' => $orderNumber !== '' ? $orderNumber : null,
+                'note' => $note !== '' ? $note : null,
+            ];
+            return;
+        }
+
+        $customerMap[$key]['orderCount']++;
+        if ($customerMap[$key]['name'] === $customerMap[$key]['phone'] && $cleanName !== '') {
+            $customerMap[$key]['name'] = $cleanName;
+        }
+        if ($orderDate !== '' && ($customerMap[$key]['lastOrderDate'] === null || $orderDate > $customerMap[$key]['lastOrderDate'])) {
+            $customerMap[$key]['lastOrderDate'] = $orderDate;
+            if ($orderNumber !== '') {
+                $customerMap[$key]['lastOrderNumber'] = $orderNumber;
+            }
+        }
+        if ($customerMap[$key]['note'] === null && $note !== '') {
+            $customerMap[$key]['note'] = $note;
+        }
+    };
+
+    try {
+        try {
+            $ordStmt = $pdo->prepare(
+                'SELECT customer_name, customer_phone, order_number, COALESCE(customer_note, "") AS customer_note, DATE(created_at) AS order_date
+                 FROM pf_orders
+                 WHERE shop_id = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1000'
+            );
+            $ordStmt->execute([$shopId]);
+        } catch (Throwable $colErr) {
+            $ordStmt = $pdo->prepare(
+                'SELECT customer_name, customer_phone, order_number, "" AS customer_note, DATE(created_at) AS order_date
+                 FROM pf_orders
+                 WHERE shop_id = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1000'
+            );
+            $ordStmt->execute([$shopId]);
+        }
+
+        foreach ($ordStmt->fetchAll() as $row) {
+            $addPrintEntry(
+                (string)($row['customer_name'] ?? ''),
+                (string)($row['customer_phone'] ?? ''),
+                (string)($row['order_date'] ?? ''),
+                (string)($row['order_number'] ?? ''),
+                (string)($row['customer_note'] ?? '')
+            );
+        }
+
+        $custStmt = $pdo->prepare(
+            'SELECT name, phone, DATE(created_at) AS created_date
+             FROM pf_customers
+             WHERE shop_id = ? AND TRIM(phone) <> ""
+             ORDER BY created_at DESC, id DESC
+             LIMIT 500'
+        );
+        $custStmt->execute([$shopId]);
+        foreach ($custStmt->fetchAll() as $crow) {
+            $norm = pf_normalize_bd_phone((string)($crow['phone'] ?? ''));
+            if ($norm === '' || strlen($norm) < 8) {
+                continue;
+            }
+            $k = 'phone:' . $norm;
+            if (!isset($customerMap[$k])) {
+                $addPrintEntry(
+                    (string)($crow['name'] ?? ''),
+                    $norm,
+                    (string)($crow['created_date'] ?? ''),
+                    '',
+                    ''
+                );
+            }
+        }
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode([
+            'ok' => false,
+            'error' => 'প্রিন্ট কাস্টমার তালিকা লোড করা যায়নি।',
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $customersList = array_values($customerMap);
+    echo json_encode([
+        'ok' => true,
+        'token_saved' => ($authSource === 'cookie'),
+        'token_name' => (string)$tokRow['token_name'],
+        'total' => count($customersList),
+        'customers' => $customersList,
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // GET: return saved-token metadata, recent SMS logs & pending payment orders
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $logsStmt = $pdo->prepare(

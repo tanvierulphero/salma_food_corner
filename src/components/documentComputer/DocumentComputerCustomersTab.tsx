@@ -7,10 +7,13 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  KeyRound,
   Megaphone,
   MessageSquare,
   Phone,
   Plus,
+  Printer,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -45,6 +48,15 @@ interface Props {
   promoLogs: PromotionCampaignLog[];
   initialSubView?: 'list' | 'promote';
   preselectedProductId?: string | null;
+  printSyncState?: {
+    syncing: boolean;
+    needsToken: boolean;
+    lastSyncedAt: number | null;
+    error: string | null;
+  };
+  onSyncPrintCustomers?: () => Promise<{ ok: boolean; needsToken: boolean }>;
+  onSavePrintSyncToken?: (token: string) => Promise<{ ok: boolean; error?: string }>;
+  onDismissPrintCustomer?: (customerKey: string) => void;
   onClearPreselectedProduct?: () => void;
   onSaveCustomer: (payload: CustomerFormPayload) => { ok: boolean; error?: string };
   onBulkAddCustomers: (
@@ -72,6 +84,10 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
   promoLogs,
   initialSubView = 'list',
   preselectedProductId,
+  printSyncState,
+  onSyncPrintCustomers,
+  onSavePrintSyncToken,
+  onDismissPrintCustomer,
   onClearPreselectedProduct,
   onSaveCustomer,
   onBulkAddCustomers,
@@ -84,13 +100,18 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
   const [subView, setSubView] = useState<'list' | 'promote'>(initialSubView);
   const [listSegment, setListSegment] = useState<'service' | 'baki' | 'all'>('service');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'has_phone' | 'invoice' | 'manual' | CustomerTag>('all');
+  const [sourceFilter, setSourceFilter] = useState<
+    'all' | 'has_phone' | 'print' | 'invoice' | 'manual' | CustomerTag
+  >('all');
+  const [showPrintTokenBox, setShowPrintTokenBox] = useState(false);
+  const [printTokenInput, setPrintTokenInput] = useState('');
+  const [printTokenError, setPrintTokenError] = useState('');
   const [modalState, setModalState] = useState<{
     open: boolean;
     mode: 'single' | 'bulk';
     customer?: UnifiedCustomerRecord | null;
   }>({ open: false, mode: 'single', customer: null });
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Promotion composer state
@@ -180,6 +201,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     return segmentedCustomers.filter((c) => {
       if (sourceFilter === 'has_phone' && !c.hasValidPhone) return false;
+      if (sourceFilter === 'print' && !c.sources.includes('print')) return false;
       if (sourceFilter === 'invoice' && !c.sources.includes('invoice')) return false;
       if (sourceFilter === 'manual' && !c.sources.includes('manual')) return false;
       if (
@@ -383,6 +405,32 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onSyncPrintCustomers && (
+            <button
+              type="button"
+              onClick={async () => {
+                setPrintTokenError('');
+                const res = await onSyncPrintCustomers();
+                if (!res.ok && res.needsToken) {
+                  setShowPrintTokenBox(true);
+                }
+              }}
+              disabled={printSyncState?.syncing}
+              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                printSyncState?.needsToken
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${printSyncState?.syncing ? 'animate-spin' : ''}`}
+              />
+              <span className="whitespace-nowrap">
+                {printSyncState?.syncing ? 'সিঙ্ক হচ্ছে...' : 'প্রিন্ট থেকে সিঙ্ক'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setSubView('promote')}
@@ -420,6 +468,95 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* Print Sync Token Prompt (shown only when needed or opened) */}
+      {(showPrintTokenBox || (printSyncState?.needsToken && subView === 'list')) && onSavePrintSyncToken && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-white text-indigo-700">
+                <Printer className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  অনলাইন প্রিন্ট (localmarket247.top/print) কাস্টমার অটো-সিঙ্ক চালু করুন
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  <a
+                    href="https://localmarket247.top/print/print.php"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-indigo-700 underline"
+                  >
+                    print.php
+                  </a>{' '}
+                  থেকে তৈরি করা API টোকেনটি একবার বসিয়ে “সেভ ও সিঙ্ক” চাপলে সব প্রিন্ট কাস্টমার এখানে স্বয়ংক্রিয়ভাবে চলে আসবে।
+                </p>
+              </div>
+            </div>
+
+            {!showPrintTokenBox && (
+              <button
+                type="button"
+                onClick={() => setShowPrintTokenBox(true)}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>টোকেন যুক্ত করুন</span>
+              </button>
+            )}
+          </div>
+
+          {showPrintTokenBox && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPrintTokenError('');
+                const res = await onSavePrintSyncToken(printTokenInput);
+                if (res.ok) {
+                  setPrintTokenInput('');
+                  setShowPrintTokenBox(false);
+                } else if (res.error) {
+                  setPrintTokenError(res.error);
+                }
+              }}
+              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
+            >
+              <input
+                type="password"
+                value={printTokenInput}
+                onChange={(e) => setPrintTokenInput(e.target.value)}
+                placeholder="pf_sms_... টোকেনটি এখানে বসান"
+                aria-label="প্রিন্ট API টোকেন"
+                autoComplete="off"
+                className="min-h-[40px] flex-1 rounded-xl border border-indigo-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-emerald-500"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={printSyncState?.syncing || !printTokenInput.trim()}
+                  className="min-h-[40px] rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {printSyncState?.syncing ? 'যাচাই হচ্ছে...' : 'সেভ ও সিঙ্ক'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPrintTokenBox(false);
+                    setPrintTokenError('');
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  পরে
+                </button>
+              </div>
+            </form>
+          )}
+          {printTokenError && (
+            <p className="mt-2 text-xs font-semibold text-rose-700">{printTokenError}</p>
+          )}
+        </div>
+      )}
 
       {/* Sub-view Switcher */}
       <div
@@ -549,7 +686,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
             </div>
             <p className="px-1 text-[11px] font-medium text-slate-500">
               {listSegment === 'service'
-                ? 'সার্ভিস, ইনভয়েস ও নগদ ক্রেতা তালিকা'
+                ? 'অনলাইন প্রিন্ট, সার্ভিস, ইনভয়েস ও নগদ ক্রেতা তালিকা'
                 : listSegment === 'baki'
                   ? 'বাকি খাতা ও বকেয়া কাস্টমার তালিকা'
                   : 'সার্ভিস ও বাকি সকল কাস্টমার'}
@@ -563,6 +700,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                 [
                   { id: 'all', label: `সব (${segmentedCustomers.length})` },
                   { id: 'has_phone', label: 'নম্বর আছে' },
+                  { id: 'print', label: 'অনলাইন প্রিন্ট' },
                   { id: 'invoice', label: 'ইনভয়েস' },
                   { id: 'VIP', label: 'VIP' },
                   { id: 'manual', label: 'সেভড ডিরেক্টরি' },
@@ -612,7 +750,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
               <p className="mt-1 text-xs text-slate-500">
                 {listSegment === 'baki'
                   ? 'বাকি ও লোন ট্যাবে কাস্টমার যুক্ত করলে বা বাকি কাস্টমার হিসেবে সেভ করলে এখানে দেখাবে।'
-                  : 'দোকানের সার্ভিস, সেলস ইনভয়েস বা ম্যানুয়ালভাবে সার্ভিসের কাস্টমার যোগ করলে এখানে দেখাবে।'}
+                  : 'অনলাইন প্রিন্ট, দোকানের সার্ভিস, সেলস ইনভয়েস বা ম্যানুয়ালভাবে সার্ভিসের কাস্টমার যোগ করলে এখানে দেখাবে।'}
               </p>
               {segmentedCustomers.length === 0 && (
                 <button
@@ -714,14 +852,21 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                           <Edit3 className="h-4 w-4" />
                         </button>
 
-                        {cust.manualId && (
-                          confirmDeleteId === cust.manualId ? (
+                        {(cust.manualId ||
+                          (onDismissPrintCustomer &&
+                            cust.sources.length === 1 &&
+                            cust.sources[0] === 'print')) && (
+                          confirmDeleteKey === cust.key ? (
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => {
-                                  onDeleteCustomer(cust.manualId!);
-                                  setConfirmDeleteId(null);
+                                  if (cust.manualId) {
+                                    onDeleteCustomer(cust.manualId);
+                                  } else if (onDismissPrintCustomer) {
+                                    onDismissPrintCustomer(cust.key);
+                                  }
+                                  setConfirmDeleteKey(null);
                                 }}
                                 className="min-h-[32px] rounded-lg bg-rose-600 px-2 text-xs font-semibold text-white"
                               >
@@ -729,7 +874,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteId(null)}
+                                onClick={() => setConfirmDeleteKey(null)}
                                 className="min-h-[32px] rounded-lg bg-slate-100 px-2 text-xs font-semibold text-slate-700"
                               >
                                 না
@@ -738,7 +883,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(cust.manualId!)}
+                              onClick={() => setConfirmDeleteKey(cust.key)}
                               aria-label={`মুছুন ${cust.name}`}
                               className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                             >
@@ -755,6 +900,11 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                         {cust.sources.includes('manual') && (
                           <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700">
                             ডিরেক্টরি
+                          </span>
+                        )}
+                        {cust.sources.includes('print') && (
+                          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">
+                            অনলাইন প্রিন্ট ({cust.printCount})
                           </span>
                         )}
                         {cust.sources.includes('service') && (
@@ -776,12 +926,12 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                       <div className="flex items-center gap-2 font-semibold tabular-nums">
                         {cust.totalSpent > 0 && (
                           <span className="text-slate-800">
-                            ক্রয়: ৳{cust.totalSpent.toLocaleString('en-US')}
+                            ক্রয়: ৳{Number(cust.totalSpent || 0).toLocaleString('en-US')}
                           </span>
                         )}
                         {cust.bakiDue > 0 && (
                           <span className="text-rose-700">
-                            বাকি: ৳{cust.bakiDue.toLocaleString('en-US')}
+                            বাকি: ৳{Number(cust.bakiDue || 0).toLocaleString('en-US')}
                           </span>
                         )}
                       </div>
@@ -939,7 +1089,7 @@ export const DocumentComputerCustomersTab: React.FC<Props> = ({
                     >
                       {inventory.map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.name} — ৳{item.sellingPrice.toLocaleString('en-US')} (স্টক: {item.stock})
+                          {item.name} — ৳{Number(item.sellingPrice ?? 0).toLocaleString('en-US')} (স্টক: {item.stock ?? 0})
                         </option>
                       ))}
                     </select>

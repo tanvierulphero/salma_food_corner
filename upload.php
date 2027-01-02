@@ -207,7 +207,7 @@ try {
 
     $stmt = $pdo->prepare(
         'INSERT INTO pf_customers (shop_id, name, phone) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE name = VALUES(name), id = LAST_INSERT_ID(id)'
+         ON DUPLICATE KEY UPDATE name = IF(VALUES(phone) <> "", VALUES(name), name), id = LAST_INSERT_ID(id)'
     );
     $stmt->execute([$shopId, $name, $phone]);
     $customerId = (int)$pdo->lastInsertId();
